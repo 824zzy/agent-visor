@@ -90,6 +90,8 @@ export interface ProviderEnvironment {
   ghosttyTerminalViews?(conversationTitles?: readonly string[]): Promise<GhosttyTerminalView[]>;
   /** Exact local cmux surface; discovery never focuses or sends input. */
   herdrSurface?(pid: number, sessionId: string, cwd: string): Promise<HerdrSurfaceTarget | undefined>;
+  /** Current native Claude identity for a parked frontend; never inferred from a title or parked job hint. */
+  herdrClaudeAttachment?(pid: number, cwd: string): Promise<HerdrSurfaceTarget | undefined>;
   /** Current Codex identity from its host, independent of the Desktop catalog source. */
   herdrCodexSurface?(pid: number, cwd: string, home: string): Promise<HerdrSurfaceTarget | undefined>;
   cmuxSurface?(pid: number, sessionId: string, cwd: string): Promise<CmuxSurfaceTarget | undefined>;
@@ -144,6 +146,10 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
 
   herdrSurface(pid: number, sessionId: string, cwd: string): Promise<HerdrSurfaceTarget | undefined> {
     return this.herdr.resolve(pid, sessionId, cwd);
+  }
+
+  herdrClaudeAttachment(pid: number, cwd: string): Promise<HerdrSurfaceTarget | undefined> {
+    return this.herdr.resolveClaudeAttachment(pid, cwd);
   }
 
   herdrCodexSurface(pid: number, cwd: string, home: string): Promise<HerdrSurfaceTarget | undefined> {

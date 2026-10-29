@@ -84,6 +84,171 @@ function nativeHost() {
   };
 }
 
+async function parkedClaudeFixture(beforeReply?: (method: string, socket: Socket) => void) {
+  const f = await fixture(beforeReply);
+  f.target.session = { source: "herdr:claude", agent: "claude", kind: "id", value: sessionId };
+  const metadata: Record<string, unknown> = { pid: 42, sessionId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    cwd: "/fixture/Codes", kind: "interactive", parkedJobId: "5118cfe0", status: "idle",
+    procStart: "Tue Oct 20 03:00:00 2026" };
+  const processTable = [
+    "42 20 Tue Oct 20 03:00:00 2026 /usr/local/bin/claude",
+    "20 10 Tue Oct 20 03:00:00 2026 /bin/zsh",
+    "10 1 Tue Oct 20 03:00:00 2026 /usr/local/bin/herdr",
+  ].join("\n");
+  const system: HerdrSystem = {
+    run: async (_executable, args) => ({ status: "success", exitCode: 0, stderr: "",
+      stdout: args.includes("pid=,ppid=,lstart=,comm=") ? processTable
+        : `claude HERDR_PANE_ID=w1:p7 HERDR_SOCKET_PATH=${f.context.socketPath}` }),
+    readClaudeMetadata: async () => JSON.stringify(metadata),
+  };
+  return { ...f, metadata, system, herdr: new HerdrClient(undefined, 400, system) };
+}
+
+function parkedClaudeEnvironment(f: Awaited<ReturnType<typeof parkedClaudeFixture>>, herdr: HerdrClient) {
+  const worker = { pid: 43, sessionId, jobId: "5118cfe0", cwd: "/fixture/Codes", kind: "bg", status: "busy" };
+  const processes = [
+    { pid: 10, parentPID: 1, command: "/usr/local/bin/herdr", arguments: "herdr server" },
+    { pid: 20, parentPID: 10, tty: "ttys023", command: "/bin/zsh", arguments: "zsh" },
+    { pid: 42, parentPID: 20, tty: "ttys023", command: "/usr/local/bin/claude", arguments: "claude" },
+    { pid: 43, parentPID: 10, tty: "ttys024", command: "/usr/local/bin/claude", arguments: "claude bg-spare" },
+  ];
+  return {
+    home: "/fixture", observedWindowMs: 42 * 60 * 60 * 1000, now: () => now,
+    processes: async () => processes, cwd: async () => "/fixture/Codes", processStartedAt: async () => now,
+    directory: async (directory: string) => directory === "/fixture/.claude/sessions" ? ["42.json", "43.json"] : [],
+    isDirectory: async () => false,
+    stamp: async (file: string) => file.includes("/sessions/") ? { modifiedAt: now, size: 300 } : undefined,
+    read: async (file: string) => file.endsWith("/42.json") ? JSON.stringify(f.metadata)
+      : file.endsWith("/43.json") ? JSON.stringify(worker) : undefined,
+    readHeadTail: async () => undefined,
+    scanLinePrefixes: async () => 0, sqlite: async () => [],
+    claudeExecutable: async () => "/usr/local/bin/claude",
+    claudeAgentInventory: async () => ({ kind: "success" as const, root: "/fixture/.claude",
+      rows: [{ kind: "background", id: "5118cfe0", sessionId, name: "channel-provisioning", cwd: worker.cwd,
+        startedAt: now.valueOf(), pid: 43, state: "working", status: worker.status }],
+      authoritative: true, freshness: "fresh" as const, startedAt: now.valueOf(), completedAt: now.valueOf() }),
+    herdrClaudeAttachment: async (pid: number, cwd: string) => herdr.resolveClaudeAttachment(pid, cwd),
+  };
+}
+
+it.each(["5118cfe0", "deadbeef"])("resolves a parked Claude frontend through its current Herdr identity, not its job hint (%s)", async jobHint => {
+  const f = await parkedClaudeFixture();
+  f.metadata.parkedJobId = jobHint;
+  const route = await f.herdr.resolve(42, sessionId, "/fixture/Codes");
+  expect(route).toMatchObject({ pid: 42, sessionId, paneId: "w1:p7",
+    target: { session: { agent: "claude", kind: "id", value: sessionId } } });
+  expect(f.requests.every(({ method }) => ["client.target", "client.list"].includes(method))).toBe(true);
+});
+
+it("rejects a Claude attachment when the native conversation changes during discovery", async () => {
+  let reads = 0;
+  const f = await parkedClaudeFixture(method => {
+    if (method === "client.target" && ++reads === 2) {
+      f.target.session = { agent: "claude", kind: "id", value: "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee" };
+    }
+  });
+  expect(await f.herdr.resolveClaudeAttachment(42, "/fixture/Codes")).toBeUndefined();
+  expect(f.requests.every(({ method }) => ["client.target", "client.list"].includes(method))).toBe(true);
+});
+
+it.each([false, true])("restores a parked Claude conversation's pill and exact Herdr focus across provider restarts (matching frontend UUID: %s)", async matchingFrontendUUID => {
+  const f = await parkedClaudeFixture();
+  if (matchingFrontendUUID) f.metadata.sessionId = sessionId;
+  for (let restart = 0; restart < 2; restart++) {
+    const herdr = new HerdrClient(undefined, 400, f.system);
+    const helper = new FakeNativeHelper();
+    const native = { ...nativeHost(), prepareGhosttyBinding: async () => {} };
+    Object.assign(helper, native);
+    const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, (target, isCurrent) => herdr.focus(target, helper, isCurrent),
+      target => herdr.prepare(target, helper));
+    const environment = parkedClaudeEnvironment(f, herdr);
+    const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+    repository.setControls(controls);
+    const snapshot = await repository.refresh();
+    expect(menuPresentation(snapshot, [], now.valueOf()).pills).toMatchObject([{ id: sessionId, title: "channel-provisioning" }]);
+    expect(snapshot.sessions).toMatchObject([{ id: sessionId, owner: "Herdr", canOpenOwner: true,
+      presence: { state: "open", evidence: "frontend" } }]);
+    environment.claudeAgentInventory = async () => { throw new Error("Broad provider discovery is unavailable during the click"); };
+    const effects: unknown[] = [];
+    await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId }, repository, effect => effects.push(effect));
+    expect(effects).toEqual([]);
+    expect(f.client.pane_id).toBe("w1:p7");
+    expect(native.focused).toHaveLength(1);
+    expect(helper.focusRequests).toEqual([]);
+    expect(helper.terminalFocusRequests).toEqual([]);
+  }
+});
+
+it.each(["overview", "different-session", "no-client", "stale-metadata", "spare", "malformed-job"])(
+  "does not publish a parked Claude pill without exact live frontend proof (%s)", async change => {
+  const f = await parkedClaudeFixture();
+  if (change === "overview") f.target.session = null;
+  if (change === "different-session") f.target.session = { agent: "claude", kind: "id", value: "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee" };
+  if (change === "no-client") f.catalog.clients.length = 0;
+  if (change === "stale-metadata") f.metadata.procStart = "Tue Oct 20 02:59:59 2026";
+  if (change === "spare") f.metadata.spare = true;
+  if (change === "malformed-job") f.metadata.parkedJobId = null;
+  const source = new SessionRepository([new ClaudeProvider(parkedClaudeEnvironment(f, f.herdr))], { now: () => now });
+  const snapshot = await source.refresh();
+  expect(menuPresentation(snapshot, [], now.valueOf()).pills).toEqual([]);
+  expect(snapshot.sessions.every(session => !session.canOpenOwner)).toBe(true);
+  expect(f.requests.every(({ method }) => ["client.target", "client.list"].includes(method))).toBe(true);
+});
+
+it.each(["stale", "outage"])("does not restore a parked Herdr pill from non-current Claude inventory (%s)", async mode => {
+  const f = await parkedClaudeFixture();
+  const environment = parkedClaudeEnvironment(f, f.herdr);
+  const lastGood = await environment.claudeAgentInventory();
+  const inventory = mode === "stale" ? { ...lastGood, authoritative: false, freshness: "stale" as const }
+    : { kind: "failure" as const, root: lastGood.root, reason: "process_failed" as const,
+      startedAt: now.valueOf(), completedAt: now.valueOf(), lastGood };
+  const source = new SessionRepository([new ClaudeProvider({ ...environment,
+    claudeAgentInventory: async () => inventory })], { now: () => now });
+  const snapshot = await source.refresh();
+  expect(menuPresentation(snapshot, [], now.valueOf()).pills).toEqual([]);
+  expect(snapshot.sessions.every(session => !session.canOpenOwner)).toBe(true);
+});
+
+it("keeps real permission requests on a verified Herdr attachment when its frontend UUID matches the job", async () => {
+  const f = await parkedClaudeFixture();
+  f.metadata.sessionId = sessionId;
+  const source = new SessionRepository([new ClaudeProvider(parkedClaudeEnvironment(f, f.herdr))], { now: () => now });
+  await source.refresh();
+  const snapshot = source.applyHook({ sessionId, provider: "claude_code", cwd: "/fixture/Codes",
+    event: "PermissionRequest", status: "waiting_for_approval", expectsResponse: true, receivedAt: now.toISOString(),
+    tool: "Bash", toolUseId: "permission-on-attached-job", toolInput: { command: "echo fixture" } });
+  expect(menuPresentation(snapshot, [], now.valueOf()).pills).toMatchObject([{ id: sessionId, phase: "needs_you" }]);
+});
+
+it.each(["overview", "different-session", "reused-process", "changed-client"])(
+  "rejects a prepared parked-Claude click when its current Herdr identity changes (%s)", async change => {
+  const f = await parkedClaudeFixture();
+  const helper = new FakeNativeHelper();
+  const native = { ...nativeHost(), prepareGhosttyBinding: async () => {} };
+  Object.assign(helper, native);
+  const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
+    target => f.herdr.prepare(target, helper));
+  const source = new SessionRepository([new ClaudeProvider(parkedClaudeEnvironment(f, f.herdr))], { now: () => now });
+  source.setControls(controls);
+  const snapshot = await source.refresh();
+  expect(menuPresentation(snapshot, [], now.valueOf()).pills.map(pill => pill.id)).toEqual([sessionId]);
+  const route = (await f.herdr.resolve(42, sessionId, "/fixture/Codes"))!;
+  await f.herdr.prepare(route, helper);
+  if (change === "overview") f.target.session = null;
+  if (change === "different-session") f.target.session = { agent: "claude", kind: "id", value: "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee" };
+  if (change === "reused-process") f.target.process.start += 1_000_000;
+  if (change === "changed-client") f.client.client.generation++;
+  const afterPreparation = f.requests.length;
+  const effects: unknown[] = [];
+  await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId }, source, effect => effects.push(effect));
+  expect(effects).toMatchObject([{ type: "native_effect", action: "session_focus_failed" }]);
+  expect(f.requests.slice(afterPreparation).some(({ method }) => method === "client.focus_exclusive")).toBe(false);
+  expect(native.focused).toEqual([]);
+  expect(helper.focusRequests).toEqual([]);
+});
+
 it("prepares a Herdr surface without selecting it and focuses without a click-time title lease or process inventory", async () => {
   const f = await fixture();
   const target = (await f.herdr.resolve(42, sessionId, "/fixture/Codes"))!;

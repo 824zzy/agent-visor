@@ -154,7 +154,9 @@ export class NativeSessionControls implements SessionControls {
   revalidatesFocus(session: DiscoveredProviderSession): boolean {
     // Herdr validates the exact live pane, session and native process on focus.
     // This does not grant send/cancel authority or bypass Claude's view checks.
-    return session.provider === "codex" && session.controlTarget?.kind === "herdr_surface";
+    return session.controlTarget?.kind === "herdr_surface"
+      && (session.provider === "codex"
+        || (session.provider === "claude_code" && session.controlTarget.target.claudeAttachment === true));
   }
 
   async openGhosttyResume(target: NativeHelperGhosttyResumeTarget): Promise<NativeHelperGhosttyResumeDispatch> {

@@ -17,6 +17,8 @@ export type HerdrProcessContext = {
   socketPath: string; paneId: string;
   codexHome?: string;
   codexWrapper?: { pid: number; processStartToken: string };
+  /** A parked frontend needs the host's current full conversation UUID, including on cached clicks. */
+  claudeAttachment?: true;
 };
 type ClientReference = { boot_id: string; client_id: number; generation: number };
 // Only nonce proofs minted by this daemon's background preparation are
@@ -52,6 +54,7 @@ function contextValid(value: HerdrProcessContext): boolean {
     && isVerifiableProcessInstanceToken(value.serverPID, value.serverProcessStartToken)
     && (!value.codexWrapper || (value.provider === "codex"
       && isVerifiableProcessInstanceToken(value.codexWrapper.pid, value.codexWrapper.processStartToken)))
+    && (value.claudeAttachment === undefined || (value.provider === "claude_code" && value.claudeAttachment === true))
     && uuid(value.sessionId) && path.isAbsolute(value.cwd) && value.cwd.length <= 4096
     && path.isAbsolute(value.socketPath) && Buffer.byteLength(value.socketPath) <= 103
     && validPaneId(value.paneId)
@@ -75,6 +78,21 @@ export class HerdrClient {
   private pendingPreparation = 0;
   constructor(private readonly readContext?: (pid: number) => Promise<HerdrProcessContext | undefined>,
               private readonly deadlineMs = 400, private readonly system: HerdrSystem = liveSystem) {}
+  /** A parked Claude frontend's displayed UUID comes only from the exact native pane. */
+  async resolveClaudeAttachment(pid: number, cwd: string): Promise<HerdrSurfaceTarget | undefined> {
+    try {
+      const context = await (this.readContext ? this.readContext(pid)
+        : readLiveContext(pid, "00000000-0000-0000-0000-000000000000", cwd, this.system));
+      if (!context || context.provider !== "claude_code" || context.claudeAttachment !== true || !contextValid(context)) return undefined;
+      const identity = await this.socketIdentity(context.socketPath);
+      const response = await this.rpc(context.socketPath, identity, "client.target", { pane_id: context.paneId });
+      const target = response.target;
+      if (!isRecord(target) || !isRecord(target.session) || target.session.agent !== "claude"
+        || target.session.kind !== "id" || typeof target.session.value !== "string" || !uuid(target.session.value)) return undefined;
+      const sessionId = target.session.value;
+      return new HerdrClient(async () => ({ ...context, sessionId }), this.deadlineMs, this.system).resolve(pid, sessionId, cwd);
+    } catch { return undefined; }
+  }
   /** Read the host's current native Codex identity, never a catalog/cwd guess. */
   async resolveCodex(pid: number, cwd: string, expectedHome: string): Promise<HerdrSurfaceTarget | undefined> {
     try {
@@ -125,7 +143,8 @@ export class HerdrClient {
         const identity = await this.codexIdentity(context);
         if (identity?.sessionId !== context.sessionId) return undefined;
         codexTuiBinding = identity.binding;
-      } else if ((context.provider === "codex" || target.session != null) && !sameSession(target.session, context)) return undefined;
+      } else if ((context.provider === "codex" || context.claudeAttachment || target.session != null)
+        && !sameSession(target.session, context)) return undefined;
       const listed = await this.rpc(context.socketPath, identity, "client.list", {});
       if (listed.boot_id !== target.boot_id || listed.unclassified_connections !== 0
         || !revision(listed.view_revision) || !Array.isArray(listed.clients) || listed.clients.length !== 1) return undefined;
@@ -451,6 +470,7 @@ function sameRoute(a: HerdrSurfaceTarget, b: HerdrSurfaceTarget): boolean {
     && a.cwd === b.cwd && a.paneId === b.paneId && a.socketPath === b.socketPath && a.socketIdentity === b.socketIdentity
     && a.serverPID === b.serverPID && a.serverProcessStartToken === b.serverProcessStartToken
     && a.codexHome === b.codexHome
+    && a.claudeAttachment === b.claudeAttachment
     && same(a.codexTuiBinding, b.codexTuiBinding)
     && same(a.codexWrapper, b.codexWrapper)
     && same(a.target, b.target) && same(a.client, b.client) && same(a.clientProcess, b.clientProcess);
@@ -547,11 +567,19 @@ async function readLiveContext(pid: number, sessionId: string, cwd: string, syst
   }
   const configRoot = field("CLAUDE_CONFIG_DIR");
   if (configRoot && (!path.isAbsolute(configRoot) || configRoot.length > 4096 || /[\u0000-\u001f]/.test(configRoot))) return undefined;
+  let claudeAttachment: true | undefined;
   if (provider === "claude_code") {
     const metadata = await system.readClaudeMetadata(pid, configRoot); if (!metadata) return undefined;
     const row = JSON.parse(metadata);
-    if (!isRecord(row) || row.pid !== pid || row.kind !== "interactive" || row.parkedJobId !== undefined
-      || row.sessionId !== sessionId || row.cwd !== cwd || typeof row.procStart !== "string") return undefined;
+    if (!isRecord(row) || row.pid !== pid || row.kind !== "interactive"
+      || typeof row.sessionId !== "string" || !uuid(row.sessionId)
+      || row.cwd !== cwd || typeof row.procStart !== "string") return undefined;
+    if (row.parkedJobId !== undefined) {
+      if (typeof row.parkedJobId !== "string" || !/^[0-9a-f]{8}$/i.test(row.parkedJobId) || row.spare === true) return undefined;
+      // parkedJobId and the frontend's old UUID are not displayed-conversation proof.
+      // resolve() must validate the exact current native Herdr session instead.
+      claudeAttachment = true;
+    } else if (row.sessionId !== sessionId) return undefined;
     const started = /^\w{3} \w{3}\s+\d+ [\d:]+ \d{4}$/.test(row.procStart) ? row.procStart + " UTC" : row.procStart;
     if (Date.parse(started) !== Date.parse(child.started)) return undefined;
   }
@@ -572,6 +600,7 @@ async function readLiveContext(pid: number, sessionId: string, cwd: string, syst
     }
   }
   return { provider, pid, processStartToken: token, sessionId, cwd, ...(codexHome ? { codexHome } : {}),
+    ...(claudeAttachment ? { claudeAttachment } : {}),
     ...(codexWrapper ? { codexWrapper } : {}),
     serverPID, serverProcessStartToken: serverToken, socketPath, paneId };
 }

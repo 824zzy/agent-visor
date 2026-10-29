@@ -34,6 +34,7 @@ import {
 import { ClaudeDesktopSessions } from "./claude-desktop.js";
 import { resolveClaudePresence, type ClaudePresenceReport } from "./claude-presence.js";
 import { ClaudeResumeAdapter } from "./claude-resume.js";
+import type { HerdrSurfaceTarget } from "./herdr.js";
 export type { ClaudePresenceReport } from "./claude-presence.js";
 import {
   applicationTargetForProcess, isRecord, iso, ownerForProcess, processInstanceToken,
@@ -174,6 +175,7 @@ export class ClaudeProvider implements ProviderAdapter {
           ? [[row.id!.toLowerCase(), row] as const] : []),
     );
     const backgroundMetadata = new Map<string, BackgroundMetadata>();
+    const herdrAttachments = new Map<string, HerdrSurfaceTarget | undefined>();
     const hiddenInventoryJobs = new Set<string>();
     const resumedJobSessionIds = new Set<string>();
     const resolvedClaudeExecutable = this.environment.claudeExecutable
@@ -264,6 +266,16 @@ export class ClaudeProvider implements ProviderAdapter {
       // Its own UUID/parkedJobId do not identify that displayed conversation.
       if (kind === "interactive" && metadata.parkedJobId !== undefined) {
         parkedSessionIds.add(sessionID);
+        const owner = ownerForProcess(pid, processes);
+        if (inventory?.authoritative && !inventoryRead.outage && (owner === "Herdr" || owner === "Unknown")) {
+          const attachment = await this.environment.herdrClaudeAttachment?.(pid, cwd).catch(() => undefined);
+          const displayedID = fullSessionID(attachment?.sessionId);
+          if (attachment && displayedID && [...inventoryRows.values()].some(row =>
+            fullSessionID(row.sessionId) === displayedID && row.cwd === cwd)) {
+            // Multiple frontends for one UUID are ambiguous; never let directory iteration choose a pane.
+            herdrAttachments.set(displayedID, herdrAttachments.has(displayedID) ? undefined : attachment);
+          }
+        }
         continue;
       }
       const backgroundTarget = kind === "bg"
@@ -467,14 +479,21 @@ export class ClaudeProvider implements ProviderAdapter {
         const interactiveIndex = results.findIndex((candidate) =>
           candidate.id.toLowerCase() === transcriptSessionID.toLowerCase());
         const interactive = results[interactiveIndex];
+        const herdrAttachment = herdrAttachments.get(transcriptSessionID.toLowerCase());
         const session = await this.backgroundSession(
           row, metadata, summary, transcript, transcriptStamp, processes, claudeExecutable,
           inventory.authoritative, inventory.observedAt, this.environment.now().valueOf(),
           !inventoryRead.outage,
-          interactiveSessionIds.has(transcriptSessionID.toLowerCase()) || presenceByJob.get(row.id!)?.reason === "conversation",
+          interactiveSessionIds.has(transcriptSessionID.toLowerCase()) || herdrAttachment !== undefined
+            || presenceByJob.get(row.id!)?.reason === "conversation",
           interactive?.turnState,
         );
         if (session) {
+          if (herdrAttachment && !interactive) {
+            session.owner = "Herdr";
+            session.canOpenOwner = true;
+            session.controlTarget = { kind: "herdr_surface", target: herdrAttachment };
+          }
           const evidence = presenceByJob.get(row.id!);
           if (evidence && (evidence.reason === "read_failed"
             || evidence.reason === "reader_unavailable"
@@ -562,7 +581,8 @@ export class ClaudeProvider implements ProviderAdapter {
     this.hiddenSessionIdsForPublication = new Set([
       ...spares,
       ...resumedJobSessionIds,
-      ...[...parkedSessionIds].filter((id) => !interactiveSessionIds.has(id.toLowerCase())),
+      ...[...parkedSessionIds].filter((id) => !interactiveSessionIds.has(id.toLowerCase())
+        && !herdrAttachments.get(id.toLowerCase())),
       ...this.removedConversationIds.keys(),
     ]);
     // Discovery prepares the exact process route. A click re-reads only that
