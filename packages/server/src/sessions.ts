@@ -37,6 +37,9 @@ import {
   TRANSCRIPT_STALE_CEILING_MS,
 } from "@agent-visor/protocol";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { SessionFocusUnavailableError, focusUnavailableMessage } from "./session-focus-error.js";
+import { navigationStep } from "./navigation-diagnostics.js";
 import {
   chmodSync,
   closeSync,
@@ -652,6 +655,7 @@ export class SessionRepository {
   private readonly listeners = new Set<(snapshot: SessionSnapshot) => void>();
   private readonly chatSettingsListeners = new Set<ChatSettingsListener>();
   private readonly controlBySession = new Map<string, DiscoveredProviderSession>();
+  private readonly unavailableFocusBySession = new Map<string, { provider: ProviderID }>();
   private readonly externalActions = new Map<string, Map<string, ExternalApprovalRecord>>();
   private readonly hookRequests = new Map<string, HookSessionEvent>();
   /** Last-known unanswered input retained after its exact response route is lost. */
@@ -1984,12 +1988,17 @@ export class SessionRepository {
     }
     let session = this.controlBySession.get(sessionId);
     if (session?.owner === "Codex CLI" && !session.controlTarget) {
+      this.invalidateFocus(session, "route_missing");
       return "Agent Visor couldn’t identify this conversation’s Codex CLI terminal. Open it directly in your terminal.";
     }
     if (session?.owner === "Herdr" && session.controlTarget?.kind !== "herdr_surface") {
+      this.invalidateFocus(session, "route_missing");
       return "Agent Visor could not verify this conversation’s current Herdr pane. No new session was created.";
     }
-    if (!session || !this.controls) return "Exact session focus is unavailable.";
+    if (!session || !this.controls) {
+      navigationStep("focus_check", { focusReason: session ? "controls_unavailable" : "session_missing", outcome: "failed" });
+      return focusUnavailableMessage;
+    }
     const completion = this.readyCompletionIdentity(sessionId);
     // Claude terminals can enter Agent View or another conversation without
     // changing their PID. Revalidate both interactive and background targets
@@ -2003,11 +2012,15 @@ export class SessionRepository {
         || session.controlTarget?.kind === "terminal")))) {
       const resolved = await this.resolveExactSession(sessionId, false, true);
       if (!resolved || resolved.resolutionUnavailable || !resolved.controlTarget) {
-        return "Exact session focus is unavailable.";
+        this.invalidateFocus(session, "lookup_unavailable");
+        return focusUnavailableMessage;
       }
       session = resolved;
     }
-    if (!session.controlTarget) return "Exact session focus is unavailable.";
+    if (!session.controlTarget) {
+      this.invalidateFocus(session, "route_missing");
+      return focusUnavailableMessage;
+    }
     if (isTerminalChatRoute(session) && this.terminalNextTurnBySession.has(sessionId)) {
       return unavailableMessage("turn_in_progress");
     }
@@ -2029,10 +2042,27 @@ export class SessionRepository {
       }
       return undefined;
     } catch (error) {
+      if (error instanceof SessionFocusUnavailableError) this.invalidateFocus(session, "native_focus_failed");
       return error instanceof Error ? error.message : "Exact session focus failed.";
     } finally {
       this.releaseChatStateOperation(sessionId, reservation);
     }
+  }
+
+  private invalidateFocus(session: DiscoveredProviderSession,
+    focusReason: "lookup_unavailable" | "route_missing" | "native_focus_failed"): void {
+    const current = this.controlBySession.get(session.id);
+    if (!current || current.provider !== session.provider
+      || !isDeepStrictEqual(current.controlTarget, session.controlTarget)) return;
+    navigationStep("route_invalidated", { focusReason, targetKind: session.controlTarget?.kind });
+    this.unavailableFocusBySession.set(session.id, { provider: session.provider });
+    this.publish([...this.lastByProvider.values()].flat());
+  }
+
+  private projectFocusAvailability(session: DiscoveredProviderSession): DiscoveredProviderSession {
+    if (this.unavailableFocusBySession.get(session.id)?.provider !== session.provider) return session;
+    const { controlTarget: _target, ...record } = session;
+    return { ...record, canOpenOwner: false, ambientEligible: false, resolutionUnavailable: true };
   }
 
   async resumeSession(sessionId: string): Promise<ResumeResult> {
@@ -3106,6 +3136,9 @@ export class SessionRepository {
       this.ensureChatGeneration(sessionId);
       return copy;
     }
+    // A failed focus lookup must not replace the current route cache before
+    // focusSession can invalidate and publish the route the user selected.
+    if (freshFocus && (resolved.resolutionUnavailable || !resolved.controlTarget)) return undefined;
     // A hook can enrich a resolved provider record, but it cannot replace its
     // archive/existence evidence. applyHooks keeps Codex lifecycle boundaries
     // authoritative when a hook is stale or belongs to an older turn.
@@ -3238,6 +3271,7 @@ export class SessionRepository {
   }
 
   private async refreshProviders(): Promise<SessionSnapshot> {
+    const unavailableFocusAtStart = new Map(this.unavailableFocusBySession);
     const discovered = await Promise.all(this.providers.map(async (provider) => {
       try {
         const sessions = await provider.discover();
@@ -3263,6 +3297,20 @@ export class SessionRepository {
       }
     }));
     const providerDiscovered = discovered.flat();
+    // Authority belongs to the adapter bucket, which may publish a row for
+    // another normalized provider (for example an observer).
+    for (const [index, provider] of this.providers.entries()) {
+      if (this.providerDiscoveryAuthority.get(provider.id) !== "authoritative") continue;
+      for (const session of discovered[index] ?? []) {
+        const failed = unavailableFocusAtStart.get(session.id);
+        if (failed && this.unavailableFocusBySession.get(session.id) === failed
+          && failed.provider === session.provider
+          && session.canOpenOwner && session.controlTarget && !session.resolutionUnavailable
+          && session.presence?.state === "open") {
+          this.unavailableFocusBySession.delete(session.id);
+        }
+      }
+    }
     // Persist provider identity changes before applying the unavailable
     // presentation overlay. The overlay may intentionally make conversation
     // and turn state unknown, while retention still needs the provider's
@@ -3718,7 +3766,8 @@ export class SessionRepository {
       || paseoOwners.some(owner => !historicalPaseoIDs.has(owner.id) && matchesPaseoAlias(owner, session));
     const effectiveDiscovered = discovered.filter(session => !suppressedSource(session))
       .map((session) => projectLegacySourceEvidence(session))
-      .map((session) => this.projectAmbientEligibility(this.projectAcknowledgedFailure(session)));
+      .map((session) => this.projectFocusAvailability(
+        this.projectAmbientEligibility(this.projectAcknowledgedFailure(session))));
     this.reconcileTerminalNextTurns(effectiveDiscovered);
     const canonicalDiscovered = deduplicateSessions(effectiveDiscovered);
     const authoritative = new Map<string, DiscoveredProviderSession>();
@@ -3745,7 +3794,7 @@ export class SessionRepository {
         // attention overlays below. Keep the exact cache isolated so those
         // derived facts cannot become the next publish's provider evidence.
         this.openedSessionBySession.set(sessionId, structuredClone(copy));
-        return copy;
+        return this.projectFocusAvailability(copy);
       });
     const openedIDs = new Set(openedRecords.map((session) => session.id));
     const ambientIDs = new Set(canonicalDiscovered.map((session) => session.id));
@@ -3820,6 +3869,11 @@ export class SessionRepository {
       const existing = this.controlBySession.get(record.id);
       if (!existing || (record.authority ?? 1) > (existing.authority ?? 1)) {
         this.controlBySession.set(record.id, structuredClone(record));
+      }
+    }
+    for (const [sessionId, failed] of this.unavailableFocusBySession) {
+      if (this.controlBySession.get(sessionId)?.provider !== failed.provider) {
+        this.unavailableFocusBySession.delete(sessionId);
       }
     }
     // Keep exact opened records available to Chat and controls, but do not

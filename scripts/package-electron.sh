@@ -255,6 +255,8 @@ codesign --force --deep --options runtime "${CODESIGN_TIMESTAMP[@]}" \
     --entitlements "$ENTITLEMENTS" --sign "$CODESIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
+node "$SCRIPT_DIR/test-packaged-navigation.mjs" "$APP"
+
 "$ROOT/scripts/create-release-archive.sh" \
     "$APP" "$OUTPUT/AgentVisor-v$VERSION.zip"
 shasum -a 256 "$OUTPUT/AgentVisor-v$VERSION.zip" > "$OUTPUT/AgentVisor-v$VERSION.zip.sha256"

@@ -2,7 +2,7 @@ import { readCodexTuiBinding, verifyCodexTuiBinding, type CodexTuiBinding } from
 import type { NativeHelperGhosttyBinding } from "@agent-visor/protocol";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readCodexCliObservation, type CodexCliObservation } from "./codex-cli-observer.js";
-import { navigationStep } from "../navigation-diagnostics.js";
+import { navigationStep, type FocusFailureReason } from "../navigation-diagnostics.js";
 import { createConnection } from "node:net";
 import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -125,25 +125,25 @@ export class HerdrClient {
     try {
       const context = await (this.readContext ? this.readContext(pid) : readLiveContext(pid, sessionId, cwd, this.system));
       if (!context || !contextValid(context) || context.pid !== pid
-        || context.sessionId !== sessionId || context.cwd !== cwd) return undefined;
+        || context.sessionId !== sessionId || context.cwd !== cwd) return focusRejected("frontend_unavailable");
       const identity = await this.socketIdentity(context.socketPath);
       const result = await this.rpc(context.socketPath, identity, "client.target", { pane_id: context.paneId });
       const target = result.target;
       if (!isRecord(target) || !bounded(target.boot_id) || target.pane_id !== context.paneId
-        || !bounded(target.terminal_id) || !processInstance(target.process)) return undefined;
+        || !bounded(target.terminal_id) || !processInstance(target.process)) return focusRejected("route_missing");
       let claudeForegroundChild: HerdrProcessContext["claudeForegroundChild"];
       if (target.process.pid === context.pid) {
-        if (Math.floor(target.process.start / 1_000_000) !== Number(context.processStartToken.split(":")[2]) / 1000) return undefined;
+        if (Math.floor(target.process.start / 1_000_000) !== Number(context.processStartToken.split(":")[2]) / 1000) return focusRejected("process_changed");
       } else {
         const wrapper = context.codexWrapper;
         if (context.provider === "codex" && wrapper && target.process.pid === wrapper.pid) {
-          if (Math.floor(target.process.start / 1_000_000) !== Number(wrapper.processStartToken.split(":")[2]) / 1000) return undefined;
+          if (Math.floor(target.process.start / 1_000_000) !== Number(wrapper.processStartToken.split(":")[2]) / 1000) return focusRejected("process_changed");
         } else if (context.provider === "claude_code" && !context.claudeAttachment) {
-          if (target.session != null && !sameSession(target.session, context)) return undefined;
+          if (target.session != null && !sameSession(target.session, context)) return focusRejected("identity_changed");
           claudeForegroundChild = context.claudeForegroundChild ?? await this.claudeToolProcess(context, target.process);
           if (!claudeForegroundChild || target.process.pid !== claudeForegroundChild.pid
-            || Math.floor(target.process.start / 1_000_000) !== Number(claudeForegroundChild.processStartToken.split(":")[2]) / 1000) return undefined;
-        } else return undefined;
+            || Math.floor(target.process.start / 1_000_000) !== Number(claudeForegroundChild.processStartToken.split(":")[2]) / 1000) return focusRejected("process_changed");
+        } else return focusRejected("process_changed");
       }
       let codexTuiBinding: CodexTuiBinding | undefined;
       // Claude's current per-PID session metadata proves its UUID. Codex
@@ -152,17 +152,17 @@ export class HerdrClient {
         // A current observer can supply the missing UUID, but cannot override
         // a host identity. Re-read it even on prepared clicks and readback.
         const identity = await this.codexIdentity(context);
-        if (identity?.sessionId !== context.sessionId) return undefined;
+        if (identity?.sessionId !== context.sessionId) return focusRejected("identity_changed");
         codexTuiBinding = identity.binding;
       } else if ((context.provider === "codex" || context.claudeAttachment || target.session != null)
-        && !sameSession(target.session, context)) return undefined;
+        && !sameSession(target.session, context)) return focusRejected("identity_changed");
       const listed = await this.rpc(context.socketPath, identity, "client.list", {});
       if (listed.boot_id !== target.boot_id || listed.unclassified_connections !== 0
-        || !revision(listed.view_revision) || !Array.isArray(listed.clients) || listed.clients.length !== 1) return undefined;
+        || !revision(listed.view_revision) || !Array.isArray(listed.clients) || listed.clients.length !== 1) return focusRejected("client_unavailable");
       const client = listed.clients[0];
       if (!isRecord(client) || !clientReference(client.client) || client.client.boot_id !== target.boot_id
         || client.presentation_capable !== true || client.binding_capable !== true || client.surface_active !== true
-        || !revision(client.projection_revision) || !processInstance(client.local_process)) return undefined;
+        || !revision(client.projection_revision) || !processInstance(client.local_process)) return focusRejected("client_unavailable");
       const localLease = preparationLeases.get(context.socketPath + "\u0000" + identity);
       const localNonce = localLease && same(localLease.client, client.client) ? localLease.nonce : undefined;
       if (client.binding != null && (!isRecord(client.binding)
@@ -170,13 +170,13 @@ export class HerdrClient {
         || (client.binding.state !== "released"
           && !(ownLeaseNonce && client.binding.nonce === ownLeaseNonce && client.binding.state === "applied")
           && !(localNonce && client.binding.nonce === localNonce
-            && ["pending", "applied"].includes(String(client.binding.state)))))) return undefined;
+            && ["pending", "applied"].includes(String(client.binding.state)))))) return focusRejected("client_unavailable");
       return { ...context, ...(claudeForegroundChild ? { claudeForegroundChild } : {}),
         ...(codexTuiBinding ? { codexTuiBinding } : {}),
         socketIdentity: identity, target: target as NavigationTarget,
         client: client.client, clientProcess: client.local_process,
         viewRevision: listed.view_revision, projectionRevision: client.projection_revision };
-    } catch { return undefined; }
+    } catch { return focusRejected("host_unavailable"); }
   }
 
   private async claudeToolProcess(context: HerdrProcessContext, target: ProcessInstance): Promise<HerdrProcessContext["claudeForegroundChild"]> {
@@ -503,6 +503,11 @@ export class HerdrClient {
       });
     });
   }
+}
+
+function focusRejected(focusReason: FocusFailureReason): undefined {
+  navigationStep("focus_check", { focusReason, outcome: "failed" });
+  return undefined;
 }
 
 function sameRoute(a: HerdrSurfaceTarget, b: HerdrSurfaceTarget): boolean {

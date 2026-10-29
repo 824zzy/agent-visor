@@ -292,7 +292,13 @@ describe("Herdr hosted conversations", () => {
       type: "native_effect", action: "session_focus_failed",
       message: "Agent Visor could not verify this conversation’s current Herdr pane. No new session was created.",
     }]);
-    expect(repository.current()).toEqual(before);
+    const after = repository.current().sessions[0]!;
+    expect(after).toMatchObject({
+      canOpenOwner: false, ambientEligible: false,
+      section: before.sessions[0]!.section, updatedAt: before.sessions[0]!.updatedAt,
+    });
+    expect(after.completionUnseen).toBe(before.sessions[0]!.completionUnseen);
+    expect(after.attention).toEqual(before.sessions[0]!.attention);
     expect([
       ...helper.terminalFocusRequests, ...helper.focusRequests, ...helper.codexThreadRequests,
       ...helper.claudeAttachRequests, ...helper.ghosttyTerminalFocusRequests, ...helper.terminalSendRequests,

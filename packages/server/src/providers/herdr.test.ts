@@ -179,6 +179,113 @@ it("keeps a Claude pill focused on its exact Herdr pane while a descendant tool 
   expect(helper.terminalFocusRequests).toEqual([]);
 });
 
+it("removes a stale Claude pill after exact lookup fails and restores it on verified discovery", async () => {
+  const f = await claudeToolFixture();
+  const environment = { ...f.environment, claudeAgentInventory: async () => ({
+    kind: "success" as const, root: "/fixture/.claude", rows: [],
+    authoritative: true, freshness: "fresh" as const, startedAt: now.valueOf(), completedAt: now.valueOf(),
+  }) };
+  const helper = new FakeNativeHelper();
+  const native = { ...nativeHost(), prepareGhosttyBinding: async () => {} };
+  Object.assign(helper, native);
+  const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
+    target => f.herdr.prepare(target, helper));
+  const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+  source.setControls(controls);
+  const original = (await source.refresh()).sessions.find(row => row.id === sessionId)!;
+  expect(menuPresentation(source.current(), [], now.valueOf()).pills.map(pill => pill.id)).toContain(sessionId);
+
+  // The same frontend now belongs to a different conversation before the
+  // ambient refresh has replaced the pill the user can still click.
+  f.metadata.sessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const effects: Array<{ message?: string }> = [];
+  const diagnostics = new NavigationDiagnostics(path.dirname(f.context.socketPath));
+  await diagnostics.run(sessionId, "standard", () => activateMenuPill({
+    version: 1, type: "event", event: "activate_pill", sessionId,
+  }, source, effect => effects.push(effect)));
+  expect(effects).toMatchObject([{ action: "session_focus_failed",
+    message: "Agent Visor could not verify this conversation’s original window. It will check again in the background. No new session was opened.",
+  }]);
+  await diagnostics.flush();
+  const trace = await readFile(path.join(path.dirname(f.context.socketPath), "diagnostics/pill-navigation.jsonl"), "utf8");
+  const events = trace.trim().split("\n").map(line => JSON.parse(line));
+  expect(events).toContainEqual(expect.objectContaining({ stage: "focus_check", focusReason: "identity_changed", outcome: "failed" }));
+  expect(events).toContainEqual(expect.objectContaining({ stage: "route_invalidated", focusReason: "lookup_unavailable" }));
+  expect(trace).not.toContain(sessionId);
+  expect(trace).not.toContain("/fixture");
+  expect(native.focused).toEqual([]);
+  expect(source.current().sessions.find(row => row.id === sessionId)).toMatchObject({
+    canOpenOwner: false,
+    ambientEligible: false,
+    presence: original.presence,
+    section: original.section,
+    sessionState: { conversation: original.sessionState!.conversation, turn: original.sessionState!.turn },
+  });
+  expect(source.current().sessions.find(row => row.id === sessionId)?.completionUnseen).toBe(original.completionUnseen);
+  expect(menuPresentation(source.current(), [], now.valueOf()).pills.map(pill => pill.id)).not.toContain(sessionId);
+
+  f.metadata.sessionId = sessionId;
+  await source.refresh();
+  expect(menuPresentation(source.current(), [], now.valueOf()).pills.map(pill => pill.id)).toContain(sessionId);
+  await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId }, source,
+    effect => effects.push(effect));
+  expect(effects).toHaveLength(1);
+  expect(f.client.pane_id).toBe("w1:p7");
+  expect(native.focused).toHaveLength(1);
+});
+
+it("withdraws a Claude pill when its native Herdr target changes and restores only a freshly verified route", async () => {
+  const f = await claudeToolFixture();
+  f.metadata.status = "busy";
+  const environment = { ...f.environment, claudeAgentInventory: async () => ({
+    kind: "success" as const, root: "/fixture/.claude", rows: [],
+    authoritative: true, freshness: "fresh" as const, startedAt: now.valueOf(), completedAt: now.valueOf(),
+  }) };
+  const helper = new FakeNativeHelper();
+  const native = { ...nativeHost(), prepareGhosttyBinding: async () => {} };
+  Object.assign(helper, native);
+  const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
+    target => f.herdr.prepare(target, helper));
+  const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+  source.setControls(controls);
+  await source.refresh();
+  // Metadata still names this conversation, but the host now exposes a new
+  // process instance. The native route guard must reject the cached route.
+  f.target.process.start += 1_000_000;
+  const effects: unknown[] = [];
+  const diagnostics = new NavigationDiagnostics(path.dirname(f.context.socketPath));
+  await diagnostics.run(sessionId, "standard", () => activateMenuPill({
+    version: 1, type: "event", event: "activate_pill", sessionId,
+  }, source, effect => effects.push(effect)));
+  await diagnostics.flush();
+  const events = (await readFile(path.join(path.dirname(f.context.socketPath), "diagnostics/pill-navigation.jsonl"), "utf8"))
+    .trim().split("\n").map(line => JSON.parse(line));
+  expect(events).toContainEqual(expect.objectContaining({ stage: "focus_check", focusReason: "process_changed", outcome: "failed" }));
+  expect(effects).toMatchObject([{ action: "session_focus_failed" }]);
+  expect(native.focused).toEqual([]);
+  expect(menuPresentation(source.current(), [], now.valueOf()).pills.map(pill => pill.id)).not.toContain(sessionId);
+  expect(source.current().sessions.find(row => row.id === sessionId)).toMatchObject({
+    canOpenOwner: false, presence: { state: "open" },
+    sessionState: { conversation: "open", turn: "working" },
+  });
+  await source.refresh();
+  expect(menuPresentation(source.current(), [], now.valueOf()).pills.map(pill => pill.id)).not.toContain(sessionId);
+
+  // A valid busy-to-idle foreground transition is rediscovered in the
+  // background. No click is allowed to select an unverified replacement.
+  f.metadata.status = "idle";
+  f.target.process = { pid: 42, start: 1792465200000123 };
+  await source.refresh();
+  expect(menuPresentation(source.current(), [], now.valueOf()).pills.map(pill => pill.id)).toContain(sessionId);
+  expect(source.current().sessions.find(row => row.id === sessionId)?.sessionState?.turn).toBe("ready");
+  await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId }, source,
+    effect => effects.push(effect));
+  expect(effects).toHaveLength(1);
+  expect(native.focused).toHaveLength(1);
+});
+
 it.each(["unrelated", "different-tty", "background-group", "reused-owner", "reused-child", "conflicting-session", "cycle", "parked", "missing-proof"])(
   "rejects a Claude foreground child without current owning-conversation proof (%s)", async change => {
   const f = await claudeToolFixture();

@@ -226,6 +226,21 @@ recovery guidance.
 - CI builds and validates the supported ad-hoc Release artifact without Apple
   credentials.
 
+## Navigation acceptance
+
+Electron packaging runs `test-packaged-navigation.mjs` against the signed app
+before creating the release ZIP. The check imports product modules only from
+that artifact, with fixture Ghostty/Herdr controls and a private fixture socket.
+It verifies exact target selection, route loss and recovery, busy/idle state,
+and fresh repository startup. It performs no host discovery, terminal input,
+real window focus or session restart.
+
+After extracting the final release ZIP, run `npm run test:packaged-navigation --
+"/path/to/Agent Visor.app"` and record its result with the archive hash. This
+fixture gate does not replace manual navigation acceptance on supported
+Ghostty versions and Herdr using the same artifact. Keep failed evidence and
+block publication until the affected navigation case passes.
+
 ## References
 
 - [Apple TN2206: macOS Code Signing In Depth](https://developer.apple.com/library/archive/technotes/tn2206/_index.html)

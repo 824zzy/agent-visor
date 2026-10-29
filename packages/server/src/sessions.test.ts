@@ -15,8 +15,9 @@ import {
 } from "./sessions.js";
 import { sessionPresenceProjection, type ChatPage, type NativeHelperGhosttyResumeDispatch } from "@agent-visor/protocol";
 import { processInstanceToken } from "./providers/shared.js";
-import { FakeNativeHelper } from "./native-helper.js";
+import { FakeNativeHelper, NativeHelperRequestError } from "./native-helper.js";
 import { NativeSessionControls } from "./session-controls.js";
+import { menuPresentation } from "./menu.js";
 import type { CodexRouteEvent } from "./codex-turn.js";
 import type { RetainedHistoryResumeCapability } from "./retained-history.js";
 
@@ -2093,9 +2094,169 @@ describe("SessionRepository", () => {
     expect(await repository.focusSession(id)).toBeUndefined();
     expect(helper.claudeAttachRequests).toHaveLength(1);
     present = false;
-    expect(await repository.focusSession(id)).toBe("Exact session focus is unavailable.");
+    expect(await repository.focusSession(id)).toBe("Agent Visor could not verify this conversation’s original window. It will check again in the background. No new session was opened.");
     expect(resolutions).toBe(2);
     expect(helper.claudeAttachRequests).toHaveLength(1);
+  });
+
+  it.each((["ready", "working", "question", "permission"] as const).flatMap(phase =>
+    (["claude_code", "pi"] as const).map(adapterId => ({ phase, adapterId }))))(
+    "invalidates failed Ghostty navigation without changing $phase lifecycle or attention ($adapterId observer)", async ({ phase, adapterId }) => {
+    const timestamp = new Date("2026-08-22T08:00:00.000Z");
+    const record: DiscoveredProviderSession = {
+      ...readyLive, id: "focus-transition", provider: "claude_code", owner: "Ghostty",
+      presence: { state: "open", evidence: "frontend", observedAt: timestamp.toISOString() },
+      section: phase === "question" || phase === "permission" ? "needs_you" : phase,
+      turnState: phase === "question" || phase === "permission" ? "needs_you" : phase,
+      ...(phase === "ready" ? { completionAt: timestamp.toISOString() } : {}),
+      ...(phase === "question" || phase === "permission" ? { attention: {
+        kind: phase, evidence: "current", observedAt: timestamp.toISOString(),
+      } as const } : {}),
+      controlTarget: { kind: "terminal", target: {
+        application: "Ghostty", pid: 42, cwd: readyLive.cwd, tty: "ttys023",
+        processStartToken: processInstanceToken(42, timestamp)!,
+      } },
+    };
+    const provider: ProviderAdapter = { id: adapterId, discover: async () => [structuredClone(record)],
+      resolve: async () => structuredClone(record),
+      resolveForFocus: async () => structuredClone(record) };
+    const helper = new FakeNativeHelper();
+    let available = false;
+    helper.focusTerminal = async () => {
+      if (!available) throw new NativeHelperRequestError("The terminal surface is no longer available.", "surface_unavailable");
+    };
+    const source = new SessionRepository([provider], { now: () => timestamp });
+    source.setControls(new NativeSessionControls(helper));
+    const original = (await source.refresh()).sessions[0]!;
+    const observed: boolean[] = [];
+    source.subscribe(snapshot => observed.push(snapshot.sessions[0]?.canOpenOwner ?? false));
+    expect(await source.focusSession(record.id)).toContain("terminal surface");
+    const failed = source.current().sessions[0]!;
+    expect(failed).toMatchObject({ canOpenOwner: false, presence: original.presence,
+      section: original.section, sessionState: { conversation: "open", turn: original.sessionState!.turn } });
+    expect(failed.attention).toEqual(original.attention);
+    expect(failed.completionUnseen).toBe(original.completionUnseen);
+    expect(observed).toContain(false);
+    expect(menuPresentation(source.current(), [], timestamp.valueOf()).pills).toEqual([]);
+
+    available = true;
+    await source.refresh();
+    expect(source.current().sessions[0]).toMatchObject({ canOpenOwner: true, section: original.section });
+    expect(source.current().sessions[0]?.completionUnseen).toBe(original.completionUnseen);
+    expect(menuPresentation(source.current(), [], timestamp.valueOf()).pills[0]?.phase)
+      .toBe(phase === "question" || phase === "permission" ? "needs_you" : phase);
+    expect(await source.focusSession(record.id)).toBeUndefined();
+    if (phase === "ready") expect(source.current().sessions[0]?.completionUnseen).not.toBe(true);
+  });
+
+  it.each(["missing", "unroutable"] as const)("keeps failed exact focus withdrawn through an older refresh (%s)", async failure => {
+    const record: DiscoveredProviderSession = { ...readyLive, id: "refresh-race", provider: "claude_code",
+      presence: { state: "open", evidence: "frontend", observedAt: readyLive.updatedAt },
+      controlTarget: { kind: "claude_background", target: {
+        jobId: "5118cfe0", cwd: readyLive.cwd, executable: "/fixture/claude", application: "Ghostty",
+      } } };
+    let release: (() => void) | undefined;
+    let block = false;
+    const provider: ProviderAdapter = { id: "claude_code", discover: async () => {
+      const captured = structuredClone(record);
+      if (block) await new Promise<void>(resolve => { release = resolve; });
+      return [captured];
+    }, resolveForFocus: async () => failure === "missing" ? undefined : {
+      ...record, canOpenOwner: false, controlTarget: undefined,
+    } };
+    const source = new SessionRepository([provider], { now: () => new Date(readyLive.updatedAt) });
+    source.setControls(new NativeSessionControls(new FakeNativeHelper()));
+    await source.refresh();
+    block = true;
+    const staleRefresh = source.refresh();
+    expect(release).toBeTypeOf("function");
+    expect(await source.focusSession(record.id)).toBeDefined();
+    expect(source.current().sessions[0]?.canOpenOwner).toBe(false);
+    release!();
+    await staleRefresh;
+    expect(source.current().sessions[0]?.canOpenOwner).toBe(false);
+    expect(menuPresentation(source.current(), [], Date.parse(readyLive.updatedAt)).pills).toEqual([]);
+    block = false;
+    await source.refresh();
+    expect(source.current().sessions[0]?.canOpenOwner).toBe(true);
+  });
+
+  it("retains failed navigation as open until authoritative discovery confirms closure", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "visor-focus-history-"));
+    try {
+      const id = "11111111-1111-4111-8111-111111111111";
+      const transcriptPath = path.join(directory, `${id}.jsonl`);
+      writeFileSync(transcriptPath, "{}\n");
+      const record: DiscoveredProviderSession = { ...readyLive, id, provider: "claude_code",
+        cwd: directory, chatPath: transcriptPath,
+        presence: { state: "open", evidence: "frontend", observedAt: readyLive.updatedAt },
+        historyIdentity: { verified: true, host: "Ghostty", canonicalId: id },
+        controlTarget: { kind: "terminal", target: { application: "Ghostty", pid: 42,
+          cwd: directory, tty: "ttys023", processStartToken: processInstanceToken(42, new Date(readyLive.updatedAt))! } },
+      };
+      let open = true;
+      const provider: ProviderAdapter = { id: "claude_code", discover: async () => open ? [record] : [],
+        resolveForFocus: async () => undefined };
+      const source = new SessionRepository([provider], {
+        now: () => new Date(readyLive.updatedAt), retainedHistoryPath: path.join(directory, "history.json"),
+      });
+      source.setControls(new NativeSessionControls(new FakeNativeHelper()));
+      await source.refresh();
+      expect(await source.focusSession(id)).toBeDefined();
+      expect(source.current().sessions[0]?.presence?.state).toBe("open");
+      expect(source.historyPage().sessions).toEqual([]);
+      open = false;
+      await source.refresh();
+      expect(source.current().sessions).toEqual([]);
+      expect(source.historyPage().sessions).toMatchObject([{ id, presence: { state: "closed" } }]);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  it.each(["changed", "reordered"])("guards a newer verified terminal route when an older focus fails late (%s)", async change => {
+    let record: DiscoveredProviderSession = { ...readyLive, id: "late-focus", provider: "claude_code",
+      presence: { state: "open", evidence: "frontend", observedAt: readyLive.updatedAt },
+      controlTarget: { kind: "terminal", target: { application: "Ghostty", pid: 42,
+        cwd: readyLive.cwd, tty: "ttys023", processStartToken: processInstanceToken(42, new Date(readyLive.updatedAt))! } },
+    };
+    const provider: ProviderAdapter = { id: "claude_code", discover: async () => [structuredClone(record)],
+      resolveForFocus: async () => structuredClone(record) };
+    let fail: ((error: Error) => void) | undefined;
+    const helper = new FakeNativeHelper();
+    helper.focusTerminal = () => new Promise<void>((_resolve, reject) => { fail = reject; });
+    const source = new SessionRepository([provider]);
+    source.setControls(new NativeSessionControls(helper));
+    await source.refresh();
+    const focus = source.focusSession(record.id);
+    await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+    record = { ...record, controlTarget: { kind: "terminal", target: change === "changed"
+      ? { application: "Ghostty", pid: 43, cwd: readyLive.cwd, tty: "ttys024",
+        processStartToken: processInstanceToken(43, new Date(readyLive.updatedAt))! }
+      : { tty: "ttys023", cwd: readyLive.cwd, processStartToken: processInstanceToken(42, new Date(readyLive.updatedAt))!,
+        pid: 42, application: "Ghostty" } } };
+    await source.refresh();
+    fail!(new NativeHelperRequestError("Old terminal ended.", "process_terminated"));
+    expect(await focus).toBeDefined();
+    expect(source.current().sessions[0]?.canOpenOwner).toBe(change === "changed");
+  });
+
+  it("withdraws a freshly resolved replacement route if that native focus fails", async () => {
+    const record: DiscoveredProviderSession = { ...readyLive, id: "fresh-replacement", provider: "claude_code",
+      presence: { state: "open", evidence: "frontend", observedAt: readyLive.updatedAt },
+      controlTarget: { kind: "terminal", target: { application: "Ghostty", pid: 42,
+        cwd: readyLive.cwd, tty: "ttys023", processStartToken: processInstanceToken(42, new Date(readyLive.updatedAt))! } },
+    };
+    const provider: ProviderAdapter = { id: "claude_code", discover: async () => [record],
+      resolveForFocus: async () => ({ ...record, controlTarget: { kind: "terminal", target: {
+        application: "Ghostty", pid: 43, cwd: readyLive.cwd, tty: "ttys024",
+        processStartToken: processInstanceToken(43, new Date(readyLive.updatedAt))!,
+      } } }) };
+    const helper = new FakeNativeHelper();
+    helper.focusTerminal = async () => { throw new NativeHelperRequestError("Replacement surface ended.", "surface_unavailable"); };
+    const source = new SessionRepository([provider]);
+    source.setControls(new NativeSessionControls(helper));
+    await source.refresh();
+    expect(await source.focusSession(record.id)).toContain("Replacement surface ended");
+    expect(source.current().sessions[0]?.canOpenOwner).toBe(false);
   });
 
   it("keeps a stable revision while provider data is unchanged", async () => {
@@ -2352,7 +2513,7 @@ describe("SessionRepository", () => {
 
     expect(snapshot.sessions).toEqual([]);
     expect(await repository.focusSession(sessionId)).toBe(
-      "Exact session focus is unavailable.",
+      "Agent Visor could not verify this conversation’s original window. It will check again in the background. No new session was opened.",
     );
   });
 
@@ -3794,7 +3955,7 @@ describe("SessionRepository", () => {
       );
       wrongBoot.setControls({ focus: async () => undefined, send: async () => undefined });
       await wrongBoot.refresh();
-      expect(await wrongBoot.focusSession("pi-1")).toBe("Exact session focus is unavailable.");
+      expect(await wrongBoot.focusSession("pi-1")).toBe("Agent Visor could not verify this conversation’s original window. It will check again in the background. No new session was opened.");
 
       restarted.applyHook({
         sessionId: "pi-1",
@@ -3813,7 +3974,7 @@ describe("SessionRepository", () => {
       );
       ended.setControls({ focus: async () => undefined, send: async () => undefined });
       await ended.refresh();
-      expect(await ended.focusSession("pi-1")).toBe("Exact session focus is unavailable.");
+      expect(await ended.focusSession("pi-1")).toBe("Agent Visor could not verify this conversation’s original window. It will check again in the background. No new session was opened.");
     } finally {
       transcript.remove();
     }

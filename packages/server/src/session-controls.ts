@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { navigationStep } from "./navigation-diagnostics.js";
+import { SessionFocusUnavailableError } from "./session-focus-error.js";
 import {
   chatImageBase64Bytes,
   type ChatImage,
@@ -283,14 +284,18 @@ export class NativeSessionControls implements SessionControls {
       else if (control.kind === "terminal") {
         try { await this.helper.focusTerminal(control.target,
           control.target.application === "Ghostty" ? session.provider === "claude_code" : undefined); }
-        catch (error) { this.preparedTerminalBySession.delete(session.id); throw error; }
+        catch (error) {
+          this.preparedTerminalBySession.delete(session.id);
+          if (serial !== this.focusSerial) return "superseded" as const;
+          throw new SessionFocusUnavailableError(error);
+        }
       }
       else if (control.kind === "herdr_surface") {
         try { await this.openHerdr(control.target, () => serial === this.focusSerial); }
         catch (error) {
           this.preparedHerdrBySession.delete(session.id);
           if (serial !== this.focusSerial) return "superseded" as const;
-          throw error;
+          throw new SessionFocusUnavailableError(error);
         }
         if (serial !== this.focusSerial) return "superseded" as const;
       }

@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import { navigationStep } from "../navigation-diagnostics.js";
+import { navigationStep, type FocusFailureReason } from "../navigation-diagnostics.js";
 import { verifiedTerminalRoute } from "../session-state.js";
 import {
   TRANSCRIPT_STALE_CEILING_MS,
@@ -615,6 +615,7 @@ export class ClaudeProvider implements ProviderAdapter {
 
   async resolveForFocus(sessionId: string): Promise<DiscoveredProviderSession | undefined> {
     const prepared = this.interactiveFocus.get(sessionId);
+    let focusReason: FocusFailureReason = "route_not_prepared";
     if (prepared) {
       try {
         const raw = await this.environment.read(prepared.metadataPath, 256 * 1_024);
@@ -626,11 +627,17 @@ export class ClaudeProvider implements ProviderAdapter {
           navigationStep("route_prepared", { targetKind: prepared.session.controlTarget?.kind });
           return structuredClone(prepared.session);
         }
-      } catch { /* A changed/unreadable route requires full recovery. */ }
+        focusReason = !raw ? "metadata_missing" : !isRecord(metadata) ? "metadata_invalid"
+          : metadata.sessionId !== sessionId || metadata.cwd !== prepared.session.cwd ? "identity_changed" : "frontend_changed";
+      } catch { focusReason = "metadata_invalid"; }
       this.interactiveFocus.delete(sessionId);
     }
+    navigationStep("focus_check", { focusReason, outcome: "failed" });
     navigationStep("route_recovery");
-    return (await this.discover(true)).find((session) => session.id === sessionId);
+    const session = (await this.discover(true)).find((session) => session.id === sessionId);
+    if (!session?.controlTarget) navigationStep("focus_check", { outcome: "failed", focusReason:
+      this.lastDiscoveryAuthority === "unavailable" ? "provider_unavailable" : session ? "route_missing" : "session_missing" });
+    return session;
   }
 
   private async readInventory(force = false): Promise<InventoryRead> {

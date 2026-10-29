@@ -67,6 +67,10 @@ A parked Claude frontend in Herdr can provide exact attachment evidence through 
 
 The product target is less than 50 ms from click to the correct conversation visible and focused. Fixture tests establish exact routing and removal of redundant work, not live latency. Native pill activations carry their local timestamp. Diagnostics retain both daemon duration and native-activation-to-operation duration, distinguish prepared routes from recovery, measure session action queue wait and Herdr RPC/release/readback phases, and capture native helper request/reply boundaries. Native process validation remains inside the native request span. Logs contain no titles, directories, prompts or arguments. Neither operation duration proves when the compositor displayed the frame. Background helper contention and remaining fresh attachment discovery must be measured in candidate acceptance.
 
+A failed exact focus lookup or native terminal/Herdr navigation invalidates that conversation's published Open capability and ambient pill immediately. This route fact preserves the conversation's last verified presence, turn state, current questions/permissions, transcript and unread completion. Only a later authoritative discovery with a verified live target restores navigation; a discovery started before invalidation cannot restore the rejected route. A late failure for an older target cannot invalidate a different newly verified target. Closure still requires independent provider lifetime evidence. Existing background refresh supplies recovery without new timers or automatic session launches.
+
+Click diagnostics include allowlisted `focus_check` and `route_invalidated` reasons for missing/changed metadata, process or session identity changes, unavailable clients/hosts, and native focus rejection. Reasons contain no source text or terminal contents.
+
 Application focus still validates the process identifier against the expected bundle identifier.
 
 The helper can emit pill, window, usage, notification-permission, and exact notification-action events on the same framed connection.

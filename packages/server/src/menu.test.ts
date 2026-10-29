@@ -464,14 +464,20 @@ describe("menu presentation", () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "visor-click-"));
     try {
       const diagnostics = new NavigationDiagnostics(root);
-      await diagnostics.run("private-session", "standard", () => activateMenuPill({
-        version: 1, type: "event", event: "activate_pill", sessionId: "private-session",
-      }, { current: () => snapshot, focusSession: async () => "secret-token-in-error" }, () => {}));
+      await diagnostics.run("private-session", "standard", async () => {
+        navigationStep("focus_check", { focusReason: "metadata_missing", outcome: "failed" });
+        navigationStep("focus_check", { focusReason: "secret-token-in-reason", outcome: "failed" });
+        await activateMenuPill({
+          version: 1, type: "event", event: "activate_pill", sessionId: "private-session",
+        }, { current: () => snapshot, focusSession: async () => "secret-token-in-error" }, () => {});
+      });
       await diagnostics.flush();
       const file = path.join(root, "diagnostics/pill-navigation.jsonl");
       const text = await readFile(file, "utf8");
       const records = text.trim().split("\n").map(line => JSON.parse(line));
-      expect(records.map(record => record.stage)).toEqual(["received", "failed"]);
+      expect(records.map(record => record.stage)).toEqual(["received", "focus_check", "focus_check", "failed"]);
+      expect(records[1].focusReason).toBe("metadata_missing");
+      expect(records[2]).not.toHaveProperty("focusReason");
       expect(new Set(records.map(record => record.clickId)).size).toBe(1);
       expect(records[0].sessionHash).toMatch(/^[0-9a-f]{16}$/);
       expect(text).not.toContain("private-session");

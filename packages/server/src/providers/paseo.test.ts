@@ -448,7 +448,7 @@ describe("Paseo session pills", () => {
     row.status = "idle";
     row.runtimeInfo = undefined;
     row.archivedAt = now.toISOString();
-    expect(await source.focusSession(id)).toBe("Exact session focus is unavailable.");
+    expect(await source.focusSession(id)).toBe("Agent Visor could not verify this conversation’s original window. It will check again in the background. No new session was opened.");
     expect(opened).toHaveLength(1);
   });
 

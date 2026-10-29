@@ -267,7 +267,7 @@ describe("cmux Claude source integration", () => {
       source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined,
         undefined, undefined, undefined, undefined, client.focus.bind(client)));
       expect((await source.refresh()).sessions).toMatchObject([{ owner: "cmux", canOpenOwner: false }]);
-      expect(await source.focusSession(sessionID)).toContain("unavailable");
+      expect(await source.focusSession(sessionID)).toContain("could not verify this conversation’s original window");
       expect(requests.filter(r => r.method === "surface.focus")).toEqual([]);
       expect(helper.terminalFocusRequests).toEqual([]);
       expect(helper.claudeAttachRequests).toEqual([]);

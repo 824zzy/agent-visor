@@ -7,13 +7,21 @@ import { nativeHelperFocusFailureReasonSchema } from "@agent-visor/protocol";
 type Stage = "received" | "dismissed" | "chat" | "target" | "helper_request"
   | "helper_response" | "failed" | "completed" | "superseded"
   | "cmux_focus" | "cmux_readback" | "route_prepared" | "route_recovery" | "herdr_readback"
-  | "route_queued" | "route_dequeued" | "process_validated" | "herdr_rpc_request" | "herdr_rpc_response" | "lease_released";
+  | "route_queued" | "route_dequeued" | "process_validated" | "herdr_rpc_request" | "herdr_rpc_response" | "lease_released"
+  | "focus_check" | "route_invalidated";
+const focusReasonValues = [
+  "session_missing", "controls_unavailable", "route_missing", "metadata_missing", "metadata_invalid",
+  "identity_changed", "frontend_changed", "route_not_prepared", "lookup_unavailable", "provider_unavailable",
+  "frontend_unavailable", "process_changed", "client_unavailable", "host_unavailable", "native_focus_failed",
+] as const;
+export type FocusFailureReason = typeof focusReasonValues[number];
+const focusReasons = new Set<string>(focusReasonValues);
 type Details = {
   targetKind?: string; pid?: number; home?: string; requestId?: string;
   method?: string; outcome?: string; reason?: string; systemCode?: number;
   windowId?: unknown; workspaceId?: unknown; surfaceId?: unknown;
   focusedWindowId?: unknown; focusedWorkspaceId?: unknown; focusedSurfaceId?: unknown;
-  attempt?: number; identityMatch?: boolean; scope?: "ambient" | "window";
+  attempt?: number; identityMatch?: boolean; scope?: "ambient" | "window"; focusReason?: string;
 };
 type Recorder = (stage: Stage, details?: Details) => void;
 const context = new AsyncLocalStorage<Recorder>();
@@ -64,6 +72,7 @@ export class NavigationDiagnostics {
         ...(typeof details.requestId === "string" && /^[0-9a-f-]{36}$/i.test(details.requestId) ? { requestId: details.requestId } : {}),
         ...(methods.has(details.method ?? "") ? { method: details.method } : {}),
         ...(outcomes.has(details.outcome ?? "") ? { outcome: details.outcome } : {}),
+        ...(focusReasons.has(details.focusReason ?? "") ? { focusReason: details.focusReason } : {}),
         ...(nativeHelperFocusFailureReasonSchema.safeParse(details.reason).success ? { reason: details.reason } : {}),
         ...(Number.isInteger(details.systemCode) && Math.abs(details.systemCode!) <= 2_147_483_648 ? { systemCode: details.systemCode } : {}),
         ...identityHashes(details),
