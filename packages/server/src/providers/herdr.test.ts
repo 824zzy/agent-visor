@@ -131,6 +131,85 @@ function parkedClaudeEnvironment(f: Awaited<ReturnType<typeof parkedClaudeFixtur
   };
 }
 
+async function claudeToolFixture() {
+  const f = await parkedClaudeFixture();
+  delete f.metadata.parkedJobId;
+  f.metadata.sessionId = sessionId;
+  f.target.session = null;
+  f.target.process = { pid: 52, start: 1792465200000456 };
+  const run = f.system.run;
+  const job = [
+    "42 20 Tue Oct 20 03:00:00 2026 ttys023 42 42",
+    "51 42 Tue Oct 20 03:00:00 2026 ttys023 42 42",
+    "52 51 Tue Oct 20 03:00:00 2026 ttys023 42 42",
+  ];
+  f.system.run = async (executable, args, options) => args.includes("pid=,ppid=,lstart=,tty=,pgid=,tpgid=")
+    ? { status: "success", exitCode: 0, stderr: "", stdout: job.join("\n") }
+    : run(executable, args, options);
+  const environment = { ...parkedClaudeEnvironment(f, f.herdr),
+    herdrSurface: async (pid: number, id: string, cwd: string) => f.herdr.resolve(pid, id, cwd) };
+  return { ...f, job, environment };
+}
+
+it("keeps a Claude pill focused on its exact Herdr pane while a descendant tool is foreground", async () => {
+  const f = await claudeToolFixture();
+  const guarded: Array<Array<{ pid: number; processStartToken: string }>> = [];
+  const helper = new FakeNativeHelper();
+  const native = { ...nativeHost(), prepareGhosttyBinding: async (_binding: unknown,
+    processes: Array<{ pid: number; processStartToken: string }>) => { guarded.push(processes); } };
+  Object.assign(helper, native);
+  const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
+    target => f.herdr.prepare(target, helper));
+  const source = new SessionRepository([new ClaudeProvider(f.environment)], { now: () => now });
+  source.setControls(controls);
+  const snapshot = await source.refresh();
+  expect(menuPresentation(snapshot, [], now.valueOf()).pills.map(pill => pill.id)).toContain(sessionId);
+  expect(snapshot.sessions).toMatchObject([{ id: sessionId, owner: "Herdr", canOpenOwner: true }]);
+  const route = (await f.herdr.resolve(42, sessionId, "/fixture/Codes"))!;
+  await f.herdr.prepare(route, helper);
+  f.system.run = async () => { throw new Error("Prepared clicks must not scan process inventory"); };
+  const effects: unknown[] = [];
+  await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId }, source, effect => effects.push(effect));
+  expect(effects).toEqual([]);
+  expect(f.client.pane_id).toBe("w1:p7");
+  expect(native.focused).toHaveLength(1);
+  expect(guarded.every(processes => [70, 42, 10, 52].every(pid => processes.some(process => process.pid === pid)))).toBe(true);
+  expect(guarded.length).toBeGreaterThan(0);
+  expect(helper.terminalFocusRequests).toEqual([]);
+});
+
+it.each(["unrelated", "different-tty", "background-group", "reused-owner", "reused-child", "conflicting-session", "cycle", "parked", "missing-proof"])(
+  "rejects a Claude foreground child without current owning-conversation proof (%s)", async change => {
+  const f = await claudeToolFixture();
+  if (change === "unrelated") f.job[1] = f.job[1]!.replace("51 42", "51 20");
+  if (change === "different-tty") f.job[2] = f.job[2]!.replace("ttys023", "ttys024");
+  if (change === "background-group") f.job[2] = f.job[2]!.replace("ttys023 42 42", "ttys023 52 42");
+  if (change === "reused-owner") f.job[0] = f.job[0]!.replace("03:00:00", "02:59:59");
+  if (change === "reused-child") f.target.process.start += 1_000_000;
+  if (change === "conflicting-session") f.target.session = { agent: "codex", kind: "id", value: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" };
+  if (change === "cycle") f.job[1] = f.job[1]!.replace("51 42", "51 52");
+  if (change === "parked") f.metadata.parkedJobId = "5118cfe0";
+  if (change === "missing-proof") f.job.length = 0;
+  expect(await f.herdr.resolve(42, sessionId, "/fixture/Codes")).toBeUndefined();
+  expect(f.requests.every(({ method }) => ["client.target", "client.list"].includes(method))).toBe(true);
+});
+
+it.each(["reused-child", "conflicting-session", "parent-foreground"])(
+  "rejects a prepared Claude tool route before selecting a changed target (%s)", async change => {
+  const f = await claudeToolFixture();
+  const native = { ...nativeHost(), prepareGhosttyBinding: async () => {} };
+  const route = (await f.herdr.resolve(42, sessionId, "/fixture/Codes"))!;
+  await f.herdr.prepare(route, native);
+  if (change === "reused-child") f.target.process.start += 1_000_000;
+  if (change === "conflicting-session") f.target.session = { agent: "codex", kind: "id", value: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" };
+  if (change === "parent-foreground") f.target.process.pid = 42;
+  const start = f.requests.length;
+  await expect(f.herdr.focus(route, native)).rejects.toThrow("Exact Herdr navigation is unavailable");
+  expect(f.requests.slice(start).some(({ method }) => method === "client.focus_exclusive")).toBe(false);
+  expect(native.focused).toEqual([]);
+});
+
 it.each(["5118cfe0", "deadbeef"])("resolves a parked Claude frontend through its current Herdr identity, not its job hint (%s)", async jobHint => {
   const f = await parkedClaudeFixture();
   f.metadata.parkedJobId = jobHint;

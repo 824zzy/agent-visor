@@ -1987,7 +1987,7 @@ export class SessionRepository {
       return "Agent Visor couldn’t identify this conversation’s Codex CLI terminal. Open it directly in your terminal.";
     }
     if (session?.owner === "Herdr" && session.controlTarget?.kind !== "herdr_surface") {
-      return "This session is running in Herdr. Exact Herdr navigation is not available in this build. Open its pane in Herdr; no new session was created.";
+      return "Agent Visor could not verify this conversation’s current Herdr pane. No new session was created.";
     }
     if (!session || !this.controls) return "Exact session focus is unavailable.";
     const completion = this.readyCompletionIdentity(sessionId);

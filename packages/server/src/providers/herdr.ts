@@ -19,6 +19,8 @@ export type HerdrProcessContext = {
   codexWrapper?: { pid: number; processStartToken: string };
   /** A parked frontend needs the host's current full conversation UUID, including on cached clicks. */
   claudeAttachment?: true;
+  /** Verified tool descendant in the same foreground job; guarded natively with its owning frontend. */
+  claudeForegroundChild?: { pid: number; processStartToken: string };
 };
 type ClientReference = { boot_id: string; client_id: number; generation: number };
 // Only nonce proofs minted by this daemon's background preparation are
@@ -55,6 +57,8 @@ function contextValid(value: HerdrProcessContext): boolean {
     && (!value.codexWrapper || (value.provider === "codex"
       && isVerifiableProcessInstanceToken(value.codexWrapper.pid, value.codexWrapper.processStartToken)))
     && (value.claudeAttachment === undefined || (value.provider === "claude_code" && value.claudeAttachment === true))
+    && (!value.claudeForegroundChild || (value.provider === "claude_code" && !value.claudeAttachment
+      && isVerifiableProcessInstanceToken(value.claudeForegroundChild.pid, value.claudeForegroundChild.processStartToken)))
     && uuid(value.sessionId) && path.isAbsolute(value.cwd) && value.cwd.length <= 4096
     && path.isAbsolute(value.socketPath) && Buffer.byteLength(value.socketPath) <= 103
     && validPaneId(value.paneId)
@@ -127,12 +131,19 @@ export class HerdrClient {
       const target = result.target;
       if (!isRecord(target) || !bounded(target.boot_id) || target.pane_id !== context.paneId
         || !bounded(target.terminal_id) || !processInstance(target.process)) return undefined;
+      let claudeForegroundChild: HerdrProcessContext["claudeForegroundChild"];
       if (target.process.pid === context.pid) {
         if (Math.floor(target.process.start / 1_000_000) !== Number(context.processStartToken.split(":")[2]) / 1000) return undefined;
       } else {
         const wrapper = context.codexWrapper;
-        if (context.provider !== "codex" || !wrapper || target.process.pid !== wrapper.pid
-          || Math.floor(target.process.start / 1_000_000) !== Number(wrapper.processStartToken.split(":")[2]) / 1000) return undefined;
+        if (context.provider === "codex" && wrapper && target.process.pid === wrapper.pid) {
+          if (Math.floor(target.process.start / 1_000_000) !== Number(wrapper.processStartToken.split(":")[2]) / 1000) return undefined;
+        } else if (context.provider === "claude_code" && !context.claudeAttachment) {
+          if (target.session != null && !sameSession(target.session, context)) return undefined;
+          claudeForegroundChild = context.claudeForegroundChild ?? await this.claudeToolProcess(context, target.process);
+          if (!claudeForegroundChild || target.process.pid !== claudeForegroundChild.pid
+            || Math.floor(target.process.start / 1_000_000) !== Number(claudeForegroundChild.processStartToken.split(":")[2]) / 1000) return undefined;
+        } else return undefined;
       }
       let codexTuiBinding: CodexTuiBinding | undefined;
       // Claude's current per-PID session metadata proves its UUID. Codex
@@ -160,11 +171,40 @@ export class HerdrClient {
           && !(ownLeaseNonce && client.binding.nonce === ownLeaseNonce && client.binding.state === "applied")
           && !(localNonce && client.binding.nonce === localNonce
             && ["pending", "applied"].includes(String(client.binding.state)))))) return undefined;
-      return { ...context, ...(codexTuiBinding ? { codexTuiBinding } : {}),
+      return { ...context, ...(claudeForegroundChild ? { claudeForegroundChild } : {}),
+        ...(codexTuiBinding ? { codexTuiBinding } : {}),
         socketIdentity: identity, target: target as NavigationTarget,
         client: client.client, clientProcess: client.local_process,
         viewRevision: listed.view_revision, projectionRevision: client.projection_revision };
     } catch { return undefined; }
+  }
+
+  private async claudeToolProcess(context: HerdrProcessContext, target: ProcessInstance): Promise<HerdrProcessContext["claudeForegroundChild"]> {
+    const table = await machineWork.run(() => this.system.run("/usr/bin/env", ["TZ=UTC", "LC_ALL=C", "/bin/ps", "-axww", "-o",
+      "pid=,ppid=,lstart=,tty=,pgid=,tpgid="], { deadlineMs: 1000, maxOutputBytes: 4 * 1_048_576 }));
+    if (table.status !== "success") return undefined;
+    const processes = new Map(table.stdout.split("\n").flatMap(line => {
+      const row = /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(\S+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+      return row ? [[Number(row[1]), { parent: Number(row[2]), started: row[3]! + " UTC", tty: row[4]!,
+        group: Number(row[5]), foreground: Number(row[6]) }] as const] : [];
+    }));
+    const owner = processes.get(context.pid), child = processes.get(target.pid);
+    if (!owner || !child || ["?", "??", "-"].includes(owner.tty)
+      || !positive(owner.group) || owner.group !== owner.foreground
+      || processInstanceToken(context.pid, owner.started) !== context.processStartToken
+      || Math.floor(target.start / 1_000_000) !== Date.parse(child.started) / 1000) return undefined;
+    let pid = target.pid;
+    const visited = new Set<number>();
+    while (pid !== context.pid) {
+      if (visited.has(pid) || visited.size >= 64) return undefined;
+      visited.add(pid);
+      const row = processes.get(pid), parent = row && processes.get(row.parent);
+      if (!row || !parent || row.tty !== owner.tty || row.group !== owner.group || row.foreground !== owner.foreground
+        || !Number.isFinite(Date.parse(row.started)) || Date.parse(parent.started) > Date.parse(row.started)) return undefined;
+      pid = row.parent;
+    }
+    const processStartToken = processInstanceToken(target.pid, child.started);
+    return processStartToken ? { pid: target.pid, processStartToken } : undefined;
   }
 
   private async codexIdentity(context: HerdrProcessContext): Promise<{ sessionId: string; binding?: CodexTuiBinding } | undefined> {
@@ -471,6 +511,7 @@ function sameRoute(a: HerdrSurfaceTarget, b: HerdrSurfaceTarget): boolean {
     && a.serverPID === b.serverPID && a.serverProcessStartToken === b.serverProcessStartToken
     && a.codexHome === b.codexHome
     && a.claudeAttachment === b.claudeAttachment
+    && same(a.claudeForegroundChild, b.claudeForegroundChild)
     && same(a.codexTuiBinding, b.codexTuiBinding)
     && same(a.codexWrapper, b.codexWrapper)
     && same(a.target, b.target) && same(a.client, b.client) && same(a.clientProcess, b.clientProcess);
@@ -485,6 +526,7 @@ function bindingProcesses(route: HerdrSurfaceTarget): Array<{ pid: number; proce
     { pid: route.pid, processStartToken: route.processStartToken },
     { pid: route.serverPID, processStartToken: route.serverProcessStartToken },
     ...(route.codexWrapper ? [route.codexWrapper] : []),
+    ...(route.claudeForegroundChild ? [route.claudeForegroundChild] : []),
   ];
 }
 

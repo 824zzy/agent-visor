@@ -290,7 +290,7 @@ describe("Herdr hosted conversations", () => {
       repository, message => effects.push(message));
     expect(effects).toEqual([{
       type: "native_effect", action: "session_focus_failed",
-      message: "This session is running in Herdr. Exact Herdr navigation is not available in this build. Open its pane in Herdr; no new session was created.",
+      message: "Agent Visor could not verify this conversation’s current Herdr pane. No new session was created.",
     }]);
     expect(repository.current()).toEqual(before);
     expect([
