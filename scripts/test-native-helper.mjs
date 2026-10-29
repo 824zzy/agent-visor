@@ -196,7 +196,7 @@ try {
     phase: "working",
     priority: 0,
     accessibilityLabel: "Adapter session, in progress",
-  }], [], "controlCommand", "shift", null);
+  }], [], "controlCommand", "shift", null, undefined, undefined, undefined, false);
 } finally {
   await adapter.close();
 }

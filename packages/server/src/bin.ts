@@ -206,6 +206,7 @@ await runDaemon(async (lifetime) => {
           presentation.navigatorPills,
           preferences.pillScreen,
           preferences.fullScreenPolicy,
+          preferences.menuBarIconEnabled,
         )
           .catch((error: unknown) => console.warn(`Agent Visor menu update failed: ${String(error)}`));
       };

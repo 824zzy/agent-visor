@@ -6,6 +6,18 @@ import {
   nativeHelperUsageGlanceSchema,
 } from "./index.js";
 
+it("preserves an independent launcher visibility choice without supplying it for legacy callers", () => {
+  const legacy = { version: 1, id: "pills", method: "present_pills", params: { pills: [] } };
+  expect(nativeHelperRequestSchema.parse(legacy)).toEqual(legacy);
+  for (const menuBarIconEnabled of [false, true]) {
+    const request = { ...legacy, params: { pills: [], menuBarIconEnabled, hotkeyTrigger: "shift" } };
+    expect(nativeHelperRequestSchema.parse(request)).toEqual(request);
+  }
+  for (const menuBarIconEnabled of [null, 1, "false"]) {
+    expect(nativeHelperRequestSchema.safeParse({ ...legacy, params: { pills: [], menuBarIconEnabled } }).success).toBe(false);
+  }
+});
+
 it("retains a bounded Claude conversation identity across terminal navigation requests", () => {
   for (const method of ["focus_terminal", "prepare_terminal"]) {
     const target = { application: "Ghostty", pid: 42, processStartToken: "start-a", tty: "ttys001",

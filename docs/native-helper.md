@@ -47,7 +47,7 @@ Unknown methods, extra fields, oversized frames, invalid identifiers, and malfor
 
 Resume and provenance requests are intentionally narrow. The wire contract carries typed IDs, nonces, references, and exact receipts rather than shell text or provider content. Raw argv, environment values, prompts, credentials, transcript content, and command text are never returned, persisted, or logged; only structured identity fields, allowlisted names, and canonical path references may cross the helper boundary. Any failed or unknown identity result is reported to the daemon as unavailable, and the daemon keeps the resume row searchable while failing closed on launch or focus.
 
-Pill presentation uses click-sized AppKit panels and one stable VoiceOver status item. An optional bounded navigator catalog adds searchable rows without adding menu panels.
+Pill presentation uses click-sized AppKit panels and one stable VoiceOver status item. The optional `menuBarIconEnabled` presentation field changes only that launcher item's visibility; older callers that omit it preserve the current choice. The daemon supplies the saved General preference on startup and refresh. An optional bounded navigator catalog adds searchable rows without adding menu panels.
 
 Automatic screen selection prefers the built-in display, then the main display. A specific selection matches display ID, then name, before using that automatic fallback.
 

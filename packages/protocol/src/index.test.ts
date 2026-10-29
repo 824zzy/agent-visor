@@ -324,6 +324,7 @@ describe("session snapshot protocol", () => {
         appearance: "dark",
         contentScale: 1.2,
         pillsEnabled: true,
+        menuBarIconEnabled: true,
         pillScreen: { mode: "automatic" },
         fullScreenPolicy: "onDemand",
         codexUsageGlanceEnabled: true,

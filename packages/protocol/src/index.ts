@@ -555,6 +555,7 @@ export const chatVisibilitySchema = z.object(
 export const appSettingsSchema = z.object({
   appearance: z.enum(["system", "dark", "light"]),
   contentScale: z.number().min(0.8).max(2.5),
+  menuBarIconEnabled: z.boolean(),
   pillsEnabled: z.boolean(),
   pillScreen: pillScreenSchema,
   fullScreenPolicy: z.enum(["onDemand", "alwaysHide", "alwaysShow"]),
@@ -1370,6 +1371,7 @@ export const nativeHelperRequestSchema = z.discriminatedUnion("method", [
       shortcutModifierFamily: appSettingsSchema.shape.sessionShortcutModifierFamily.optional(),
       pillScreen: pillScreenSchema.optional(),
       fullScreenPolicy: appSettingsSchema.shape.fullScreenPolicy.optional(),
+      menuBarIconEnabled: appSettingsSchema.shape.menuBarIconEnabled.optional(),
       hotkeyTrigger: appSettingsSchema.shape.hotkeyTrigger.optional(),
       customHotkeyCombo: appSettingsSchema.shape.customHotkeyCombo.optional(),
     }).strict(),

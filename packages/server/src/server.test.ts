@@ -969,7 +969,7 @@ describe("Agent Visor daemon", () => {
       type: "native_services_state" as const,
       revision: 1,
       settings: {
-        appearance: "dark" as const, contentScale: 1, pillsEnabled: true,
+        appearance: "dark" as const, contentScale: 1, pillsEnabled: true, menuBarIconEnabled: true,
         pillScreen: { mode: "automatic" as const }, fullScreenPolicy: "onDemand" as const,
         codexUsageGlanceEnabled: true, claudeUsageGlanceEnabled: false,
         copilotUsageGlanceEnabled: true,

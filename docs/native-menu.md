@@ -226,7 +226,7 @@ Terminal sessions use exact TTY focus. Codex application sessions use their vali
 
 ## Accessibility
 
-One stable square status item remains present when no sessions exist. It is named `Agent Visor sessions` and opens the Sessions browser.
+One stable square status item is shown by default, even when no sessions exist. It is named `Agent Visor sessions` and opens the Sessions browser. Settings → General → **Show menu-bar icon** hides or restores it independently of session pills, usage glances, notifications and unread attention. The saved choice applies after restart. The Dock icon and configured app shortcut still open Sessions while the launcher is hidden. macOS Menu Bar settings can also suppress the icon.
 
 Presentation-only session items remain hidden from accessibility. Usage capsules expose their detail action, while the stable item and Sessions browser retain session access.
 

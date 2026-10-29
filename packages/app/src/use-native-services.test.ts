@@ -20,6 +20,7 @@ describe("native services messages", () => {
         appearance: "dark",
         contentScale: 1,
         pillsEnabled: true,
+        menuBarIconEnabled: true,
         pillScreen: { mode: "automatic" },
         fullScreenPolicy: "onDemand",
         codexUsageGlanceEnabled: true,

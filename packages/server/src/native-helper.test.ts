@@ -115,7 +115,7 @@ describe("FakeNativeHelper", () => {
     await helper.openAccessibilitySettings();
     await helper.presentPills(
       [pill], [usage], "controlCommand", "custom", "49:8", [pill, navigatorPill],
-      { mode: "specific", displayId: 5, name: "XZ322QU V3" }, "alwaysHide",
+      { mode: "specific", displayId: 5, name: "XZ322QU V3" }, "alwaysHide", false,
     );
     await helper.focus(focus);
     const terminal = { application: "Ghostty" as const, tty: "ttys012", cwd: "/tmp/project" };
@@ -143,6 +143,7 @@ describe("FakeNativeHelper", () => {
       mode: "specific", displayId: 5, name: "XZ322QU V3",
     });
     expect(helper.fullScreenPolicy).toBe("alwaysHide");
+    expect(helper.menuBarIconEnabled).toBe(false);
     expect(helper.focusRequests).toEqual([focus]);
     expect(helper.terminalFocusRequests).toEqual([terminal]);
     expect(helper.terminalSendRequests).toEqual([{ target: terminal, text: "Continue", submit: true }]);
@@ -158,6 +159,16 @@ describe("FakeNativeHelper", () => {
     pills.length = 0;
 
     expect(helper.presentedPills).toEqual([pill]);
+  });
+
+  it("preserves a hidden launcher when a legacy caller omits its visibility preference", async () => {
+    const helper = new FakeNativeHelper();
+    await helper.presentPills([pill], [usage], undefined, undefined, undefined,
+      undefined, undefined, undefined, false);
+    await helper.presentPills([pill], [usage]);
+    expect(helper.menuBarIconEnabled).toBe(false);
+    expect(helper.presentedPills).toEqual([pill]);
+    expect(helper.presentedUsageGlances).toEqual([usage]);
   });
 
   it("records nonce-bound Ghostty resolution and focus without terminal fallback", async () => {

@@ -11,6 +11,23 @@ afterEach(async () => {
 });
 
 describe("settings repository", () => {
+  it("keeps the menu-bar icon visible by default and persists hiding it independently of pills and shortcuts", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-settings-"));
+    roots.push(root);
+    const repository = await SettingsRepository.open({ root, readLegacy: async () => ({}) });
+    expect(repository.current()).toMatchObject({ menuBarIconEnabled: true });
+
+    await repository.update({ menuBarIconEnabled: false });
+    const reopened = await SettingsRepository.open({ root, readLegacy: async () => ({}) });
+    expect(reopened.current()).toMatchObject({
+      menuBarIconEnabled: false, pillsEnabled: true, hotkeyTrigger: "shift",
+    });
+    await reopened.update({ contentScale: 1.2 });
+    expect(reopened.current()).toMatchObject({ menuBarIconEnabled: false });
+    await reopened.update({ menuBarIconEnabled: true });
+    expect(reopened.current()).toMatchObject({ menuBarIconEnabled: true });
+  });
+
   it("migrates released UserDefaults once and preserves every legacy value", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-settings-"));
     roots.push(root);
@@ -87,6 +104,7 @@ describe("settings repository", () => {
     const repository = await SettingsRepository.open({ root, readLegacy: async () => ({}) });
 
     const addedDefaults = {
+      menuBarIconEnabled: true,
       copilotUsageGlanceEnabled: true,
       hotkeyTrigger: "shift",
       customHotkeyCombo: null,

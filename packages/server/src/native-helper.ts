@@ -63,6 +63,7 @@ export interface NativeHelperAdapter {
     navigatorPills?: NativeHelperPill[],
     pillScreen?: AppSettings["pillScreen"],
     fullScreenPolicy?: AppSettings["fullScreenPolicy"],
+    menuBarIconEnabled?: AppSettings["menuBarIconEnabled"],
   ): Promise<void>;
   focus(target: NativeHelperFocusTarget): Promise<void>;
   openCodexThread(target: NativeHelperCodexThreadTarget): Promise<void>;
@@ -200,6 +201,7 @@ export class FakeNativeHelper implements NativeHelperAdapter {
   customHotkeyCombo: AppSettings["customHotkeyCombo"] = null;
   pillScreen: AppSettings["pillScreen"] = { mode: "automatic" };
   fullScreenPolicy: AppSettings["fullScreenPolicy"] = "onDemand";
+  menuBarIconEnabled = true;
   requestedAccessibility = false;
   requestedNotifications = false;
   openedAccessibilitySettings = false;
@@ -272,6 +274,7 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     navigatorPills: NativeHelperPill[] = pills,
     pillScreen: AppSettings["pillScreen"] = { mode: "automatic" },
     fullScreenPolicy: AppSettings["fullScreenPolicy"] = "onDemand",
+    menuBarIconEnabled?: AppSettings["menuBarIconEnabled"],
   ): Promise<void> {
     this.presentedPills = structuredClone(pills);
     this.presentedNavigatorPills = structuredClone(navigatorPills);
@@ -281,6 +284,7 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     this.customHotkeyCombo = customHotkeyCombo;
     this.pillScreen = structuredClone(pillScreen);
     this.fullScreenPolicy = fullScreenPolicy;
+    if (menuBarIconEnabled !== undefined) this.menuBarIconEnabled = menuBarIconEnabled;
   }
 
   async focus(target: NativeHelperFocusTarget): Promise<void> {
@@ -492,6 +496,7 @@ export class NativeHelperProcess implements NativeHelperAdapter {
     navigatorPills?: NativeHelperPill[],
     pillScreen?: AppSettings["pillScreen"],
     fullScreenPolicy?: AppSettings["fullScreenPolicy"],
+    menuBarIconEnabled?: AppSettings["menuBarIconEnabled"],
   ): Promise<void> {
     await this.accepted("present_pills", {
       pills,
@@ -500,6 +505,7 @@ export class NativeHelperProcess implements NativeHelperAdapter {
       ...(shortcutModifierFamily ? { shortcutModifierFamily } : {}),
       ...(pillScreen ? { pillScreen } : {}),
       ...(fullScreenPolicy ? { fullScreenPolicy } : {}),
+      ...(menuBarIconEnabled !== undefined ? { menuBarIconEnabled } : {}),
       ...(hotkeyTrigger ? { hotkeyTrigger, customHotkeyCombo } : {}),
     });
   }

@@ -175,6 +175,7 @@ export function Settings({
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         {category === "general" ? <Section title="General" subtitle="How Agent Visor starts up and stays accessible" styles={styles}>
           <ToggleRow label="Launch at login" value={settings.launchAtLogin} onPress={() => update({ launchAtLogin: !settings.launchAtLogin })} styles={styles} />
+          <ToggleRow label="Show menu-bar icon" value={settings.menuBarIconEnabled} onPress={() => update({ menuBarIconEnabled: !settings.menuBarIconEnabled })} styles={styles} />
           <ChoiceRow
             label="App shortcut"
             values={hotkeyTriggers}

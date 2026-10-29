@@ -5,7 +5,7 @@ final class NativeMenuSessionHoverStateTests: XCTestCase {
     func testShowsSourceAndProfileAtTheTopOfTheExistingHoverDetails() throws {
         let json = #"{"version":1,"id":"hover-source","method":"present_pills","params":{"pills":[{"id":"paseo-work","title":"Copilot work","phase":"working","priority":0,"accessibilityLabel":"Copilot work, in progress","inspector":{"status":"Working","runtimeItems":["Claude Code · Paseo"],"detailRows":[{"label":"Profile","value":"claude-copilot"}],"projectPath":"~/Codes","activityAt":"2026-10-12T21:00:00.000Z"}}]}}"#
         let request = try NativeHelperRequest.decode(Data(json.utf8))
-        guard case .presentPills(_, let pills, _, _, _, _, _, _, _) = request else {
+        guard case .presentPills(_, let pills, _, _, _, _, _, _, _, _) = request else {
             return XCTFail("Expected a pill presentation")
         }
         let pill = try XCTUnwrap(pills.first)

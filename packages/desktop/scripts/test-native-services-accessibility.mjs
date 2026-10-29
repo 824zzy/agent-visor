@@ -26,7 +26,7 @@ async function run() {
     type: "native_services_state",
     revision: 1,
     settings: {
-      appearance: "dark", contentScale: 1, pillsEnabled: true,
+      appearance: "dark", contentScale: 1, pillsEnabled: true, menuBarIconEnabled: true,
       pillScreen: { mode: "specific", displayId: 5, name: "DELL P3424WEB" },
       fullScreenPolicy: "onDemand",
       codexUsageGlanceEnabled: true, claudeUsageGlanceEnabled: false,
@@ -105,6 +105,15 @@ async function run() {
     ].every((label) => Boolean(document.querySelector('[aria-label="' + label + '"]'))
       || document.body.textContent.includes(label))`);
     assert(labels, "settings expose native categories, permissions, and updates");
+
+    assert(await window.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="Show menu-bar icon, On"]'))`),
+      "General settings expose a menu-bar icon toggle");
+    await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Show menu-bar icon, On"]').click()`);
+    await waitFor(window, `Boolean(document.querySelector('[aria-label="Show menu-bar icon, Off"]'))`);
+    assert(state.settings.menuBarIconEnabled === false && state.settings.pillsEnabled === true
+      && state.settings.hotkeyTrigger === "shift", "hiding the launcher preserves pills and the app shortcut");
+    await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Show menu-bar icon, Off"]').click()`);
+    await waitFor(window, `Boolean(document.querySelector('[aria-label="Show menu-bar icon, On"]'))`);
 
     await clickButton(window, "Appearance");
     await waitFor(window, `document.body.textContent.includes('Content size')`);

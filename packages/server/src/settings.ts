@@ -15,6 +15,7 @@ import { canonicalCodexHome } from "./providers/codex-instances.js";
 const defaults: AppSettings = {
   appearance: "dark",
   contentScale: 1,
+  menuBarIconEnabled: true,
   pillsEnabled: true,
   pillScreen: { mode: "automatic" },
   fullScreenPolicy: "onDemand",
@@ -227,6 +228,7 @@ function migrate(legacy: Record<string, unknown>): AppSettings {
   return appSettingsSchema.parse({
     appearance: oneOf(legacy.appearance, ["system", "dark", "light"]) ?? defaults.appearance,
     contentScale: clamp(number(legacy.chatFontScale) ?? defaults.contentScale, 0.8, 2.5),
+    menuBarIconEnabled: defaults.menuBarIconEnabled,
     pillsEnabled: boolean(legacy.pillsEnabled) ?? defaults.pillsEnabled,
     pillScreen: migratedPillScreen(
       legacy.screenSelectionMode,

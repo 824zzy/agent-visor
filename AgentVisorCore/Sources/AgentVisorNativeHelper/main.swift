@@ -267,7 +267,8 @@ private func response(
             let pillScreen,
             let fullScreenPolicy,
             let hotkeyTrigger,
-            let customHotkeyCombo
+            let customHotkeyCombo,
+            let menuBarIconEnabled
         ):
             DispatchQueue.main.sync {
                 menu.present(
@@ -278,7 +279,8 @@ private func response(
                     pillScreen: pillScreen,
                     fullScreenPolicy: fullScreenPolicy,
                     hotkeyTrigger: hotkeyTrigger,
-                    customHotkeyCombo: customHotkeyCombo
+                    customHotkeyCombo: customHotkeyCombo,
+                    menuBarIconEnabled: menuBarIconEnabled
                 )
             }
             return .accepted(id: id)

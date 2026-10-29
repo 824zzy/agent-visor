@@ -646,7 +646,8 @@ public enum NativeHelperRequest: Equatable {
         pillScreen: NativeHelperPillScreen?,
         fullScreenPolicy: FullScreenPillPolicy?,
         hotkeyTrigger: NativeHelperHotkeyTrigger?,
-        customHotkeyCombo: KeyCombo?
+        customHotkeyCombo: KeyCombo?,
+        menuBarIconEnabled: Bool? = nil
     )
     case focus(id: String, target: NativeHelperFocusTarget)
     case openCodexThread(id: String, target: NativeHelperCodexThreadTarget)
@@ -675,7 +676,7 @@ public enum NativeHelperRequest: Equatable {
              .reconcileNotifications(let id, _, _),
              .reconcilePiRestoration(let id, _), .requestAccessibility(let id),
              .openAccessibilitySettings(let id),
-             .presentPills(let id, _, _, _, _, _, _, _, _), .focus(let id, _),
+             .presentPills(let id, _, _, _, _, _, _, _, _, _), .focus(let id, _),
              .openCodexThread(let id, _), .openClaudeAttach(let id, _),
              .openGhosttyResume(let id, _),
              .readProcessProvenance(let id, _),
@@ -806,7 +807,7 @@ public enum NativeHelperRequest: Equatable {
                   Set(params.keys).contains("pills"),
                   Set(params.keys).isSubset(of: [
                     "pills", "navigatorPills", "usageGlances", "shortcutModifierFamily",
-                    "pillScreen", "fullScreenPolicy", "hotkeyTrigger", "customHotkeyCombo",
+                    "pillScreen", "fullScreenPolicy", "hotkeyTrigger", "customHotkeyCombo", "menuBarIconEnabled",
                   ]),
                   let pills = params.pills, pills.count <= 64,
                   (params.navigatorPills?.count ?? 0) <= 512,
@@ -846,7 +847,8 @@ public enum NativeHelperRequest: Equatable {
                 pillScreen: params.pillScreen,
                 fullScreenPolicy: fullScreenPolicy,
                 hotkeyTrigger: hotkeyTrigger,
-                customHotkeyCombo: customCombo
+                customHotkeyCombo: customCombo,
+                menuBarIconEnabled: params.menuBarIconEnabled
             )
         case "focus":
             guard let params = wire.params,
@@ -1240,7 +1242,7 @@ private func hasStrictNestedFields(method: String, object: [String: Any]) -> Boo
               Set(params.keys).contains("pills"),
               Set(params.keys).isSubset(of: [
                 "pills", "navigatorPills", "usageGlances", "shortcutModifierFamily",
-                "pillScreen", "fullScreenPolicy", "hotkeyTrigger", "customHotkeyCombo",
+                "pillScreen", "fullScreenPolicy", "hotkeyTrigger", "customHotkeyCombo", "menuBarIconEnabled",
               ]),
               let pills = params["pills"] as? [[String: Any]] else { return false }
         let navigatorPills = params["navigatorPills"] as? [[String: Any]] ?? []
@@ -1384,6 +1386,7 @@ private struct WireParameters: Decodable {
     let pillScreen: NativeHelperPillScreen?
     let fullScreenPolicy: String?
     let hotkeyTrigger: String?
+    let menuBarIconEnabled: Bool?
     let customHotkeyCombo: String?
     let target: NativeHelperFocusTarget?
     let codexThreadTarget: NativeHelperCodexThreadTarget?
@@ -1454,6 +1457,8 @@ private struct WireParameters: Decodable {
             String.self,
             forKey: .init("customHotkeyCombo")
         )
+        menuBarIconEnabled = container.contains(.init("menuBarIconEnabled"))
+            ? try container.decode(Bool.self, forKey: .init("menuBarIconEnabled")) : nil
         target = try? container.decodeIfPresent(NativeHelperFocusTarget.self, forKey: .init("target"))
         codexThreadTarget = try? container.decodeIfPresent(
             NativeHelperCodexThreadTarget.self, forKey: .init("target")

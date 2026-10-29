@@ -400,7 +400,8 @@ private struct NativeMenuPanelHitSnapshot {
 final class NativeMenuController: NSObject {
     var emit: (NativeHelperEvent) -> Void = { _ in }
 
-    private let stableItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let stableItem: NSStatusItem
+    private var menuBarIconEnabled = true
     private var sessionPanels: [String: NativePillPanel] = [:]
     private var sessionPresentations: [String: NativeHelperPill] = [:]
     private var navigatorPills: [NativeHelperPill] = []
@@ -473,7 +474,8 @@ final class NativeMenuController: NSObject {
     private let layoutDiagnosticsEnabled = ProcessInfo.processInfo.environment["AGENT_VISOR_MENU_DIAGNOSTICS"] == "1"
     private var lastLayoutDiagnostic: String?
 
-    override init() {
+    init(statusItem: NSStatusItem? = nil) {
+        stableItem = statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
         configureStableItem()
         registerShortcuts()
@@ -491,8 +493,14 @@ final class NativeMenuController: NSObject {
         pillScreen: NativeHelperPillScreen?,
         fullScreenPolicy: FullScreenPillPolicy?,
         hotkeyTrigger: NativeHelperHotkeyTrigger?,
-        customHotkeyCombo: KeyCombo?
+        customHotkeyCombo: KeyCombo?,
+        menuBarIconEnabled: Bool? = nil
     ) {
+        if let menuBarIconEnabled, menuBarIconEnabled != self.menuBarIconEnabled {
+            self.menuBarIconEnabled = menuBarIconEnabled
+            stableItem.isVisible = menuBarIconEnabled
+            if menuBarIconEnabled { configureStableItem() }
+        }
         if let hotkeyTrigger {
             hotkeyState.configure(trigger: hotkeyTrigger, customCombo: customHotkeyCombo)
         }
@@ -1635,7 +1643,7 @@ final class NativeMenuController: NSObject {
     }
 
     private func layoutBounds(on screen: NSScreen) -> LayoutBounds {
-        let stableTrayEdge = stableItem.button?.window.flatMap {
+        let stableTrayEdge = (stableItem.isVisible ? stableItem.button?.window : nil).flatMap {
             $0.screen == screen ? $0.frame.minX : nil
         }
         let ownerPID = menuOwnerPID(on: screen)
