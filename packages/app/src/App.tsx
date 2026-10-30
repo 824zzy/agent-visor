@@ -307,7 +307,7 @@ function SessionBrowser({
       ...(group.title ? [
         <View key={`header:${group.id}`} style={browserStyles.sectionHeader}>
           <Text style={browserStyles.sectionTitle}>{group.title}</Text>
-          <Text style={browserStyles.count}>{group.sessions.length}</Text>
+          {group.id === "history" ? <Text style={browserStyles.count}>{group.sessions.length}</Text> : null}
         </View>,
       ] : []),
       ...group.sessions.map((session) => (
@@ -879,7 +879,7 @@ function SessionRow({
               ]}
             >
               <Text style={[rowStyles.chatText, chatHovered && rowStyles.linkText]}>
-                ▢ {compact && !readOnlyChat ? "Chat" : chatLabel}
+                {compact && !readOnlyChat ? "Chat" : chatLabel}
               </Text>
             </Pressable>
           ) : null}

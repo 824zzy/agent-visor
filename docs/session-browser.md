@@ -42,6 +42,8 @@ With an empty query, the browser shows the shared presence sections:
 4. `Status unavailable` (`unavailable`)
 5. `Saved` (`history`)
 
+Count badges appear only beside `Current` and `Saved`, counting their rendered eligible rows. The Current total includes open conversations with unknown turn status. State subheadings and Results have no count badges; search keeps its result-count announcement.
+
 Current membership is evidence-based: an exact open frontend or confirmed live per-conversation runtime remains Current regardless of age. A saved catalog or source-history record without live proof is retained as Saved evidence but does not establish Current; it appears as a normal row only when Open or supported Resume is available. Only a failed or temporarily unavailable observation belongs in `Status unavailable`. Confirmed closure with no surviving runtime is retained in Saved. Opening a Ready row marks its completion acknowledged without changing presence or lifecycle state. The menu-bar pill priority order remains independent of browser section grouping.
 
 Lifecycle status is derived separately from placement. A known open conversation whose latest turn is Ready remains Ready (green) in the row, inspector, accessibility label, and native overflow. A reviewed idle Ready conversation becomes inactive at exactly thirty minutes of semantic inactivity, while remaining Current; busy turns stay orange and verified unanswered questions or permissions stay yellow. This presentation never archives a conversation or changes its lifecycle evidence.
@@ -115,7 +117,7 @@ The keyboard cursor starts at the first visible row when the browser opens or th
 | Cmd+0 | Reset the shared Sessions-and-Chat content font scale to 100% |
 | Escape with a query | Clear the query and keep search focused |
 | `Open in <owner>` label | Names the row's canonical owner in the stable source slot and primary row target; its hover and selection stop before Chat |
-| `Read chat` / `Open Chat` action | Enter Agent Visor Chat through a separate, visually quieter target; `Read chat` is reserved for confirmed read-only transcripts and does not enable sending or control |
+| `Read chat` / `Open Chat` action | Enter Agent Visor Chat through a separate plain-text button without a square glyph, retaining hover and keyboard-focus behavior; `Read chat` is reserved for confirmed read-only transcripts and does not enable sending or control |
 | More actions | Open one keyboard-accessible menu for eligible Remove/Repair actions and the neutral unsupported-resume explanation; opening, reading, hover and focus do not navigate, launch, remove, repair or acknowledge |
 | Saved pagination | Load the next retained page using its cursor without dropping earlier rows or resetting the current query |
 | Unavailable repair | Offer only the provider or working-directory references supported by that retained row; an invalid or unavailable repair leaves Saved unchanged |

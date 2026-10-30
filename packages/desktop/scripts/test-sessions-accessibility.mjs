@@ -1,9 +1,13 @@
 import path from "node:path";
+import os from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
 import { startServer } from "../../server/dist/server.js";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
+const profileRoot = mkdtempSync(path.join(os.tmpdir(), "agent-visor-sessions-profile-"));
+app.setPath("userData", profileRoot);
 const token = "sessions-accessibility-test-token-00000000000000000000";
 const now = Date.now();
 const baseSessionCount = 159;
@@ -26,7 +30,7 @@ const sessions = [
         : { state: "open", evidence: index % 4 === 2 ? "runtime" : "frontend", observedAt: new Date(now).toISOString() },
     sessionState: {
       conversation: "open",
-      turn: index === 3 ? "unknown" : index % 4 === 0 ? "needs_you" : index % 4 === 1 ? "ready" : "working",
+      turn: index === 3 || index === 158 ? "unknown" : index % 4 === 0 ? "needs_you" : index % 4 === 1 ? "ready" : "working",
       route: index % 4 === 0 || index % 4 === 1 ? "available" : "waiting",
     },
     attentionTier: index % 8 === 1 ? "acknowledged_ready" : undefined,
@@ -229,6 +233,33 @@ async function run() {
   assert(JSON.stringify(sectionHeadings.slice(0, 6)) === JSON.stringify(
     ['Current', 'Needs you', 'In progress', 'Ready', 'Status unavailable', 'Saved'],
   ), "presence sections expose Current, Status unavailable, and Saved in order");
+  const sectionLabels = await window.webContents.executeJavaScript(`[
+    'Current', 'Needs you', 'In progress', 'Ready', 'Status unavailable', 'Saved'
+  ].map((title) => {
+    const label = [...document.querySelectorAll('#sessions-canvas *')]
+      .find((element) => !element.children.length && element.textContent === title);
+    return [...label.parentElement.children].map((element) => element.textContent.trim());
+  })`);
+  assert(JSON.stringify(sectionLabels) === JSON.stringify([
+    ['Current', '120'], ['Needs you'], ['In progress'], ['Ready'],
+    ['Status unavailable'], ['Saved', '39'],
+  ]), `only Current and Saved show section counts, including the open unknown-turn row: ${JSON.stringify(sectionLabels)}`);
+  assert(await window.webContents.executeJavaScript(
+    `Boolean(document.querySelector('[aria-label^="Agent session 158, Status unavailable,"]'))`,
+  ), "a verified open row with unknown turn status stays rendered and included in Current");
+  const chatTexts = await window.webContents.executeJavaScript(`[
+    ...document.querySelectorAll('[aria-label^="Open Chat for"], [aria-label^="Read chat for"]')
+  ].map((button) => button.textContent.trim())`);
+  assert(chatTexts.includes("Open Chat") && chatTexts.includes("Read chat")
+    && chatTexts.every((text) => text === "Open Chat" || text === "Read chat"),
+  `Chat actions use plain text while preserving read-only labels: ${JSON.stringify([...new Set(chatTexts)])}`);
+  assert(await window.webContents.executeJavaScript(`(() => {
+    const chat = document.querySelector('[aria-label^="Open Chat for"]');
+    chat.focus();
+    const focused = document.activeElement === chat;
+    document.querySelector('[aria-label="Search sessions"]').focus();
+    return focused;
+  })()`), "plain Open Chat remains focusable without moving focus to the host app");
   const readyLabels = `[...document.querySelectorAll('[aria-label*="Open in"]')]
     .map(element => element.getAttribute('aria-label')).filter(label => label.includes(', Ready,'))`;
   snapshot = {
@@ -403,6 +434,11 @@ async function run() {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   await waitFor(window, `Boolean(document.querySelector('[aria-label="${expectedSearchCount} search results"]'))`);
+  assert(await window.webContents.executeJavaScript(`(() => {
+    const label = [...document.querySelectorAll('#sessions-canvas *')]
+      .find((element) => !element.children.length && element.textContent === 'Results');
+    return label.parentElement.textContent.trim() === 'Results';
+  })()`), "search preserves its result announcement without adding another section count badge");
   await window.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`);
   await new Promise((resolve) => setTimeout(resolve, 100));
   const before = await window.webContents.executeJavaScript(`(() => {
@@ -501,6 +537,9 @@ async function run() {
       searchHeight: search?.getBoundingClientRect().height,
       rowHeight: row?.getBoundingClientRect().height,
       chatHeight: chat?.getBoundingClientRect().height,
+      chatText: chat?.textContent.trim(),
+      chatRole: chat?.getAttribute('role'),
+      chatTabIndex: chat?.tabIndex,
     };
   })()`);
   assert(scaled.cursor === beforeScale.cursor, "content scaling preserves the keyboard cursor");
@@ -509,6 +548,9 @@ async function run() {
   assert(scaled.searchHeight >= 40, "scaled search text is not clipped");
   assert(scaled.rowHeight >= 58, "scaled row text is not clipped");
   assert(scaled.chatHeight >= 32, "scaled Chat action text is not clipped");
+  assert(scaled.chatText === "Chat", "compact Chat action stays plain text at large scale");
+  assert(scaled.chatRole === "button" && scaled.chatTabIndex >= 0,
+    "plain Chat actions remain keyboard-focusable buttons");
 
   assert(
     await window.webContents.executeJavaScript(`[...document.querySelectorAll('*')].some((item) => getComputedStyle(item).backgroundColor === 'rgb(239, 241, 245)')`),
@@ -606,6 +648,7 @@ async function run() {
     nativeTheme.themeSource = "system";
     window.destroy();
     await server.close();
+    rmSync(profileRoot, { recursive: true, force: true });
   }
 }
 
