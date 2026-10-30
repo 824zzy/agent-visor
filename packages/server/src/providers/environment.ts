@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, watch as watchFile } from "node:fs";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -77,6 +77,8 @@ export interface ProviderEnvironment {
     visit: (line: string) => void,
     startAt?: number,
   ): Promise<number>;
+  /** Notify a provider when a known Codex rollout receives a filesystem update. */
+  watchCodexTranscript?(file: string, onChange: () => void): () => void;
   sqlite(database: string, sql: string): Promise<unknown[]>;
   /** Optional provider-owned settings catalog used by interactive Codex chat. */
   codexSettingsCatalog?(cwd: string): Promise<CodexSettingsCatalog | undefined>;
@@ -141,6 +143,78 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
 
   codexCliObservation(pid: number, home: string): Promise<CodexCliObservation | undefined> {
     return readCodexCliObservation(pid, home);
+  }
+
+  watchCodexTranscript(file: string, onChange: () => void): () => void {
+    const directory = path.dirname(file);
+    const basename = path.basename(file);
+    let fileWatcher: ReturnType<typeof watchFile> | undefined;
+    let directoryWatcher: ReturnType<typeof watchFile> | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+
+    const scheduleRebind = () => {
+      if (closed || retryTimer) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        attach(true);
+      }, 25);
+      retryTimer.unref?.();
+    };
+    const attachFile = (): boolean => {
+      if (closed || fileWatcher) return false;
+      try {
+        const watcher = watchFile(file, { persistent: false }, () => onChange());
+        fileWatcher = watcher;
+        watcher.on("error", () => {
+          if (fileWatcher === watcher) fileWatcher = undefined;
+          watcher.close();
+          scheduleRebind();
+        });
+        return true;
+      } catch {
+        scheduleRebind();
+        return false;
+      }
+    };
+    const attachDirectory = () => {
+      if (closed || directoryWatcher) return;
+      try {
+        const watcher = watchFile(directory, { persistent: false }, (event, changed) => {
+          if (changed && changed.toString() !== basename) return;
+          if (event !== "rename") return;
+          onChange();
+          fileWatcher?.close();
+          fileWatcher = undefined;
+          watcher.close();
+          directoryWatcher = undefined;
+          scheduleRebind();
+        });
+        directoryWatcher = watcher;
+        watcher.on("error", () => {
+          if (directoryWatcher === watcher) directoryWatcher = undefined;
+          watcher.close();
+          scheduleRebind();
+        });
+      } catch {
+        scheduleRebind();
+      }
+    };
+    function attach(notify: boolean): void {
+      const rebound = attachFile();
+      attachDirectory();
+      if (notify && rebound) onChange();
+    }
+    attach(false);
+    return () => {
+      closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = undefined;
+      fileWatcher?.close();
+      directoryWatcher?.close();
+      fileWatcher = undefined;
+      directoryWatcher = undefined;
+    };
   }
 
 

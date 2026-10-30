@@ -13,7 +13,12 @@ import {
   type ProviderAdapter,
   type SessionRouteProbeResult,
 } from "./sessions.js";
-import { sessionPresenceProjection, type ChatPage, type NativeHelperGhosttyResumeDispatch } from "@agent-visor/protocol";
+import {
+  TRANSCRIPT_STALE_CEILING_MS,
+  sessionPresenceProjection,
+  type ChatPage,
+  type NativeHelperGhosttyResumeDispatch,
+} from "@agent-visor/protocol";
 import { processInstanceToken } from "./providers/shared.js";
 import { FakeNativeHelper, NativeHelperRequestError } from "./native-helper.js";
 import { NativeSessionControls } from "./session-controls.js";
@@ -3834,6 +3839,274 @@ describe("SessionRepository", () => {
     expect(repository.pendingAction(record.id)?.type).toBe("question");
     emit(completion("turn"));
     expect(repository.pendingAction(record.id)).toBeUndefined();
+  });
+
+  it("publishes Codex route lifecycle immediately instead of waiting for the coalescing window", async () => {
+    const record: DiscoveredProviderSession = {
+      ...readyLive,
+      id: "codex-route-fast",
+      provider: "codex",
+      owner: "Codex",
+      section: "ready",
+      turnState: "ready",
+      conversationState: "open",
+      routeState: "available",
+      routeOwnership: "unverified",
+      messageTransport: "codex_app_server",
+      chatPath: "/tmp/codex-route-fast.jsonl",
+      controlTarget: { kind: "url", url: "codex://threads/codex-route-fast" },
+    };
+    const repository = new SessionRepository([{
+      id: "codex",
+      discover: async () => [structuredClone(record)],
+    }]);
+    let emit!: (event: CodexRouteEvent) => void;
+    const updates: string[] = [];
+    repository.subscribe((snapshot) => {
+      updates.push(snapshot.sessions.find(({ id }) => id === record.id)?.section ?? "missing");
+    });
+    repository.setControls({
+      focus: async () => undefined,
+      send: async () => undefined,
+      subscribeCodexRouteEvents: (listener) => { emit = listener; return () => undefined; },
+    });
+    await repository.refresh();
+    updates.length = 0;
+
+    emit({ type: "turn_started", threadId: record.id, turnId: "turn-fast" });
+
+    expect(repository.current().sessions.find(({ id }) => id === record.id)?.section).toBe("working");
+    expect(updates).toContain("working");
+  });
+
+  it("does not let a stale Codex discovery overwrite a fast lifecycle update", async () => {
+    const sessionId = "codex-fast-overlay";
+    const ready: DiscoveredProviderSession = {
+      ...readyLive,
+      id: sessionId,
+      provider: "codex",
+      owner: "Codex",
+      section: "ready",
+      turnState: "ready",
+      conversationState: "open",
+      codexLifecycle: { phase: "ready", observedAt: "2026-10-30T20:00:00.000Z", turnId: "turn-1" },
+      messageTransport: "codex_app_server",
+      routeState: "available",
+      routeOwnership: "unverified",
+      chatPath: "/tmp/codex-fast-overlay.jsonl",
+      controlTarget: { kind: "url", url: `codex://threads/${sessionId}` },
+    };
+    let emit!: (session: DiscoveredProviderSession) => void;
+    const provider: ProviderAdapter = {
+      id: "codex",
+      discover: async () => [structuredClone(ready)],
+      subscribeLifecycle: (listener) => { emit = listener; return () => undefined; },
+    };
+    const repository = new SessionRepository([provider]);
+    await repository.refresh();
+    emit({
+      ...ready,
+      section: "working",
+      subtitle: "Agent is working",
+      turnState: "working",
+      updatedAt: "2026-10-30T20:00:01.000Z",
+      codexLifecycle: { phase: "working", observedAt: "2026-10-30T20:00:01.000Z", turnId: "turn-2" },
+      turnId: "turn-2",
+    });
+    expect(repository.current().sessions.find(({ id }) => id === sessionId)?.section).toBe("working");
+
+    await repository.refresh();
+
+    expect(repository.current().sessions.find(({ id }) => id === sessionId)).toMatchObject({
+      section: "working", sessionState: { turn: "working" },
+    });
+  });
+
+  it("does not preserve a fast Working overlay after its lifecycle becomes stale", async () => {
+    const sessionId = "codex-fast-overlay-expiry";
+    let clock = Date.parse("2026-10-30T20:00:00.000Z");
+    const ready: DiscoveredProviderSession = {
+      ...readyLive,
+      id: sessionId,
+      provider: "codex",
+      section: "ready",
+      turnState: "ready",
+      conversationState: "open",
+      codexLifecycle: { phase: "ready", observedAt: new Date(clock).toISOString(), turnId: "turn-1" },
+      updatedAt: new Date(clock).toISOString(),
+    };
+    const staleCatalog: DiscoveredProviderSession = {
+      ...ready,
+      section: "history",
+      subtitle: "Codex app session",
+      turnState: "unknown",
+      codexLifecycle: undefined,
+    };
+    let discovery = 0;
+    let emit!: (session: DiscoveredProviderSession) => void;
+    const provider: ProviderAdapter = {
+      id: "codex",
+      discover: async () => [structuredClone(discovery++ === 0 ? ready : staleCatalog)],
+      subscribeLifecycle: (listener) => { emit = listener; return () => undefined; },
+    };
+    const repository = new SessionRepository([provider], { now: () => new Date(clock) });
+    await repository.refresh();
+
+    const workingAt = new Date(clock).toISOString();
+    emit({
+      ...ready,
+      section: "working",
+      subtitle: "Agent is working",
+      turnState: "working",
+      updatedAt: workingAt,
+      codexLifecycle: { phase: "working", observedAt: workingAt, turnId: "turn-2" },
+    });
+    expect(repository.current().sessions.find(({ id }) => id === sessionId)).toMatchObject({
+      section: "working", sessionState: { turn: "working" },
+    });
+
+    clock += TRANSCRIPT_STALE_CEILING_MS + 1;
+    await repository.refresh();
+
+    expect(repository.current().sessions.find(({ id }) => id === sessionId)).toMatchObject({
+      section: "history", sessionState: { turn: "unknown" },
+    });
+  });
+
+  it("unsubscribes provider lifecycle listeners when the repository closes", async () => {
+    const record: DiscoveredProviderSession = {
+      ...readyLive,
+      id: "codex-close-listener",
+      provider: "codex",
+      owner: "Codex",
+      section: "ready",
+      turnState: "ready",
+      conversationState: "open",
+      codexLifecycle: { phase: "ready", observedAt: "2026-10-30T20:00:00.000Z", turnId: "turn-1" },
+    };
+    let emit!: (session: DiscoveredProviderSession) => void;
+    let unsubscribed = 0;
+    const provider: ProviderAdapter = {
+      id: "codex",
+      discover: async () => [structuredClone(record)],
+      subscribeLifecycle: (listener) => {
+        emit = listener;
+        return () => { unsubscribed += 1; emit = () => undefined; };
+      },
+    };
+    const repository = new SessionRepository([provider]);
+    const updates: SessionSnapshot[] = [];
+    repository.subscribe((snapshot) => updates.push(snapshot));
+    await repository.refresh();
+    const close = (repository as SessionRepository & { close?: () => Promise<void> }).close;
+    expect(close).toBeTypeOf("function");
+    await close?.call(repository);
+
+    const updateCount = updates.length;
+    emit({ ...record, section: "working", subtitle: "Agent is working", turnState: "working",
+      codexLifecycle: { phase: "working", observedAt: "2026-10-30T20:00:01.000Z", turnId: "turn-2" } });
+    expect(unsubscribed).toBe(1);
+    expect(updates).toHaveLength(updateCount);
+  });
+
+  it("preserves a newly observed Codex question across a delayed stale discovery", async () => {
+    const sessionId = "codex-question-race";
+    const observedAt = "2026-10-30T20:00:00.000Z";
+    const working: DiscoveredProviderSession = {
+      ...readyLive,
+      id: sessionId,
+      provider: "codex",
+      section: "working",
+      turnState: "working",
+      conversationState: "open",
+      codexLifecycle: { phase: "working", observedAt, turnId: "turn-1" },
+    };
+    const question: DiscoveredProviderSession = {
+      ...working,
+      section: "needs_you",
+      subtitle: "Answer required in Codex",
+      turnState: "needs_you",
+      updatedAt: "2026-10-30T20:00:01.000Z",
+    };
+    let delayed = false;
+    let release!: () => void;
+    let emit!: (session: DiscoveredProviderSession) => void;
+    const provider: ProviderAdapter = {
+      id: "codex",
+      discover: async () => {
+        if (delayed) await new Promise<void>((resolve) => { release = resolve; });
+        return [structuredClone(working)];
+      },
+      subscribeLifecycle: (listener) => {
+        emit = listener;
+        return () => undefined;
+      },
+    };
+    const repository = new SessionRepository([provider]);
+    await repository.refresh();
+    delayed = true;
+    const refresh = repository.refresh();
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    emit(question);
+    expect(repository.current().sessions[0]).toMatchObject({
+      section: "needs_you", sessionState: { turn: "needs_you" },
+    });
+    release();
+    await refresh;
+    expect(repository.current().sessions[0]).toMatchObject({
+      section: "needs_you", sessionState: { turn: "needs_you" },
+    });
+  });
+
+  it("preserves newer Codex Working state when a delayed discovery returns a stale question", async () => {
+    const sessionId = "codex-question-answer-race";
+    const observedAt = "2026-10-30T20:00:00.000Z";
+    const question: DiscoveredProviderSession = {
+      ...readyLive,
+      id: sessionId,
+      provider: "codex",
+      section: "needs_you",
+      subtitle: "Answer required in Codex",
+      turnState: "needs_you",
+      conversationState: "open",
+      codexLifecycle: { phase: "working", observedAt, turnId: "turn-1" },
+    };
+    const working: DiscoveredProviderSession = {
+      ...question,
+      section: "working",
+      subtitle: "Agent is working",
+      turnState: "working",
+      updatedAt: "2026-10-30T20:00:02.000Z",
+    };
+    let delayed = false;
+    let release!: () => void;
+    let emit!: (session: DiscoveredProviderSession) => void;
+    const provider: ProviderAdapter = {
+      id: "codex",
+      discover: async () => {
+        if (delayed) await new Promise<void>((resolve) => { release = resolve; });
+        return [structuredClone(question)];
+      },
+      subscribeLifecycle: (listener) => {
+        emit = listener;
+        return () => undefined;
+      },
+    };
+    const repository = new SessionRepository([provider]);
+    await repository.refresh();
+    emit(question);
+    delayed = true;
+    const refresh = repository.refresh();
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    emit(working);
+    expect(repository.current().sessions[0]).toMatchObject({
+      section: "working", sessionState: { turn: "working" },
+    });
+    release();
+    await refresh;
+    expect(repository.current().sessions[0]).toMatchObject({
+      section: "working", sessionState: { turn: "working" },
+    });
   });
 
   it("reattaches exact Pi focus after a same-boot repository restart", async () => {

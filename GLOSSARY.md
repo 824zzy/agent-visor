@@ -9,8 +9,12 @@ A session with an unanswered question or permission request addressed to the use
 _Avoid_: Unread message count, ready count
 
 **Ready**:
-A session whose current turn is complete and which can be continued. Ready describes availability; it does not by itself require user action.
+A session whose current turn, including tools and child work it was waiting for, has completed and which can be continued. Ready describes availability; it does not by itself require user action.
 _Avoid_: Needs you, unread
+
+**Working**:
+A session whose current turn is in progress, including when it is waiting for its tools or child agents. An interim progress message does not complete the turn.
+_Avoid_: Unread, open conversation
 
 **Unopened completion**:
 A finished turn whose result has not yet been reviewed by the user, whether its conversation remains open or has closed.

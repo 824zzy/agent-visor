@@ -15,7 +15,7 @@ import type {
   RetainedHistoryOriginLookup,
 } from "../sessions.js";
 import type { ProcessRecord, ProviderEnvironment } from "./environment.js";
-import { CodexTranscriptReader } from "./codex-lifecycle.js";
+import { CodexTranscriptReader, type CodexTranscriptState } from "./codex-lifecycle.js";
 import { type CodexCliObservation } from "./codex-cli-observer.js";
 import type { HerdrSurfaceTarget } from "./herdr.js";
 import type { RetainedHistoryRecord, RetainedHistoryResumeCapability } from "../retained-history.js";
@@ -91,6 +91,11 @@ export class CodexProvider implements ProviderAdapter {
   private readonly transcriptReader = new CodexTranscriptReader();
   private readonly discoveryWork = new BoundedWork(1);
   private readonly lastSessionsByInstance = new Map<string, DiscoveredProviderSession[]>();
+  private readonly transcriptWatchers = new Map<string, () => void>();
+  private readonly transcriptFiles = new Map<string, { file: string; rawThreadId: string }>();
+  private readonly lifecycleReads = new Map<string, Promise<void>>();
+  private readonly lifecycleInvalidations = new Set<string>();
+  private readonly lifecycleListeners = new Set<(session: DiscoveredProviderSession) => void>();
   private readonly desktopEvidenceByInstance = new Map<string, DesktopEvidence>();
   private readonly cliHookByPID = new Map<number, HookSessionEvent>();
   private readonly endedCliInstances = new Set<string>();
@@ -128,6 +133,21 @@ export class CodexProvider implements ProviderAdapter {
 
   discoveryAuthority(): ProviderDiscoveryAuthority {
     return this.lastDiscoveryAuthority;
+  }
+
+  subscribeLifecycle(listener: (session: DiscoveredProviderSession) => void): () => void {
+    this.lifecycleListeners.add(listener);
+    return () => this.lifecycleListeners.delete(listener);
+  }
+
+  async close(): Promise<void> {
+    for (const stop of this.transcriptWatchers.values()) stop();
+    this.transcriptWatchers.clear();
+    this.transcriptFiles.clear();
+    this.lifecycleInvalidations.clear();
+    this.lifecycleReads.clear();
+    this.lifecycleListeners.clear();
+    this.lastSessionsByInstance.clear();
   }
 
   resumeLiveness(record: RetainedHistoryRecord): Promise<ResumeLiveness> {
@@ -441,7 +461,9 @@ export class CodexProvider implements ProviderAdapter {
               const rollout = await this.environment.stamp(thread.rolloutPath);
               if (!rollout) continue;
               if (thread.source === "exec" && thread.updatedAt < automationCutoff) continue;
-              found.push(await this.boundSession(instance, thread, indexTitles, modelCatalog, bindings, desktopEvidence));
+              const session = await this.boundSession(instance, thread, indexTitles, modelCatalog, bindings, desktopEvidence);
+              found.push(session);
+              this.watchTranscript(session, thread.rolloutPath, thread.id);
             }
             this.lastSessionsByInstance.set(instance.id, found);
           }
@@ -458,8 +480,124 @@ export class CodexProvider implements ProviderAdapter {
     }
     // A successful empty catalog is authoritative after every configured home was read.
     this.transcriptReader.retain(retained);
+    this.retainTranscriptWatchers(new Set(results.map(({ id }) => id)));
     this.lastDiscoveryAuthority = authority;
     return results;
+  }
+
+  private watchTranscript(
+    session: DiscoveredProviderSession,
+    file: string,
+    rawThreadId: string,
+  ): void {
+    if (!this.environment.watchCodexTranscript) return;
+    const previous = this.transcriptFiles.get(session.id);
+    if (previous?.file === file && this.transcriptWatchers.has(session.id)) return;
+    this.transcriptWatchers.get(session.id)?.();
+    this.transcriptWatchers.delete(session.id);
+    this.transcriptFiles.set(session.id, { file, rawThreadId });
+    const stop = this.environment.watchCodexTranscript(file, () => {
+      this.queueTranscriptObservation(session.id);
+    });
+    this.transcriptWatchers.set(session.id, stop);
+  }
+
+  private retainTranscriptWatchers(retained: Set<string>): void {
+    for (const sessionId of this.transcriptWatchers.keys()) {
+      if (retained.has(sessionId)) continue;
+      this.transcriptWatchers.get(sessionId)?.();
+      this.transcriptWatchers.delete(sessionId);
+      this.transcriptFiles.delete(sessionId);
+    }
+  }
+
+  private queueTranscriptObservation(sessionId: string): void {
+    if (this.lifecycleReads.has(sessionId)) {
+      this.lifecycleInvalidations.add(sessionId);
+      return;
+    }
+    const next = Promise.resolve().then(async () => {
+      const source = this.transcriptFiles.get(sessionId);
+      const session = this.findSession(sessionId);
+      if (!source || !session) return;
+      const transcript = await this.transcriptReader.read(
+        this.environment, sessionId, source.file, source.rawThreadId,
+      );
+      if (!transcript?.lifecycle) return;
+      const currentSource = this.transcriptFiles.get(sessionId);
+      const currentSession = this.findSession(sessionId);
+      // A refresh may replace the catalog row or its rollout while this
+      // bounded read is in flight. Never publish lifecycle evidence from the
+      // captured source into the replacement identity.
+      if (!currentSource || currentSource.file !== source.file
+        || currentSource.rawThreadId !== source.rawThreadId
+        || !currentSession || currentSession.chatPath !== session.chatPath) return;
+      const updated = this.applyTranscript(session, transcript);
+      if (!updated || sameLifecycleProjection(session, updated)) return;
+      this.replaceSession(updated);
+      for (const listener of this.lifecycleListeners) listener(structuredClone(updated));
+    }).catch(() => undefined).finally(() => {
+      if (this.lifecycleReads.get(sessionId) !== next) return;
+      this.lifecycleReads.delete(sessionId);
+      if (this.lifecycleInvalidations.delete(sessionId)) this.queueTranscriptObservation(sessionId);
+    });
+    this.lifecycleReads.set(sessionId, next);
+  }
+
+  private findSession(sessionId: string): DiscoveredProviderSession | undefined {
+    for (const sessions of this.lastSessionsByInstance.values()) {
+      const session = sessions.find(({ id }) => id === sessionId);
+      if (session) return structuredClone(session);
+    }
+    return undefined;
+  }
+
+  private replaceSession(updated: DiscoveredProviderSession): void {
+    for (const [instanceID, sessions] of this.lastSessionsByInstance) {
+      const index = sessions.findIndex(({ id }) => id === updated.id);
+      if (index < 0) continue;
+      sessions[index] = structuredClone(updated);
+      this.lastSessionsByInstance.set(instanceID, sessions);
+      return;
+    }
+  }
+
+  private applyTranscript(
+    current: DiscoveredProviderSession,
+    transcript: CodexTranscriptState,
+  ): DiscoveredProviderSession | undefined {
+    const lifecycle = transcript.lifecycle;
+    if (!lifecycle) return undefined;
+    const asyncQuestionAt = transcript.pendingAsyncQuestions?.reduce<string | undefined>(
+      (latest, question) => !latest || question.observedAt > latest ? question.observedAt : latest,
+      undefined,
+    );
+    const phase = asyncQuestionAt || (transcript.pendingQuestionIds?.length && lifecycle.phase === "working")
+      ? "needs_you"
+      : transcriptPhase({
+        marker: lifecycle.phase === "working" ? "started" : "completed",
+        transcriptModifiedAt: lifecycle.phase === "working" ? transcript.activityAt : lifecycle.observedAt,
+        now: this.environment.now(),
+      });
+    const codexLifecycle = phase === "recent" && lifecycle.phase === "working" ? undefined : lifecycle;
+    if (!codexLifecycle) return undefined;
+    const section = current.conversationState === "archived" || phase === "recent" ? "history" : phase;
+    const updatedAt = section === "needs_you"
+      ? [transcript.questionAt, asyncQuestionAt].filter((at): at is string => Boolean(at)).sort().at(-1)
+        ?? current.updatedAt
+      : codexLifecycle.phase === "working"
+        ? transcript.activityAt ?? codexLifecycle.observedAt
+        : codexLifecycle.observedAt;
+    return {
+      ...current,
+      section,
+      subtitle: section === "needs_you" ? "Answer required in Codex"
+        : section === "working" ? "Agent is working" : section === "ready" ? "Ready to continue" : current.subtitle,
+      updatedAt,
+      codexLifecycle,
+      turnState: section === "needs_you" ? "needs_you" : codexLifecycle.phase,
+      ...(codexLifecycle.turnId ? { turnId: codexLifecycle.turnId } : {}),
+    };
   }
 
   /**
@@ -686,6 +824,20 @@ export class CodexProvider implements ProviderAdapter {
     }
     return value;
   }
+}
+
+function sameLifecycleProjection(
+  left: DiscoveredProviderSession,
+  right: DiscoveredProviderSession,
+): boolean {
+  return left.section === right.section
+    && left.subtitle === right.subtitle
+    && left.updatedAt === right.updatedAt
+    && left.turnState === right.turnState
+    && left.turnId === right.turnId
+    && left.codexLifecycle?.phase === right.codexLifecycle?.phase
+    && left.codexLifecycle?.observedAt === right.codexLifecycle?.observedAt
+    && left.codexLifecycle?.turnId === right.codexLifecycle?.turnId;
 }
 
 async function codexDatabase(environment: ProviderEnvironment, home: string): Promise<string | undefined> {
