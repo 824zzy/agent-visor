@@ -730,9 +730,11 @@ describe("Codex desktop lifecycle status", () => {
     environment.sqlite = async () => [{ id: sessionId, cwd, rollout_path: file, title: "Disk question",
       updated_at: clock.valueOf() / 1_000, archived: 0, source: "vscode" }];
     const repository = new SessionRepository([new CodexProvider(environment)], { now: () => clock });
+    let coldPending: SessionRepository | undefined;
+    let cold: SessionRepository | undefined;
     try {
       expect((await repository.refresh()).sessions[0]?.section).toBe("needs_you");
-      const coldPending = new SessionRepository([new CodexProvider(environment)], { now: () => clock });
+      coldPending = new SessionRepository([new CodexProvider(environment)], { now: () => clock });
       expect((await coldPending.refresh()).sessions[0]?.section).toBe("needs_you");
       const reply = event("response_item", { type: "message", role: "user", content: [{ type: "input_text",
         text: `<send_user_message_question_reply>${JSON.stringify([{
@@ -743,12 +745,15 @@ describe("Codex desktop lifecycle status", () => {
       expect((await repository.refresh()).sessions[0]?.section).toBe("needs_you");
       appendFileSync(file, reply.slice(-2));
       expect((await repository.refresh()).sessions[0]?.section).toBe("working");
-      const cold = new SessionRepository([new CodexProvider(environment)], { now: () => clock });
+      cold = new SessionRepository([new CodexProvider(environment)], { now: () => clock });
       expect((await cold.refresh()).sessions[0]?.section).toBe("working");
       appendFileSync(file, event("event_msg", { type: "task_complete", turn_id: "turn-1" }));
       expect((await repository.refresh()).sessions[0]?.section).toBe("ready");
       expect((await cold.refresh()).sessions[0]?.section).toBe("ready");
     } finally {
+      await cold?.close();
+      await coldPending?.close();
+      await repository.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -878,6 +883,7 @@ describe("Codex desktop lifecycle status", () => {
       appendFileSync(file, completion.slice(-10));
       expect((await repository.refresh()).sessions[0]?.section).toBe("ready");
     } finally {
+      await repository.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });
