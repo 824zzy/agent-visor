@@ -90,6 +90,10 @@ final class NativeOnScreenFrameWitness {
     private(set) var latestMarkerDiagnostics: String?
     private(set) var catalogWindowIsOnScreen: Bool?
     private(set) var parsedFrameCount = 0
+    /// Test-only trace of every parsed frame. Acceptance must inspect the
+    /// complete sequence so an intermediate stale phase cannot be hidden by
+    /// waiting only for the expected final marker.
+    var onFrame: ((NativeRenderedPhaseMarker?, UInt64) -> Void)?
     var onReceipt: ((NativeOnScreenFrameReceipt) -> Void)?
 
     init(window: NSWindow) {
@@ -201,6 +205,8 @@ final class NativeOnScreenFrameWitness {
         self.latestMarkerDiagnostics = nil
         self.catalogWindowIsOnScreen = nil
         self.parsedFrameCount = 0
+        self.onFrame = nil
+        self.onReceipt = nil
     }
 
     private func accept(_ frame: NativeOnScreenFrameRawFrame) {
@@ -209,6 +215,7 @@ final class NativeOnScreenFrameWitness {
         latestFingerprint = frame.fingerprint
         latestPhaseMarker = frame.phaseMarker
         latestMarkerDiagnostics = frame.markerDiagnostics
+        onFrame?(frame.phaseMarker, frame.fingerprint)
         if !isPrimed {
             isPrimed = true
             return

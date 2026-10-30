@@ -540,7 +540,18 @@ final class NativeMenuController: NSObject {
             sessionPanels.removeValue(forKey: id)?.close()
         }
         for id in pillsByID.keys where sessionPanels[id] == nil {
-            sessionPanels[id] = NativePillPanel()
+            let panel = NativePillPanel()
+            if fixtureFrame != nil {
+                // A fixture is a visible, owned floating window rather than
+                // a menu-bar surface. This keeps the native renderer intact
+                // while making the window eligible for the fixture-only
+                // WindowServer frame witness.
+                panel.level = .floating
+                panel.collectionBehavior = []
+                panel.isOpaque = true
+                panel.backgroundColor = .clear
+            }
+            sessionPanels[id] = panel
         }
         sessionPresentations = pillsByID
         sessionHoverState.retain(sessionIDs: Set(pillsByID.keys))
@@ -1275,10 +1286,6 @@ final class NativeMenuController: NSObject {
     }
 
     private func layoutPresentation() {
-        if let fixtureFrame {
-            layoutFixturePresentation(in: fixtureFrame)
-            return
-        }
         if shortcutSnapshot != nil, !shortcutsAreArmed(NSEvent.modifierFlags) {
             clearShortcutSnapshot()
         }
@@ -1290,7 +1297,11 @@ final class NativeMenuController: NSObject {
         if isFullScreenActive, fullScreenPolicy == .onDemand {
             updateFullScreenPointerReveal(at: NSEvent.mouseLocation)
         }
-        let bounds = layoutBounds(on: screen)
+        // The fixture initializer supplies only the external geometry needed
+        // by the planner. Keep the live menu-owner/tray measurements out of
+        // fixture tests, but run the same packer, transition, placement and
+        // render path as the status-item controller.
+        let bounds = fixtureLayoutBounds(on: screen) ?? layoutBounds(on: screen)
         guard bounds.leftWidth > 0 || bounds.rightWidth > 0 else {
             hidePresentation()
             return
@@ -1406,41 +1417,6 @@ final class NativeMenuController: NSObject {
             y: bounds.y, spacing: spacing
         )) { _, right in right }
         updateLayoutFrames()
-    }
-
-    /// Runs the same `present` -> `updateLayoutFrames` -> `renderSession` path
-    /// against one owned, non-menu-bar fixture lane. This is intentionally
-    /// unavailable to the live initializer so tests cannot alter the user's
-    /// status item, global shortcuts, or menu-owner measurements.
-    private func layoutFixturePresentation(in frame: CGRect) {
-        guard frame.width > 0, frame.height > 0,
-              let id = displayedSessionIDs.first,
-              let pill = sessionPresentations[id] else {
-            hidePresentation()
-            return
-        }
-        for (otherID, panel) in sessionPanels where otherID != id {
-            panel.orderOut(nil)
-        }
-        if let panel = sessionPanels[id] {
-            // Main-menu-level panels are not surfaced as capturable windows
-            // when the test runner is inactive. The fixture keeps the same
-            // panel and render path, but uses the ordinary floating level so
-            // ScreenCaptureKit can observe the owned surface without app
-            // activation or a live status item.
-            panel.level = .floating
-            panel.collectionBehavior = []
-            panel.isOpaque = true
-            panel.backgroundColor = .clear
-        }
-        layoutTransition = NativeMenuLayoutTransition()
-        renderedDisplayID = 0
-        renderedScreenFrame = frame
-        layoutSafeAreas = [frame]
-        proposedLabels = [id: fullTitle(pill.title)]
-        proposedFrames = [.session(id): frame]
-        updateLayoutFrames()
-        sessionPanels.values.forEach { $0.ignoresMouseEvents = true }
     }
 
     /// The planner may change on every snapshot; only this method moves physical targets.
@@ -1733,6 +1709,26 @@ final class NativeMenuController: NSObject {
             }
         }
         return bounds
+    }
+
+    /// Returns a fixture-only geometry injection while preserving the normal
+    /// planner. `fixtureFrame` is an owned test panel lane, never a production
+    /// menu-bar or status-item measurement. The screen identity and frame are
+    /// still taken from the real display so layout freshness and WindowServer
+    /// placement remain exercised.
+    private func fixtureLayoutBounds(on _: NSScreen) -> LayoutBounds? {
+        guard let fixtureFrame, fixtureFrame.width > 0, fixtureFrame.height > 0 else {
+            return nil
+        }
+        let y = fixtureFrame.minY
+        return LayoutBounds(
+            leftInnerEdge: fixtureFrame.minX,
+            rightInnerEdge: fixtureFrame.minX,
+            leftWidth: 0,
+            rightWidth: fixtureFrame.width,
+            innerPadding: 0,
+            y: y
+        )
     }
 
     nonisolated static func layoutBounds(
