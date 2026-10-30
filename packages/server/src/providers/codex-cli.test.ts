@@ -232,10 +232,7 @@ it("closes observed CLI history when the process exits while its catalog row rem
       .not.toContainEqual(expect.objectContaining({ id: first, lifecycleStatus: "saved" }));
     expect(menuPresentation(snapshot, [], now.valueOf()).pills)
       .not.toContainEqual(expect.objectContaining({ id: desktop }));
-    expect(repository.historyPage()).toMatchObject({
-      total: 1,
-      sessions: [expect.objectContaining({ id: first, source: "Codex", owner: "Ghostty" })],
-    });
+    expect(repository.historyPage()).toMatchObject({ total: 0, sessions: [] });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

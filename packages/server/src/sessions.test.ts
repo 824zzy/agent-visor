@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -210,13 +210,14 @@ describe("SessionRepository", () => {
     const historyPath = path.join(directory, "retained-history.json");
     const attentionPath = path.join(directory, "completion-attention.json");
     const transcriptPath = path.join(directory, "claude-resume-attention.jsonl");
+    const executablePath = path.join(directory, "claude");
     const sessionID = "22222222-2222-4222-8222-222222222222";
     const completionAt = "2026-10-21T18:00:00.000Z";
     const resume: RetainedHistoryResumeCapability = {
       version: 1,
       provider: "claude_code",
       host: "Ghostty",
-      executableRef: "/Users/me/.local/bin/claude",
+      executableRef: executablePath,
       profileState: "verified_absent",
       overrideNames: [],
       provenanceObservedAt: completionAt,
@@ -227,6 +228,8 @@ describe("SessionRepository", () => {
       timestamp: completionAt,
       message: { role: "user", content: "Keep this completion visible" },
     })}\n`);
+    writeFileSync(executablePath, "#!/bin/sh\n");
+    chmodSync(executablePath, 0o755);
     let live = true;
     const observed: DiscoveredProviderSession = {
       id: sessionID,
@@ -295,6 +298,27 @@ describe("SessionRepository", () => {
       await repository.refresh();
 
       await expect(repository.resumeSession(sessionID)).resolves.toMatchObject({
+        state: "uncertain",
+        sessionId: sessionID,
+      });
+      expect(helper.ghosttyResumeRequests).toHaveLength(1);
+      expect(repository.historyPage()).toMatchObject({
+        total: 1,
+        sessions: [expect.objectContaining({ id: sessionID, resumeState: "uncertain" })],
+      });
+
+      const restarted = new SessionRepository([provider], {
+        now: () => new Date("2026-10-21T18:03:00.000Z"),
+        retainedHistoryPath: historyPath,
+        completionAttentionPath: attentionPath,
+      });
+      restarted.setControls(new NativeSessionControls(helper));
+      await restarted.refresh();
+      expect(restarted.historyPage()).toMatchObject({
+        total: 1,
+        sessions: [expect.objectContaining({ id: sessionID, resumeState: "uncertain" })],
+      });
+      await expect(restarted.resumeSession(sessionID)).resolves.toMatchObject({
         state: "uncertain",
         sessionId: sessionID,
       });
@@ -826,36 +850,20 @@ describe("SessionRepository", () => {
       const closed = await restartedBeforeClose.refresh();
       expect(closed.sessions).not.toContainEqual(expect.objectContaining({ id }));
       expect(restartedBeforeClose.historyPage("release")).toMatchObject({
-        total: 1,
-        sessions: [expect.objectContaining({
-          id,
-          title: "Review the release",
-          section: "history",
-          ambientEligible: false,
-          canOpenOwner: false,
-          canEnterChat: true,
-        })],
+        total: 0,
+        sessions: [],
       });
 
       const restarted = new SessionRepository([provider], { retainedHistoryPath: historyPath });
       await restarted.refresh();
-      expect(restarted.historyPage("release").sessions).toContainEqual(expect.objectContaining({
-        id,
-        title: "Review the release",
-        section: "history",
-        ambientEligible: false,
-        canOpenOwner: false,
-      }));
+      expect(restarted.historyPage("release").sessions).toEqual([]);
       await expect(restarted.chatOpened(id, "history-reader")).resolves.toBeUndefined();
       const retainedChat = await restarted.chatPage(id);
       expect(retainedChat.items).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "user" })]));
       expect(retainedChat.capabilities.canSendText).toBe(false);
       restarted.chatClosed(id, "history-reader");
       rmSync(transcriptPath);
-      expect(restarted.historyPage("release").sessions).toContainEqual(expect.objectContaining({
-        id,
-        canEnterChat: false,
-      }));
+      expect(restarted.historyPage("release").sessions).toEqual([]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -903,10 +911,7 @@ describe("SessionRepository", () => {
       sessions = [];
       await first.refresh();
 
-      expect(first.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id,
-        section: "history",
-      }));
+      expect(first.historyPage().sessions).toEqual([]);
       await expect(first.removeHistorySession(id)).resolves.toBeUndefined();
       expect(first.historyPage().sessions).not.toContainEqual(expect.objectContaining({ id }));
       expect(providerArchiveCalls).toBe(0);
@@ -927,10 +932,7 @@ describe("SessionRepository", () => {
 
       sessions = [];
       await restarted.refresh();
-      expect(restarted.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id,
-        section: "history",
-      }));
+      expect(restarted.historyPage().sessions).toEqual([]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -978,7 +980,7 @@ describe("SessionRepository", () => {
       for (let refresh = 0; refresh < 8; refresh += 1) await repository.refresh();
 
       expect(repository.historyPage().sessions).not.toContainEqual(expect.objectContaining({ id: archivedID }));
-      expect(repository.historyPage().total).toBe(100);
+      expect(repository.historyPage().total).toBe(0);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -1026,11 +1028,7 @@ describe("SessionRepository", () => {
       const snapshot = await repository.refresh();
 
       expect(snapshot.sessions).toEqual([]);
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id,
-        section: "history",
-        lifecycleStatus: "closed",
-      }));
+      expect(repository.historyPage()).toMatchObject({ total: 0, sessions: [] });
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -1165,18 +1163,7 @@ describe("SessionRepository", () => {
       }], { retainedHistoryPath: historyPath });
       await unavailable.refresh();
 
-      expect(unavailable.historyPage("outage").sessions).toContainEqual(expect.objectContaining({
-        id: record.id,
-        title: "Claude Code session",
-        section: "history",
-        lifecycleStatus: "unavailable",
-        canOpenOwner: false,
-        presence: expect.objectContaining({ state: "unknown", evidence: "unavailable" }),
-      }));
-      expect(unavailable.historyPage("outage").sessions).not.toContainEqual(expect.objectContaining({
-        id: record.id,
-        completionUnseen: true,
-      }));
+      expect(unavailable.historyPage("outage")).toMatchObject({ total: 0, sessions: [] });
       expect(unavailable.current().sessions).not.toContainEqual(expect.objectContaining({ id: record.id }));
       // A retained-only row is projected as unavailable in the mixed
       // Sessions view. Retry must accept that exact retained identity even
@@ -1226,19 +1213,7 @@ describe("SessionRepository", () => {
       await repository.refresh();
 
       expect(repository.current().sessions).toEqual([]);
-      expect(repository.historyPage("4444")).toMatchObject({
-        total: 1,
-        sessions: [expect.objectContaining({
-          id,
-          source: "Codex",
-          title: "Codex session",
-          owner: "Codex CLI",
-          section: "history",
-          ambientEligible: false,
-          canOpenOwner: false,
-          presence: expect.objectContaining({ state: "closed", evidence: "authoritative_inventory" }),
-        })],
-      });
+      expect(repository.historyPage("4444")).toMatchObject({ total: 0, sessions: [] });
       const persisted = JSON.parse(readFileSync(historyPath, "utf8")) as {
         records: Array<{ provider: string; configHome?: string; owner: string }>;
       };
@@ -1300,14 +1275,7 @@ describe("SessionRepository", () => {
       await repository.refresh();
 
       expect(repository.current().sessions).toEqual([]);
-      expect(repository.historyPage(host).sessions).toContainEqual(expect.objectContaining({
-        id,
-        source: "Claude Code",
-        section: "history",
-        owner: host,
-        canOpenOwner: false,
-        resumeReason: reason,
-      }));
+      expect(repository.historyPage(host).sessions).toEqual([]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -1363,10 +1331,7 @@ describe("SessionRepository", () => {
 
       sessions = [];
       await repository.refresh();
-      expect(repository.historyPage().sessions.map(({ id }) => id)).toEqual([
-        "codex-other-555",
-        canonicalId,
-      ]);
+      expect(repository.historyPage().sessions).toEqual([]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -1478,7 +1443,7 @@ describe("SessionRepository", () => {
       const snapshot = await repository.refresh();
 
       expect(snapshot.sessions.map(({ id }) => id)).toEqual([secondID]);
-      expect(repository.historyPage().sessions.map(({ id }) => id)).toEqual([secondID]);
+      expect(repository.historyPage().sessions).toEqual([]);
       expect((await repository.chatPage(firstID)).items).toEqual(
         expect.arrayContaining([expect.objectContaining({ kind: "user", text: "Read this retained conversation" })]),
       );
@@ -1612,11 +1577,7 @@ describe("SessionRepository", () => {
       expect(row.owner).toBe("Ghostty");
       expect(row.sourceProfile).toBe("claude-copilot");
       expect(row.controlTarget).toBeUndefined();
-      expect(restarted.historyPage("Restart provenance").sessions).toContainEqual(expect.objectContaining({
-        id,
-        completionUnseen: true,
-        attentionTier: "ready",
-      }));
+      expect(restarted.historyPage("Restart provenance")).toMatchObject({ total: 0, sessions: [] });
       await expect(restarted.retryDetection(id)).resolves.toBeUndefined();
 
       outage = false;
@@ -1807,9 +1768,7 @@ describe("SessionRepository", () => {
       const unavailableRow = restarted.current().sessions.find((session) => session.id === id);
       expect(unavailableRow).toBeDefined();
       expect(unavailableRow).not.toHaveProperty("completionUnseen");
-      const retainedRow = restarted.historyPage("Reviewed completion").sessions.find((session) => session.id === id);
-      expect(retainedRow).toBeDefined();
-      expect(retainedRow).not.toHaveProperty("completionUnseen");
+      expect(restarted.historyPage("Reviewed completion")).toMatchObject({ total: 0, sessions: [] });
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -1853,11 +1812,7 @@ describe("SessionRepository", () => {
       sessions = [catalog];
       await repository.refresh();
 
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id,
-        owner: "Codex CLI",
-        section: "history",
-      }));
+      expect(repository.historyPage().sessions).toEqual([]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -1896,10 +1851,7 @@ describe("SessionRepository", () => {
       sessions = [];
       await repository.refresh();
 
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id: record.id,
-        canEnterChat: false,
-      }));
+      expect(repository.historyPage().sessions).toEqual([]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -1944,9 +1896,9 @@ describe("SessionRepository", () => {
       sessions = [];
       expect((await repository.refresh()).sessions).not.toContainEqual(expect.objectContaining({ id: observed.id }));
       expect(repository.historyPage()).toMatchObject({
-        total: 1,
+        total: 0,
         historyWarning: expect.stringContaining("unavailable"),
-        sessions: [expect.objectContaining({ id: observed.id, section: "history" })],
+        sessions: [],
       });
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -2011,20 +1963,11 @@ describe("SessionRepository", () => {
       await repository.refresh();
       claudeSessions = [];
       await repository.refresh();
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id: claude.id,
-        section: "history",
-        lifecycleStatus: "closed",
-      }));
+      expect(repository.historyPage().sessions).toEqual([]);
 
       codexOutage = true;
       await repository.refresh();
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id: codex.id,
-        subtitle: "Terminal state unavailable",
-        lifecycleStatus: "unavailable",
-      }));
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({ id: claude.id }));
+      expect(repository.historyPage().sessions).toEqual([]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -2208,7 +2151,7 @@ describe("SessionRepository", () => {
       open = false;
       await source.refresh();
       expect(source.current().sessions).toEqual([]);
-      expect(source.historyPage().sessions).toMatchObject([{ id, presence: { state: "closed" } }]);
+      expect(source.historyPage().sessions).toEqual([]);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 

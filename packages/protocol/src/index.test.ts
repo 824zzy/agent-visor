@@ -32,6 +32,7 @@ import {
   nativeHelperRequestSchema,
   serverMessageSchema,
   sessionHasUsableOriginalAppOpen,
+  sessionHasUsableSessionResult,
   sessionHistoryPageSchema,
   sessionSnapshotSchema,
 } from "./index.js";
@@ -40,6 +41,20 @@ describe("session snapshot protocol", () => {
   it("keeps launcher eligibility Open-only and independent per session", () => {
     expect(sessionHasUsableOriginalAppOpen({ canOpenOwner: true })).toBe(true);
     expect(sessionHasUsableOriginalAppOpen({ canOpenOwner: false })).toBe(false);
+  });
+
+  it("keeps Sessions eligibility separate from Chat readability", () => {
+    expect(sessionHasUsableSessionResult({ canOpenOwner: false })).toBe(false);
+    expect(sessionHasUsableSessionResult({ canOpenOwner: false, resumeState: "eligible" })).toBe(true);
+    expect(sessionHasUsableSessionResult({ canOpenOwner: false, resumeState: "uncertain" })).toBe(true);
+    expect(sessionHasUsableSessionResult({
+      canOpenOwner: false,
+      attention: { kind: "question", evidence: "current", observedAt: "2026-10-26T10:00:00.000Z" },
+    })).toBe(true);
+    expect(sessionHasUsableSessionResult({
+      canOpenOwner: false,
+      attention: { kind: "question", evidence: "last_known", observedAt: "2026-10-26T10:00:00.000Z" },
+    })).toBe(false);
   });
 
   it("accepts optional native inactivity without changing lifecycle or legacy pills", () => {

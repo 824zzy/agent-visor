@@ -1638,6 +1638,22 @@ export function sessionHasUsableOriginalAppOpen(
   return session.canOpenOwner;
 }
 
+/**
+ * Sessions rows need a user-invokable path. A supported explicit Resume is
+ * valid even without a live Open route; a verified current request remains
+ * visible in Needs you so its safe existing response actions are reachable.
+ * Chat readability, lifecycle, and retained metadata do not grant visibility.
+ */
+export function sessionHasUsableSessionResult(
+  session: Pick<SessionSummary, "canOpenOwner" | "resumeState" | "attention">,
+): boolean {
+  return sessionHasUsableOriginalAppOpen(session)
+    || session.resumeState === "eligible"
+    || session.resumeState === "reopening"
+    || session.resumeState === "uncertain"
+    || session.attention?.evidence === "current";
+}
+
 export type SessionAttentionPresentation = {
   kind: SessionAttention["kind"];
   evidence: SessionAttention["evidence"];
@@ -1846,6 +1862,16 @@ export function sessionPresencePresentation(
         ...(lifecycle.attention ? { attention: lifecycle.attention } : {}),
       };
     case "unknown":
+      if (lifecycle.attention?.evidence === "current") {
+        return {
+          group: "current",
+          subgroup: "needs_you",
+          status: lifecycle.status,
+          label: lifecycle.label,
+          tone: lifecycle.tone,
+          ...(lifecycle.attention ? { attention: lifecycle.attention } : {}),
+        };
+      }
       if (savedEvidence) {
         return {
           group: "history",

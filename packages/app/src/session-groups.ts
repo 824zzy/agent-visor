@@ -1,6 +1,7 @@
 import {
   sessionLifecyclePresentation,
   sessionIsInactive,
+  sessionHasUsableSessionResult,
   sessionPresenceProjection,
   sessionPresencePresentation,
   sessionSavedSubtitle,
@@ -46,6 +47,23 @@ export type SessionSelection = {
   groups: SessionGroup[];
   orderedSessions: SessionSummary[];
 };
+
+export type LocalResumeAttemptState = "reopening" | "uncertain";
+
+/**
+ * Keep an already-admitted Resume row selectable while a later snapshot
+ * reconciles its route. This is renderer-local progress, not new session
+ * evidence or durable visibility state.
+ */
+export function withResumeAttemptStates(
+  sessions: readonly SessionSummary[],
+  states: Readonly<Record<string, LocalResumeAttemptState>>,
+): SessionSummary[] {
+  return sessions.map((session) => {
+    const state = states[session.id];
+    return state ? { ...session, resumeState: state } : session;
+  });
+}
 
 const pillNotices: Partial<Record<NonNullable<SessionSummary["claudePresence"]>, string>> = {
   unrecognized_title: "Pill hidden: terminal title cannot identify the displayed conversation.",
@@ -115,7 +133,8 @@ export function sessionPresentation(session: SessionSummary, now = new Date()) {
 }
 
 export function groupSessions(sessions: SessionSummary[], now = new Date()): SessionGroup[] {
-  const { hasExplicitPresence, sessions: presentedSessions } = sessionPresenceProjection(sessions);
+  const { hasExplicitPresence, sessions: projectedSessions } = sessionPresenceProjection(sessions);
+  const presentedSessions = projectedSessions.filter(sessionHasUsableSessionResult);
   const sections = hasExplicitPresence
     ? presenceSections : legacySections;
   return sections.flatMap((section) => {
@@ -141,7 +160,8 @@ export function selectSessions(sessions: SessionSummary[], query: string, now = 
     return { groups, orderedSessions: groups.flatMap(({ sessions }) => sessions) };
   }
 
-  const { sessions: presentedSessions } = sessionPresenceProjection(sessions);
+  const { sessions: projectedSessions } = sessionPresenceProjection(sessions);
+  const presentedSessions = projectedSessions.filter(sessionHasUsableSessionResult);
   const matches = presentedSessions
     .map((session) => ({ session, rank: searchRank(session, needle, now) }))
     .filter(({ rank }) => rank < 2)

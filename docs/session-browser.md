@@ -5,24 +5,32 @@ Last reviewed: 2026-10-21
 
 ## Purpose
 
-The Sessions browser is the full, keyboard-friendly way to find a session, enter Agent Visor Chat, or return to the app that owns it. Chat is an in-window destination, not a modal inspector or permanent split pane.
+The Sessions browser is the full, keyboard-friendly way to find an actionable session, enter Agent Visor Chat, or return to the app that owns it. Chat is an in-window destination, not a modal inspector or permanent split pane.
 
 The browser optimizes for three tasks:
 
-1. Enter Agent Visor Chat for an actionable or recent session with as little input as possible.
+1. Enter Agent Visor Chat for a visible actionable session with as little input as possible.
 2. Return to the session's canonical owner through an explicit, accurately labeled action.
-3. Search older supported history when the desired session is not visible in the menu bar or `+N` popover.
+3. Search older supported history when the desired resumable or openable session is not visible in the menu bar or `+N` popover.
 
 The product-level relationship between surfaces is defined in [product-surfaces.md](product-surfaces.md). Visual hierarchy and component presentation are defined in [session-browser-ui.md](session-browser-ui.md).
 
-The `+N` popover is not a compact copy of this browser. It shows only sessions omitted from the rendered pill strip until the user searches. Popover search covers the current recent navigable snapshot by title and lightweight metadata; `Open Agent Sessions` opens this complete surface for broader browsing, saved history, Chat previews, and session details.
+The `+N` popover is not a compact copy of this browser. It shows only eligible
+Open-capable sessions omitted from the rendered pill strip until the user
+searches. Popover search covers the current recent navigable snapshot by title
+and lightweight metadata; `Open Agent Sessions` opens the broader eligible
+surface for supported saved history, Chat previews, and session details.
 
-Native launcher staging note: while ticket 01 is integrated, the
-[Native menu bar launcher visibility contract](native-menu.md#launcher-visibility)
-is authoritative for menu-bar pills and native `+N` overflow/search, and keeps
-them Open-only. The ownerless-Chat and Chat-only history behavior in this
-browser contract remains a Sessions/browser capability until ticket 02 aligns
-the broader consumers.
+Normal result availability follows one shared rule. A row needs a verified
+original-app Open action or an existing supported explicit Resume action. A
+verified current unanswered question or permission remains in `Needs you` so
+its safe response, Chat, or detection-retry controls remain reachable without a
+dead Open action. Transcript readability, retained metadata, lifecycle labels,
+busy/Ready state, stale or last-known attention, and unopened completion state
+do not make an ordinary row visible. Hidden records remain retained, and an
+already-open Chat keeps its draft, reading position, and existing capabilities.
+Filtering is applied before search results, section counts, and Saved-page
+pagination are allocated.
 
 ## Data And Ordering
 
@@ -34,13 +42,13 @@ With an empty query, the browser shows the shared presence sections:
 4. `Status unavailable` (`unavailable`)
 5. `Saved` (`history`)
 
-Current membership is evidence-based: an exact open frontend or confirmed live per-conversation runtime remains Current regardless of age. A saved catalog or source-history record without live proof belongs in Saved and does not establish Current. Only a failed or temporarily unavailable observation belongs in `Status unavailable`. Confirmed closure with no surviving runtime is retained in Saved. Opening a Ready row marks its completion acknowledged without changing presence or lifecycle state. The menu-bar pill priority order remains independent of browser section grouping.
+Current membership is evidence-based: an exact open frontend or confirmed live per-conversation runtime remains Current regardless of age. A saved catalog or source-history record without live proof is retained as Saved evidence but does not establish Current; it appears as a normal row only when Open or supported Resume is available. Only a failed or temporarily unavailable observation belongs in `Status unavailable`. Confirmed closure with no surviving runtime is retained in Saved. Opening a Ready row marks its completion acknowledged without changing presence or lifecycle state. The menu-bar pill priority order remains independent of browser section grouping.
 
 Lifecycle status is derived separately from placement. A known open conversation whose latest turn is Ready remains Ready (green) in the row, inspector, accessibility label, and native overflow. A reviewed idle Ready conversation becomes inactive at exactly thirty minutes of semantic inactivity, while remaining Current; busy turns stay orange and verified unanswered questions or permissions stay yellow. This presentation never archives a conversation or changes its lifecycle evidence.
 
-Saved rows use a neutral gray mark. A confirmed closed row may retain the qualified `Closed` lifecycle detail, while an ordinary catalog/source-history row is labeled `Saved`; neither label claims that an unverified conversation is closed or inactive. Failed observations remain `Status unavailable`. Grouping, row text, status color, and accessibility labels use the same browser presentation, including search results. Agent Room records retain their management label. Working turns and pending approvals do not become saved merely because they are old.
+Eligible Saved rows use a neutral gray mark. A confirmed closed row may retain the qualified `Closed` lifecycle detail, while an ordinary catalog/source-history row is labeled `Saved`; neither label claims that an unverified conversation is closed or inactive. Failed observations remain `Status unavailable`. Grouping, row text, status color, and accessibility labels use the same browser presentation, including search results. Agent Room records retain their management label when they are otherwise eligible. Working turns and pending approvals do not become saved merely because they are old.
 
-Claude background jobs can remain in the catalog after their worker disappears. A successful authoritative inventory read without live presence is ordinary Saved evidence; it does not claim that the conversation is closed or inactive. A failed or ambiguous inventory observation remains `Status unavailable` until observation recovers or independently confirms closure. Age alone never supplies either proof. Its subtitle states the last reported state and safe actions remain available.
+Claude background jobs can remain in the catalog after their worker disappears. A successful authoritative inventory read without live presence is ordinary Saved evidence; it does not claim that the conversation is closed or inactive, and it is a normal row only when a usable Open or Resume action remains. A failed or ambiguous inventory observation remains `Status unavailable` until observation recovers or independently confirms closure. Age alone never supplies either proof. Its subtitle states the last reported state and safe actions remain available when the row is eligible.
 
 Real unanswered questions and permissions remain `Needs you` regardless of the underlying job's age. Current Busy status, including matching live worker metadata when the catalog omits that field, keeps a turn `In progress`. These status rules do not make an agent overview into a conversation pill.
 
@@ -51,26 +59,27 @@ Rows sort by activity date descending within each group, then by stable session 
 Search matches title, preview, project, source, owner, and path. Title matches rank before metadata matches; equally ranked rows use the same recency and stable-ID ordering as the empty-query view.
 
 Agent Room backing sessions remain searchable and keep their current status and
-source/Chat actions. Their subtitle and accessible row label say `Managed by
-Agent Room`. They are excluded from menu-bar pills and the default `+N` count,
-using the latest recorded Codex client identity rather than their title or project.
+source/Chat actions when otherwise eligible. Their subtitle and accessible row
+label say `Managed by Agent Room`. They are excluded from menu-bar pills and the
+default `+N` count, using the latest recorded Codex client identity rather than
+their title or project.
 
 The browser merges:
 
 - current navigable sessions from all supported sources;
-- all saved, non-archived direct Codex tasks with real rollout evidence, including idle/unloaded tasks and tasks older than the observed-session window;
-- saved Pi sessions with a valid session header and renderable active-branch transcript evidence;
-- verified retained Saved metadata, including bounded metadata-only closed rows that no longer have a current provider catalog entry;
+- all saved, non-archived direct Codex tasks with real rollout evidence and an existing usable Open or Resume action, including idle/unloaded tasks and tasks older than the observed-session window;
+- saved Pi sessions with a valid session header, renderable active-branch transcript evidence, and an existing usable Open or Resume action;
+- verified retained Saved metadata with an existing Open or Resume action, including bounded closed rows that no longer have a current provider catalog entry;
 - no fabricated provider source rows from an unverified title, path, transcript guess, or other metadata.
 
 Codex archival is the normal visibility boundary, not elapsed time. A successful empty catalog clears previous rows; a failed database read retains the last successful snapshot until recovery. The native menu shows only conversations with activity in the last seven days, including popover search, and keeps its existing bounds (64 physical candidates and 512 navigator rows); the full Sessions browser is not limited to those native batches.
 
 ### Retained Saved records and Ghostty Resume
 
-Retained Saved records are a durable, bounded store of verified provider metadata and validated launch references. They survive daemon and app restart and do not expire merely because time has passed; explicit removal is required. These metadata-only rows remain distinct from fabricated provider source records. Open Chat reads an existing conversation when its transcript is available, while Resume is a separate, explicit cold-creation action.
+Retained Saved records are a durable, bounded store of verified provider metadata and validated launch references. They survive daemon and app restart and do not expire merely because time has passed; explicit removal is required. These metadata-only rows remain distinct from fabricated provider source records. Open Chat reads an existing conversation when its transcript is available, while Resume is a separate, explicit cold-creation action; Chat readability alone does not make a retained record a normal result.
 
 - The first release can create a closed Claude Code or Codex CLI conversation only in the already supported Ghostty route, after fresh provider, process, and surface checks prove the exact identity.
-- cmux, Herdr, iTerm2, Terminal.app, unsupported profiles or relocations, and ambiguous provider records remain searchable with an unavailable or repair explanation. Unknown liveness or failed identity evidence never launches a record.
+- cmux, Herdr, iTerm2, Terminal.app, unsupported profiles or relocations, and ambiguous provider records remain retained with their unavailable or repair explanation, but do not occupy normal results. Unknown liveness or failed identity evidence never launches a record.
 - A row shows `Reopening…` during its one active attempt. `Retry resume` reconciles an uncertain dispatch receipt without creating a second surface; a fresh explicit Resume is required for a safe pre-creation retry. App startup never launches or retries a retained row.
 - A repair changes only the selected row after explicit provider validation. It does not rewrite unrelated Saved records or turn an unverified source record into provider history.
 
@@ -93,10 +102,10 @@ The keyboard cursor starts at the first visible row when the browser opens or th
 | Input | Result |
 | --- | --- |
 | Hover row | Show hover styling only |
-| Click row | Open the canonical owner; if owner routing is unavailable, use the only supported Chat destination |
+| Click row | Open the verified canonical owner; use a separate explicit Chat action when supported |
 | Resume on a closed Saved row | Revalidate the retained provider identity and launch only when the exact Ghostty resume contract is eligible; otherwise keep the row and expose the unavailable explanation or repair action from More |
 | Reopening / Retry resume | Keep the row visible while the attempt is active; reconcile an uncertain receipt without a second launch, or report the unavailable/unknown reason |
-| Return | Apply the same source-first action to the keyboard-cursor row |
+| Return | Apply the same verified owner action to the keyboard-cursor row; never start Resume implicitly |
 | Shift+Return | Open Agent Visor Chat; if Chat is unavailable, use the only supported owner destination |
 | Up/Down | Move the keyboard cursor by one row and minimally reveal it if needed |
 | Cmd+1 through Cmd+9 | Open the corresponding row in its canonical owner in current visible order |
@@ -167,7 +176,7 @@ Interaction tests must prove:
 - background refresh does not issue a scroll request;
 - query changes select and reveal the first result;
 - row click and Return open the canonical owner when routing is supported;
-- Chat-only rows fall back to Agent Visor Chat;
+- Chat-only and explanation-only rows stay out of normal results, while an already-open Chat remains mounted;
 - Shift-Return opens Chat with capability-safe fallback;
 - `Open in <owner>` names the row's primary destination without creating another button or owner chip;
 - the always-visible Chat action opens only Agent Visor Chat and has an independent hover surface;

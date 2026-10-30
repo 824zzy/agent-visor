@@ -164,10 +164,7 @@ describe("retained history provider repair", () => {
     repository.setControls(new NativeSessionControls(helper));
     const before = readFileSync(historyPath, "utf8");
     try {
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id: sessionID,
-        repairKind: "working_directory",
-      }));
+      expect(repository.historyPage()).toMatchObject({ total: 0, sessions: [] });
       await expect(repository.repairHistorySession(sessionID, {
         kind: "working_directory",
         cwd: selectedCwd,

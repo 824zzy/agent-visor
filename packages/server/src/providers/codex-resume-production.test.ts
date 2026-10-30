@@ -256,13 +256,7 @@ describe("Codex production-shaped retained resume", () => {
       });
       restarted.setControls(new NativeSessionControls(helper));
       await restarted.refresh();
-      expect(restarted.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id: threadID,
-        source: "Codex",
-        resumeState: "unavailable",
-        repairKind: "provider",
-        repairFields: ["executable", "profile"],
-      }));
+      expect(restarted.historyPage()).toMatchObject({ total: 0, sessions: [] });
 
       const beforeRepair = readFileSync(historyPath, "utf8");
       const malformedNameProfile = path.join(environment.codexHome, "bad name.config.toml");
@@ -380,13 +374,7 @@ describe("Codex production-shaped retained resume", () => {
       await repository.refresh();
       rmSync(environment.rollout);
 
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id: threadID,
-        resumeState: "unavailable",
-        canEnterChat: false,
-        canOpenOwner: false,
-        resumeReason: "Agent Visor couldn’t find the saved Codex conversation. Check the original terminal or your backups for it.",
-      }));
+      expect(repository.historyPage()).toMatchObject({ total: 0, sessions: [] });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -411,12 +399,7 @@ describe("Codex production-shaped retained resume", () => {
       rmSync(environment.cwdPath, { recursive: true, force: true });
       environment.sourceRowCwd = realpathSync(selectedCwd);
 
-      expect(initial.historyPage().sessions).toContainEqual(expect.objectContaining({
-        id: threadID,
-        resumeState: "unavailable",
-        repairKind: "working_directory",
-        resumeReason: "Agent Visor couldn’t find the original project folder. Choose Locate folder to select it.",
-      }));
+      expect(initial.historyPage()).toMatchObject({ total: 0, sessions: [] });
 
       const before = JSON.parse(readFileSync(historyPath, "utf8")) as {
         records: Array<Record<string, unknown>>;

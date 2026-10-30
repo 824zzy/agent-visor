@@ -8,6 +8,7 @@ import {
   sessionAction,
   sessionPresentation,
   selectSessions,
+  withResumeAttemptStates,
 } from "./session-groups.js";
 
 beforeEach(() => {
@@ -490,7 +491,71 @@ describe("groupSessions", () => {
     })).toMatchObject({ subtitle: "/tmp/agent-visor" });
   });
 
-  it("keeps a retained-only unavailable row out of History and exposes Retry", () => {
+  it("shows only usable Sessions results while retaining current requests and explicit Resume", () => {
+    const available = session("same-title-open", "ready", "2026-08-22T09:59:00.000Z");
+    const hiddenChat = {
+      ...available,
+      id: "same-title-chat-only",
+      canOpenOwner: false,
+      canEnterChat: true,
+      presence: {
+        state: "unknown" as const,
+        evidence: "catalog" as const,
+        observedAt: "2026-08-22T10:00:00.000Z",
+      },
+    };
+    const resume = {
+      ...hiddenChat,
+      id: "closed-resume",
+      title: "closed resume",
+      canEnterChat: false,
+      resumeState: "eligible" as const,
+      presence: {
+        state: "closed" as const,
+        evidence: "authoritative_inventory" as const,
+        observedAt: "2026-08-22T10:00:00.000Z",
+      },
+    };
+    const request = {
+      ...hiddenChat,
+      id: "unroutable-question",
+      title: "needs input",
+      section: "needs_you" as const,
+      subtitle: "Answer required",
+      attention: {
+        kind: "question" as const,
+        evidence: "current" as const,
+        observedAt: "2026-08-22T10:00:00.000Z",
+      },
+    };
+
+    expect(groupSessions([available, hiddenChat, resume, request]).flatMap(({ sessions }) =>
+      sessions.map(({ id }) => id))).toEqual([
+      "unroutable-question", "same-title-open", "closed-resume",
+    ]);
+    expect(selectSessions([available, hiddenChat, resume, request], "same-title")
+      .orderedSessions.map(({ id }) => id)).toEqual(["same-title-open"]);
+    expect(selectSessions([available, hiddenChat, resume, request], "needs input")
+      .orderedSessions.map(({ id }) => id)).toEqual(["unroutable-question"]);
+  });
+
+  it("keeps an admitted Resume attempt visible while a snapshot reconciles its route", () => {
+    const hidden = {
+      ...session("resume-reconcile", "history", "2026-08-22T09:59:00.000Z"),
+      canOpenOwner: false,
+      canEnterChat: false,
+      resumeState: "unavailable" as const,
+    };
+    for (const state of ["reopening", "uncertain"] as const) {
+      const withAttempt = withResumeAttemptStates([hidden], { [hidden.id]: state });
+      expect(selectSessions(withAttempt, "").orderedSessions.map(({ id }) => id))
+        .toEqual([hidden.id]);
+      expect(withAttempt[0]).toMatchObject({ id: hidden.id, resumeState: state });
+    }
+    expect(hidden.resumeState).toBe("unavailable");
+  });
+
+  it("hides a retained-only unavailable row without a usable action", () => {
     const retained = {
       ...session("retained-unavailable", "history", "2026-08-22T09:58:00.000Z"),
       subtitle: "Terminal state unavailable",
@@ -509,7 +574,7 @@ describe("groupSessions", () => {
       canEnterChat: false,
     };
 
-    expect(selectSessions([retained], "").groups.map(({ id }) => id)).toEqual(["unavailable"]);
+    expect(selectSessions([retained], "").groups.map(({ id }) => id)).toEqual([]);
     expect(sessionAction(retained)).toBe("retry");
   });
 

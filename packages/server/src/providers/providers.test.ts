@@ -1593,9 +1593,7 @@ describe("live provider adapters", () => {
       lifecycleStatus: "saved",
       presence: { state: "unknown", evidence: "catalog" },
     });
-    expect(groupSessions(mixed.sessions).map(({ id }) => id)).toEqual(["working", "history"]);
-    expect(groupSessions(mixed.sessions).find(({ id }) => id === "history")?.sessions)
-      .toEqual([expect.objectContaining({ id: mixedCursor.id, lifecycleStatus: "saved" })]);
+    expect(groupSessions(mixed.sessions).map(({ id }) => id)).toEqual(["working"]);
     expect(sessionAction(mixedCursor)).toBe("chat");
     const mixedMenu = menuPresentation(mixed, [], now.valueOf());
     expect(mixedMenu.pills.map(({ id }) => id)).not.toContain(mixedCursor.id);
@@ -1608,7 +1606,7 @@ describe("live provider adapters", () => {
       lifecycleStatus: "saved",
       presence: { state: "unknown", evidence: "catalog" },
     });
-    expect(groupSessions(standalone.sessions).map(({ id }) => id)).toEqual(["history"]);
+    expect(groupSessions(standalone.sessions).map(({ id }) => id)).toEqual([]);
     expect(menuPresentation(standalone, [], now.valueOf()).navigatorPills).toEqual([]);
   });
 
@@ -1687,7 +1685,7 @@ describe("live provider adapters", () => {
       lifecycleStatus: "unavailable",
       presence: { state: "unknown", evidence: "unavailable" },
     });
-    expect(groupSessions(failed.sessions).map(({ id }) => id)).toEqual(["unavailable"]);
+    expect(groupSessions(failed.sessions).map(({ id }) => id)).toEqual([]);
     expect(menuPresentation(failed, [], now.valueOf()).navigatorPills).toEqual([]);
     expect(sessionAction(row)).toBe("retry");
   });

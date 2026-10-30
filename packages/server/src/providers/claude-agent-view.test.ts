@@ -290,12 +290,8 @@ describe("Claude agent-view integration", () => {
         ambientEligible: true,
       }));
       expect(afterRestart.historyPage()).toMatchObject({
-        total: 1,
-        sessions: [expect.objectContaining({
-          id: ccID,
-          section: "history",
-          subtitle: "Terminal state unavailable",
-        })],
+        total: 0,
+        sessions: [],
       });
     } finally {
       rmSync(directory, { recursive: true, force: true });

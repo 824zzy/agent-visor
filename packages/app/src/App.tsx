@@ -37,6 +37,7 @@ import {
   sessionAction,
   sessionPresentation,
   selectSessions,
+  withResumeAttemptStates,
 } from "./session-groups";
 import { palettes, type Palette } from "./theme";
 import { useNativeServices } from "./use-native-services";
@@ -261,7 +262,14 @@ function SessionBrowser({
     () => createStyles(palette, contentScale, compact),
     [compact, contentScale, palette],
   );
-  const selection = useMemo(() => selectSessions(sessions, query, now), [now, query, sessions]);
+  const selectionSessions = useMemo(
+    () => withResumeAttemptStates(sessions, resumeStates),
+    [resumeStates, sessions],
+  );
+  const selection = useMemo(
+    () => selectSessions(selectionSessions, query, now),
+    [now, query, selectionSessions],
+  );
   const visibleIds = selection.orderedSessions.map(({ id }) => id);
   const visibleKey = visibleIds.join("\0");
   const cursorSession = selection.orderedSessions.find(({ id }) => id === cursorId);
@@ -316,7 +324,8 @@ function SessionBrowser({
           onRetryDetection={() => retrySessionDetection(session)}
           retryingDetection={retryingDetection.has(session.id)}
           resumeState={resumeStates[session.id] ?? session.resumeState}
-          onResume={session.resumeState === "eligible" || session.resumeState === "uncertain"
+          onResume={session.resumeState === "eligible" || session.resumeState === "reopening"
+            || session.resumeState === "uncertain"
             || resumeStates[session.id] !== undefined
             ? async () => {
               setResumeStates((current) => ({ ...current, [session.id]: "reopening" }));

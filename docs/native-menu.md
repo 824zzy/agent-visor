@@ -101,11 +101,11 @@ existing exact-target validation and successful-only acknowledgment boundary;
 visibility does not close, acknowledge, or otherwise mutate the underlying
 conversation.
 
-This is intentionally narrower than the broader Sessions/browser contract:
-those surfaces may retain Chat-only rows and their ownerless Chat action until
-the follow-up Sessions visibility work lands. For this native launcher, the
-Open-only projection takes precedence, so Chat-only rows do not enter native
-overflow/search and cannot be reached through a normal pill activation.
+Sessions and Saved results use the same underlying availability evidence while
+also preserving existing explicit Resume and verified current-request rules.
+The native launcher remains Open-only: Chat-only, explanation-only, unavailable,
+and request-only rows do not enter native overflow/search and cannot be reached
+through a normal pill activation.
 
 Codex async questions remain yellow Needs you while unanswered in their owning
 in-progress turn, including after delivery acknowledgment and sibling work.
@@ -131,13 +131,24 @@ Claude Code rows that remain Ready without semantic agent activity become inacti
 
 ### Pill-surface selection contract
 
-Codex direct conversations remain in the full Sessions browser until archived, including idle and unloaded conversations. Discovery pages through the unarchived catalog and requires an existing rollout; age never removes a direct conversation. Cursor, Zed, and Codex automation still use the configured observed-agent window, which defaults to 42 hours. Native pill and More Sessions packing may retain bounded seven-day visibility for responsiveness, but that bound never reclassifies a conversation as closed or changes its lifecycle status. Older conversations remain in the full Sessions browser and re-enter the bounded menu after fresh activity. A minute timer rechecks the visibility cutoff even when the catalog is unchanged.
+Codex direct conversations remain in the full Sessions browser while they retain a
+verified Open or existing supported Resume action, until archived. Discovery
+pages through the unarchived catalog and requires an existing rollout; age never
+reclassifies a retained conversation as closed. Cursor, Zed, and Codex
+automation still use the configured observed-agent window, which defaults to 42
+hours. Native pill and More Sessions packing may retain bounded seven-day
+visibility for responsiveness, but that bound never reclassifies a conversation
+as closed or changes its lifecycle status. A minute timer rechecks the
+visibility cutoff even when the catalog is unchanged.
 
-Needs you, Ready, and Working rows with ambient presence are active pill candidates. A Saved row with an available source action is a recent-shortcut candidate. A Saved row that has only Chat remains navigator-only because it has no safe physical-pill action.
+Needs you, Ready, and Working rows with ambient presence and a verified Open
+route are active pill candidates. A Saved row with an available Open action is a
+recent-shortcut candidate. Rows with only Chat, explanations, or unavailable
+routes stay hidden from normal navigator results and native pills.
 
 The daemon sends active candidates first and recent shortcuts second. The helper renders recent Saved shortcuts with the muted gray treatment and packs the complete ordered physical list into the available menu-bar space.
 
-Claude Code's retained background inventory is a resumable catalog, not evidence of an open conversation. Background jobs receive physical pills and default overflow membership when current live interactive metadata identifies a displayed conversation, or a current Ghostty conversation title uniquely matches the canonical job name and directory. A terminal in the agent overview contributes no pill: its `parkedJobId` marks the host conversation as parked, not the background job as displayed. The parked marker can remain while the host displays an attached job. A fresh Ghostty title read distinguishes that job from the overview; failed reads, unknown titles, and ambiguous matches do not restore background pills. Ambient title reads do not prompt for Automation permission or write terminal input. Other retained jobs stay in Sessions and navigator search regardless of their Working, blocked, completed, or failed state. A worker PID, attach command launch arguments, fresh transcript activity, or a lifecycle hook alone does not establish ambient presence. Entering a conversation establishes presence; returning to the overview, closing, or switching the interactive UI removes that terminal's contribution at the next refresh without deleting history or attach actions. A conversation independently displayed in another terminal remains eligible.
+Claude Code's retained background inventory is a resumable catalog, not evidence of an open conversation. Background jobs receive physical pills and default overflow membership when current live interactive metadata identifies a displayed conversation, or a current Ghostty conversation title uniquely matches the canonical job name and directory. A terminal in the agent overview contributes no pill: its `parkedJobId` marks the host conversation as parked, not the background job as displayed. The parked marker can remain while the host displays an attached job. A fresh Ghostty title read distinguishes that job from the overview; failed reads, unknown titles, and ambiguous matches do not restore background pills. Ambient title reads do not prompt for Automation permission or write terminal input. Other retained jobs stay in Sessions and navigator search only while they retain a usable Open or supported Resume action; otherwise their lifecycle and retained actions remain canonical but hidden. A worker PID, attach command launch arguments, fresh transcript activity, or a lifecycle hook alone does not establish ambient presence. Entering a conversation establishes presence; returning to the overview, closing, or switching the interactive UI removes that terminal's contribution at the next refresh without deleting history or attach actions. A conversation independently displayed in another terminal remains eligible.
 
 Ghostty conversation detection uses current title and view evidence. A plain title can be confirmed from Claude's current conversation footer, including when the already running frontend has title updates disabled. A metadata-only read first selects visible titles matching the Claude catalog; only those names are sent in the bounded footer scope. The passive Accessibility reader requires a unique matching window and one terminal content area; duplicate titles, split panes, unavailable permission, unsupported footers and changed process identities remain unconfirmed. It does not prompt for permission, focus a window or send input. Only the final 4 KiB is classified, with bounded traversal and messaging deadlines. Terminal text is transient: only an optional conversation/overview classification crosses the helper protocol, and no text is saved. The local `diagnostics/claude-presence.jsonl` records changes in read status and counts of conversation, overview, unrecognized, and matched titles. It stores no titles, paths, session IDs, or error text; unchanged polls add no records, and the file rotates at 64 KiB with one previous file.
 
@@ -157,7 +168,12 @@ The session snapshot includes `claudePresence` for canonical background rows. It
 
 The Sessions window shows a separate, searchable explanation for uncertain presence. It preserves the worker's Working or Needs you status and its available source action. Normal background inventory and verified overview rows have no warning. An unrecognized title does not prove that title suppression is enabled; it can also be an unsupported attach-title format. The explanation states that the displayed conversation could not be identified without recommending a worker restart. Ghostty attachment settings apply only to the new client; Agent Visor does not rewrite user settings or create background workers. Terminal.app fallback clears the inherited title-suppression variable but supplies no Ghostty surface capability. In Claude Code 2.1.285, the worker's mounted title store captures its launch configuration; a later environment update or new attach client does not recreate that store. That fact alone does not describe all titles emitted by the attach client.
 
-`+N` counts every bounded, default-overflow-eligible navigator row that is not visible. This includes physical candidates that do not fit and eligible navigator-only rows; searchable-only automation, app-managed sessions, and retained Claude jobs without ambient presence are excluded. The helper reserves space for that total before it places physical pills, so a complete navigator remains reachable even when all physical candidates fit.
+`+N` counts every bounded, default-overflow-eligible Open-capable navigator
+row that is not visible. This includes physical candidates that do not fit;
+Chat-only, explanation-only, searchable-only automation, app-managed sessions,
+and retained jobs without usable navigation are excluded. The helper reserves
+space for that total before it places physical pills, so the eligible navigator
+remains reachable even when all physical candidates fit.
 
 Ponytail: a change to the observed window, Saved eligibility, or overflow count must update the provider, menu-presentation, packer, and overflow-snapshot tests together. Do not restore a source-specific Saved exclusion at the presentation seam.
 
@@ -184,7 +200,7 @@ Completion acknowledgment requires a successful explicit source activation throu
 Each item matches the released 24-point dark capsule, six-point status dot, seven-point outer padding, and three-point dot-to-title spacing.
 
 Hovering for 0.35 seconds opens a compact session inspector. Leaving the item
-dismisses it, while clicking keeps the normal source action. Ownerless Chat is
+dismisses it, while clicking keeps the normal source action. Agent Visor Chat is
 an explicit Sessions-browser action, not a native launcher fallback.
 
 The inspector matches Swift’s content order: title, phase badge, source, conditional detail rows, project path, conditional context, activity, and direct-open shortcut.
@@ -195,20 +211,23 @@ Reasoning, mode, access, model, and context appear only when the daemon has auth
 
 The inspector retains Swift’s layout, typography, native arrow, and shadow. Semantic macOS colors provide a white light-mode card and a dark dark-mode card.
 
-Chat-only transcript history remains available to the full Sessions browser and does
-not crowd Alfred, menu-bar pills, or native overflow/search.
+Hidden Chat-only transcript history remains retained for exact Chat/action seams
+and does not crowd Sessions results, Alfred, menu-bar pills, or native
+overflow/search. An already-open Chat remains mounted when its list row hides.
 
 Unarchived source-backed Codex history with activity in the last seven days remains a dimmed pill candidate and opens its exact `codex://threads/<id>` source. Archiving removes the conversation from the normal Sessions catalog and pills on the next successful refresh; an already-open Chat keeps its separate read-only archival state. Active headless Codex jobs require a thread-catalog record and rollout before source activation. Hook-only internal tasks stay hidden.
 
-Codex `exec` rows are classified as machine-owned automation. They remain in
-the bounded navigator catalog for search and read-only inspection, but never
-enter physical pill packing, Ready attention, notifications, or
+Codex `exec` rows are classified as machine-owned automation. They appear in
+normal navigator results only when an existing usable Open or Resume action
+supports them; otherwise they remain retained without consuming result slots.
+They never enter physical pill packing, Ready attention, notifications, or
 the normal `+N` overflow set. Their ambient catalog label is
 `Codex automation · <project>`; the raw automation prompt is not a pill title.
 
-Agent Room backing sessions remain in Sessions and navigator search, labelled
-`Managed by Agent Room`, but do not enter physical pills or the default `+N`
-count/list. Their actual lifecycle and existing source/Chat actions remain intact.
+Agent Room backing sessions remain in Sessions and navigator search when an
+existing usable action makes them eligible, labelled `Managed by Agent Room`,
+but do not enter physical pills or the default `+N` count/list. Their actual
+lifecycle and existing source/Chat actions remain intact.
 The daemon uses the latest matching Codex `session_meta.originator` record, not
 the title or working directory. A later client record identifying Codex Desktop
 restores normal pill eligibility. Unknown/missing client identity stays visible;
@@ -220,7 +239,10 @@ Clicking `+N` opens a nonactivating More Sessions popover. Its count and initial
 
 The popover freezes that layout while open. The placeholder reads “Search N recent sessions”. Search covers the bounded seven-day Open-capable navigator catalog, including visible items omitted by packing; searchable-only automation remains excluded from native overflow/search.
 
-Rows open the exact source session when one is available. Ownerless Chat-only rows remain a Sessions-browser capability and are not native overflow/search rows. Footer actions open Sessions or Settings, and a second `+N` activation closes the popover.
+Rows open the exact source session when one is available. Explicit Resume and
+verified request controls remain Sessions actions; hidden Chat-only rows do not
+become native overflow/search rows. Footer actions open Sessions or Settings,
+and a second `+N` activation closes the popover.
 
 Activity, phase, and membership changes adopt the daemon's new priority order. Existing panels move or update in place without replacing their native buttons.
 

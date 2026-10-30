@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import type {
-  AppSettings,
-  ChatPendingAction,
-  ClientMessage,
-  NativeHelperPiRestorationUpdate,
-  NativeServicesState,
-  SessionSnapshot,
+import {
+  sessionHasUsableSessionResult,
+  type AppSettings,
+  type ChatPendingAction,
+  type ClientMessage,
+  type NativeHelperPiRestorationUpdate,
+  type NativeServicesState,
+  type SessionSnapshot,
 } from "@agent-visor/protocol";
 import type { NativeServicesSource } from "./server.js";
 import type { AgentConnectionsRepository } from "./agent-connections.js";
@@ -145,6 +146,7 @@ export class NativeServicesRepository implements NativeServicesSource {
       // session snapshot for search, but never turn their lifecycle into a
       // user-facing notification.
       if (session.sessionClass === "automation"
+        || !sessionHasUsableSessionResult(session)
         || (session.section !== "needs_you" && session.section !== "ready")) return [];
       const pending = this.options.pendingAction?.(session.id);
       const approval = session.section === "needs_you" && pending?.type === "approval"

@@ -24,6 +24,10 @@ _Avoid_: Recent conversation, foreground conversation
 Retained conversations without verified current live presence. A saved conversation may be confirmed closed or have unknown current presence; it does not imply that the conversation is closed or inactive.
 _Avoid_: Closed sessions, inactive sessions, unavailable sessions
 
+**Hidden session**:
+A retained conversation omitted from normal Agent Visor results. Hiding does not mean the conversation is closed, deleted, or acknowledged.
+_Avoid_: Deleted session, closed session, removed record
+
 **Current**:
 Conversations confirmed to remain open, including working, idle, and live background conversations. Inactivity or closing one frontend alone does not remove a still-open conversation from Current.
 _Avoid_: Recent sessions, running turns
@@ -45,7 +49,7 @@ Read-only access to a conversation's transcript. Reading a chat does not allow s
 _Avoid_: Resume chat, continue the session, interactive Chat
 
 **Retained history record**:
-A searchable record of a previously observed conversation that remains available after its terminal closes and Agent Visor restarts. Retaining the record does not mean the conversation is running.
+A saved record of a previously observed conversation that remains available after its terminal closes and Agent Visor restarts. Retaining the record does not mean the conversation is running or visible in normal results.
 _Avoid_: Live session, active pill
 
 **Resume in original terminal**:

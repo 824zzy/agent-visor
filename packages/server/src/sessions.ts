@@ -1,5 +1,6 @@
 import {
   sessionSnapshotSchema,
+  sessionHasUsableSessionResult,
   sessionLifecyclePresentation,
   sessionPresenceProjection,
   validateQuestionAnswers,
@@ -1099,12 +1100,25 @@ export class SessionRepository {
         provider === "claude_code" || provider === "codex" || provider === "paseo"),
     );
     const includeOpen = includeOpenProviders.size > 0;
-    const page = this.retainedHistory?.page(query, cursor, limit, false, includeOpenProviders) ?? {
+    const sessionForRecord = (record: RetainedHistoryRecord): DiscoveredProviderSession =>
+      retainedHistorySession(
+        record,
+        includeOpen && !record.closedAt,
+        this.resumeAttemptForRecord(record),
+      );
+    const page = this.retainedHistory?.page(
+      query,
+      cursor,
+      limit,
+      false,
+      includeOpenProviders,
+      (record) => sessionHasUsableSessionResult(sessionForRecord(record)),
+    ) ?? {
       records: [],
       total: 0,
     };
     const sessions = normalize(page.records.map((record) => {
-      const session = retainedHistorySession(record, includeOpen && !record.closedAt);
+      const session = sessionForRecord(record);
       const completion = record.completionIdentity
         ? this.completionAttention.get(`${record.provider}:${record.id}`, record.completionIdentity)
           ?? this.completionAttention.get(`${record.provider}:${record.canonicalId}`, record.completionIdentity)
@@ -2123,6 +2137,11 @@ export class SessionRepository {
     const canonicalId = session.historyIdentity?.canonicalId;
     return this.retainedHistory.getForProvider(session.provider, session.id)
       ?? (canonicalId ? this.retainedHistory.getForProvider(session.provider, canonicalId) : undefined);
+  }
+
+  private resumeAttemptForRecord(record: RetainedHistoryRecord): ResumeAttempt | undefined {
+    if (record.provider !== "claude_code" && record.provider !== "codex") return undefined;
+    return this.resumeAttempts?.get(record.provider, record.canonicalId);
   }
 
   private retainedCompletionState(
@@ -3406,7 +3425,11 @@ export class SessionRepository {
     return records
       .filter((record) => record.closedAt === undefined && record.ambientEligible === true)
       .map((record) => {
-        const retained = retainedHistorySession(record, true);
+        const retained = retainedHistorySession(
+          record,
+          true,
+          this.resumeAttemptForRecord(record),
+        );
         return {
           ...retained,
           section: "ready" as const,
@@ -5122,12 +5145,19 @@ function retainedHistoryObservation(
 function retainedHistorySession(
   record: import("./retained-history.js").RetainedHistoryRecord,
   unknownLiveness = false,
+  resumeAttempt?: ResumeAttempt,
 ): DiscoveredProviderSession {
   const resumeUnavailableReason = currentResumeUnavailableReason(record);
   const resumable = (record.provider === "claude_code" || record.provider === "codex")
     && Boolean(record.closedAt)
     && Boolean(record.resume)
     && !resumeUnavailableReason;
+  // The renderer owns the short-lived Reopening label. A journal row loaded
+  // by a fresh repository has no live coordinator owner, so every unresolved
+  // persisted claim is surfaced as uncertain and reconciled before retry.
+  const admittedResumeState = resumeAttempt?.state === "claimed"
+    || resumeAttempt?.state === "dispatched" || resumeAttempt?.state === "unknown"
+    ? "uncertain" as const : undefined;
   const resumeReason = resumable ? undefined : resumeReasonText(resumeUnavailableReason, record.provider, record.host);
   const repairFields = historyRepairFields(record, resumeUnavailableReason);
   const repairKind = resumeUnavailableReason === "missing_working_directory"
@@ -5169,7 +5199,7 @@ function retainedHistorySession(
     // until the file still exists as a regular file after restart.
     canEnterChat: Boolean(record.transcriptPath && isReadableTranscript(record.transcriptPath)),
     canRemoveHistory: Boolean(record.closedAt),
-    resumeState: resumable ? "eligible" as const : "unavailable" as const,
+    resumeState: admittedResumeState ?? (resumable ? "eligible" as const : "unavailable" as const),
     ...(repairKind ? { repairKind } : {}),
     ...(repairFields ? { repairFields } : {}),
     ...(resumeReason ? { resumeReason } : {}),

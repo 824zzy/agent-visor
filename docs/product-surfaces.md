@@ -15,7 +15,7 @@ Permission setup and recovery are specified in [Permission Health](permission-he
 
 ## Principles
 
-1. **Stable actions by surface.** Menu-bar pills, the `+N` popover, and Sessions-browser rows return to the canonical owner when one is available; an ownerless Chat-capable row opens Chat as its primary action. A Chat-capable owner-backed row keeps `Open Chat` as an explicit secondary action. Labels and hit targets never exchange meanings.
+1. **Stable actions by surface.** Menu-bar pills and the `+N` popover return to the canonical owner. Sessions-browser rows appear only when they have a verified owner action, an existing supported Resume action, or a verified current request with safe existing controls. Chat remains an explicit secondary action; a readable transcript alone never becomes a normal result.
 2. **Actionability before recency.** Needs-attention, ready, and working sessions appear before recent sessions when a surface has to prioritize.
 3. **Honest capability.** UI copy and controls reflect the evidence and transport Agent Visor actually has. Inferred status and mirrored history are labeled as such.
 4. **One session truth, different surface scopes.** Surfaces share session identity and phase semantics, but each surface may show a different subset for its job.
@@ -27,20 +27,30 @@ Permission setup and recovery are specified in [Permission Health](permission-he
 
 | Surface | Primary job | Content | Primary action | Must not become |
 | --- | --- | --- | --- | --- |
-| Menu-bar pills | Ambient status and fastest return path | Discoverable sessions, ordered by actionability then recency, packed to available width | Open original owner, or Chat when no owner route exists | A full history browser |
-| `+N` popover | Quick access to sessions that do not fit as pills | The `+N` overflow by default; all recent navigable sessions while searching | Open original owner, or Chat when no owner route exists | A full history or Chat browser |
-| Sessions browser | Complete searchable navigation | Current cross-source sessions plus supported saved history | Open the original owner when available; otherwise open Chat when renderable | A replacement for the owning source |
+| Menu-bar pills | Ambient status and fastest return path | Open-capable sessions, ordered by actionability then recency, packed to available width | Open original owner | A full history browser |
+| `+N` popover | Quick access to sessions that do not fit as pills | The Open-capable `+N` overflow by default; all recent Open-capable sessions while searching | Open original owner | A full history or Chat browser |
+| Sessions browser | Searchable navigation for actionable sessions | Current cross-source sessions, supported saved Resume rows, and verified current requests | Open the original owner or use the explicit supported action | A replacement for the owning source |
 | Agent Visor Chat | In-window conversation and continuation | Mirrored conversation, composer when controllable, and compact status | Continue in Chat or open original | An implicitly authoritative replacement for the owner |
 | Owning app | Canonical conversation and control | Native task, conversation, composer, tools, approvals, and source-specific UI | Continue work | Something Agent Visor attempts to duplicate wholesale |
 | Usage glance | Peripheral account-capacity awareness when supported | Available Codex 5-hour and 7-day limits | Open compact usage detail | A placeholder for unavailable provider data |
 | Permission health | Explain and repair blocked macOS capabilities | Verified Accessibility state and recovery action | Open the relevant setup path | A permanent warning or a proxy for transient layout evidence |
 
-Native launcher staging note: ticket 01 currently applies the narrower Open-only
-projection defined in [Native menu bar — Launcher visibility](native-menu.md#launcher-visibility)
-to pills and native overflow/search. That native section takes precedence over
-the broader `+N`/ownerless-Chat wording below until ticket 02 reconciles the
-Sessions/browser and notification consumers; those broader contracts remain
-browser-scoped in the meantime.
+### Normal result visibility
+
+Normal Sessions and Saved results require a verified original-app Open action or
+an existing supported explicit Resume action. A verified current unanswered
+question or permission remains visible in Sessions → Needs you so its safe
+response, Chat, or detection-retry controls remain reachable, even when Open is
+unavailable. Chat readability, retained metadata, lifecycle labels, busy/Ready
+state, stale or last-known attention, and unopened completion state do not grant
+normal visibility by themselves.
+
+Hidden sessions remain retained and keep their canonical lifecycle, attention,
+active Chat, draft, and exact action state. Visibility changes do not close,
+acknowledge, launch, or remove a conversation. Filtering happens before visible
+counts, search allocation, and retained-history pagination. Alfred and native
+menu surfaces remain Open-only; they never expose the Sessions request exception
+or start Resume implicitly.
 
 ## Menu-Bar Pill Identity
 
@@ -57,18 +67,18 @@ identities. Provider discovery carries this class through the session snapshot
 as `automation`; Codex Desktop and live Codex CLI records remain
 `interactive` and `terminal` respectively.
 
-- Automation records are always available to the Sessions browser and remain
-  in the menu navigator's search catalog whenever that navigator is open, so
-  users can search and inspect their read-only history.
+- Automation records appear in normal results only when they retain an existing
+  usable Open or supported Resume action. Read-only history remains retained for
+  exact Chat access without consuming normal result slots.
 - Automation records do not create physical menu-bar pills, Ready attention,
   notifications or normal pill overflow entries.
 - Ambient labels for automation use a stable `Codex automation · <project>`
   label. Raw `exec` prompts must never become menu-bar pill titles.
-- Automation records with an available canonical transcript expose Agent
-  Visor Chat as a read-only view, regardless of inactivity age. Missing
-  transcripts, archive exclusions, and the provider's observed-session window
-  may still withhold the record; the owning Codex Desktop and CLI surfaces
-  keep their existing behavior.
+- An available canonical transcript still supports exact read-only Chat access
+  when another surface already has the session identity. Transcript
+  readability alone does not make an automation row a normal result; missing
+  transcripts, archive exclusions, and provider windows keep their existing
+  exclusions.
 
 ## Menu-Bar Space Efficiency
 
@@ -94,7 +104,7 @@ The Agent Sessions browser is the durable teaching surface for global session sh
 - The guidance must not imply that `1-9` indexes rows in the full browser. Return uses the provider-neutral label `Open source app`, while Shift-Return uses `Open Chat` when supported; exact owner names belong to rows.
 - When shortcuts are off, the same location says that global session shortcuts are off and directs the user to Settings.
 - Shortcut glyphs come from the effective persisted setting. Copy must not hard-code Control-Command, Option-Command, or any other family.
-- The footer separates browser-local actions on the left from global shortcuts on the right. Up/Down navigates, Return opens the selected row's owner when available or Chat for an ownerless Chat-capable row, and Shift-Return opens Chat when supported. Capability fallback is reflected in the labels.
+- The footer separates browser-local actions on the left from global shortcuts on the right. Up/Down navigates, Return opens the selected row's verified owner action, and Shift-Return opens Chat when supported. Explicit Resume remains a separate button and is never started by ordinary row activation.
 - Generic copy such as `Find a session, then return to the app that owns it.` and `Codex history included` is omitted. The browser structure, source chips, and history rows already communicate those facts.
 - Pill hover hints remain as contextual reinforcement for users who rarely open the browser.
 
@@ -120,12 +130,12 @@ The `+N` sessions popover and Usage glance are nonactivating menu-bar surfaces. 
 - The overflow shortcut uses the current rendered `+N` snapshot and does nothing when no overflow pill exists. Holding `0` must not repeatedly open and close the popover.
 - Clicking outside a transient popover dismisses it without consuming the click or activating Agent Visor. The click must still reach the app or menu-bar control the user chose.
 - Opening `More Sessions` selects its first overflow session. With an empty query, Up and Down move through the flattened overflow rows across section boundaries and stop at the list ends; section headers and footer actions are not cursor stops.
-- Return opens the selected session in its original owner when available, or opens Chat for an ownerless Chat-capable row. Option-Return opens it directly in Agent Visor Chat. Either action closes the popover.
+- Return opens the selected session in its verified original owner. Option-Return opens Agent Visor Chat only for an eligible visible row with that capability. The native popover never starts Resume or exposes a hidden row. Either action closes the popover.
 - A compact search field sits below the header. Clicking it, pressing Command-F, or typing printable text starts search without opening or activating the full Agent Sessions browser.
 - An empty query keeps the exact frozen `+N` overflow list. A non-empty query searches the complete recent navigable session snapshot, including sessions already visible as pills, because users should not need to know which side of the packing boundary contains the target.
 - Popover search matches title, project, source, owner, and path. It does not search Chat content or preview text.
 - Search results rank title matches before metadata matches, then use recency and stable session ID. They are presented as one result list rather than state sections.
-- Editing the query selects its first result. Up and Down navigate results, Return opens the selected result's owner when available or Chat for an ownerless Chat-capable result, and Option-Return opens Chat in Agent Visor.
+- Editing the query selects its first eligible result. Up and Down navigate results, Return opens the selected result's owner, and Option-Return opens Chat in Agent Visor when supported.
 - Escape clears a non-empty query and keeps the popover open. A second Escape with an empty query dismisses the popover.
 - The query resets whenever the popover closes.
 - Keyboard commands handled by `More Sessions` must not leak to the previously active owning app. Pointer hover may add hover feedback but must not discard the keyboard cursor.
@@ -232,7 +242,8 @@ Every surface uses the same phase meanings:
   `Working` row. The shared constant lives in `@agent-visor/protocol`
   (`TRANSCRIPT_STALE_CEILING_MS`) and mirrors Swift's
   `TranscriptPhaseInferrer.defaultStaleCeiling`. Catalog membership is a
-  separate policy: dormant unarchived threads stay listed and openable.
+  separate policy: dormant unarchived threads remain retained, and stay listed
+  only while an existing Open or supported Resume action makes them eligible.
 - Transcript fallback cannot override newer hook evidence or authoritative
   busy/terminal metadata. Pending approval, compaction, and ended states keep
   their stronger lifecycle semantics.
@@ -241,7 +252,22 @@ Every surface uses the same phase meanings:
   orange pill alive indefinitely.
 - Agent Visor does not scrape Claude Desktop UI to recover phase.
 
-Claude background inventory records remain searchable and resumable. They enter physical pills and the default overflow only when current interactive metadata identifies a displayed conversation or a fresh Ghostty title uniquely matches a canonical job name and directory. An agent overview contributes no session pill or default overflow entry; its parked host does not establish presence for a background job. Ghostty may retain that same parked host while showing a conversation. Title matching requires a fresh authoritative inventory; inventory state alone never establishes presence, and an unavailable inventory never restores a parked host pill. Entering a conversation restores its presence; returning to the overview, closing, or switching the source UI removes that terminal's contribution without removing history. Another terminal displaying the conversation keeps its pill. Worker processes and completed or blocked inventory entries alone do not establish presence. Source actions revalidate the exact conversation before focusing a terminal or attaching a background job.
+Claude background inventory records remain retained and resumable when their
+existing provider references support it. They enter physical pills and the
+default overflow only when current interactive metadata identifies a displayed
+conversation or a fresh Ghostty title uniquely matches a canonical job name and
+directory. An agent overview contributes no session pill or default overflow
+entry; its parked host does not establish presence for a background job. Ghostty
+may retain that same parked host while showing a conversation. Title matching
+requires a fresh authoritative inventory; inventory state alone never
+establishes presence, and an unavailable inventory never restores a parked host
+pill. Entering a conversation restores its presence; returning to the overview,
+closing, or switching the source UI removes that terminal's contribution
+without removing history. Another terminal displaying the conversation keeps its
+pill. Worker processes and completed or blocked inventory entries alone do not
+establish presence. Source actions revalidate the exact conversation before
+focusing a terminal or attaching a background job. A transcript or metadata
+record without a usable action remains hidden from normal results.
 
 The menu-bar strip prioritizes:
 
@@ -291,21 +317,21 @@ Ready sessions from every supported source become inactive after more than 30 mi
 
 - Hidden, ended, archived, and titleless sessions are excluded wherever their corresponding policy says they are not navigable.
 - Pills are width-constrained. Sessions that do not fit are represented by `+N`; the overflow count is not a status count.
-- With an empty query, the `+N` popover contains only default-overflow-eligible navigator sessions omitted from the current rendered pill snapshot. It keeps state grouping and ordering within that overflow set, including Chat-only History rows; searchable-only automation remains excluded from the default count.
+- With an empty query, the `+N` popover contains only Open-capable navigator sessions omitted from the current rendered pill snapshot. It keeps state grouping and ordering within that overflow set; hidden Chat-only and searchable-only automation rows remain excluded.
 - With a non-empty query, the popover searches the complete recent navigable snapshot and may return sessions already visible as pills. Search does not expand the observed window or invent historical rows.
 - The popover header identifies the default rows as `More Sessions` and search results as `Search Sessions`. Its footer opens the complete workspace explicitly as `Open Agent Sessions`.
-- The Sessions browser is the broadest surface. It includes current source-agnostic sessions plus supported saved Codex Desktop and Pi history that can be routed, opened in Chat, or viewed as Details according to actual capability.
+- The Sessions browser is the broadest normal surface. It includes current source-agnostic sessions plus supported saved history with Open or explicit Resume, and the verified current-request exception. Hidden Chat-only or explanation-only records remain retained for exact Chat/action seams without occupying results.
 - An explicit summon of the Sessions browser — the global window hotkey, the Dock, or an owner/overflow action — brings it to the foreground as the key window, raised above other applications' windows, even when another app is frontmost. macOS made cross-app activation cooperative, so a background summon must activate Agent Visor, promote the window to key, and order it front regardless of deferred activation; it must not leave the browser visible-but-behind. This is distinct from the nonactivating menu-bar popover and Usage glance, which never activate the app.
 - Historical rows from unsupported sources are not invented from process metadata alone.
 
 ## Navigation Contract
 
-- In the Sessions browser, a normal row click or Return opens the canonical owner when routing is supported. An ownerless Chat-capable row opens Chat as its primary action instead of exposing a dead owner action; the same fallback applies to its `+N` overflow row.
+- In the Sessions browser, a normal row click or Return opens the canonical owner when routing is supported. Rows without Open require their existing explicit Resume action or verified request controls; a readable Chat transcript alone is hidden from normal results.
 - Shift-Return opens Chat when renderable. `Open in <owner>` names the row's primary destination, while `Open Chat` remains a separate, quieter action.
 - Pointer and keyboard activation agree. Menu-bar pills and the `+N` popover retain their original-owner-first behavior; Option-click or their explicit Agent Visor action enters Chat.
 - Saved legacy browser-action and click-routing preferences are inert and must not override these surface-specific actions.
 - A session pill's context menu contains only `Pill Settings...`. It does not repeat the normal open action or expose alternate click defaults.
-- Capability selection happens before activation. If owner navigation is unavailable, an ownerless Chat-capable row uses Chat as its safe primary action; that capability fallback is distinct from a failed attempt to focus an exact owner route.
+- Capability selection happens before activation. If owner navigation is unavailable, only the row's existing explicit Resume or verified request controls remain; a generic Chat fallback never makes an ordinary row visible.
 - A live owner action names the verified destination supplied by its current control target, such as Ghostty, Herdr, cmux, or Apple Terminal. If exact focus then fails, surface the bounded error and keep the action closed; do not silently activate a generic owner application, another window, or a replacement session. Failed navigation keeps unread attention, while successful navigation uses the existing acknowledgment behavior.
 - Closed conversations use their separate supported resume action (currently `Resume in Ghostty`) rather than the live-session focus path. Resume provenance, folder, profile, duplicate prevention, and safe failure rules remain independent of live destination labels.
 - An unavailable resume shows one `Can’t reopen automatically` heading and a plain-language explanation that wraps beneath the row without truncation. Name the recorded terminal when its automatic resume is unsupported; otherwise explain the evidence or missing resource and the available next step. Keep removal and repair controls separate from the explanation, and do not expose internal provenance terminology or repeat an unavailable prefix.

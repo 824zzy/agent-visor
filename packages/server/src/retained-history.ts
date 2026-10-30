@@ -323,11 +323,13 @@ export class RetainedHistoryStore {
     limit = DEFAULT_PAGE_SIZE,
     includeOpen = false,
     includeOpenProviders?: ReadonlySet<RetainedHistoryProvider>,
+    includeRecord?: (record: RetainedHistoryRecord) => boolean,
   ): RetainedHistoryPage {
     const normalizedQuery = query?.trim().toLocaleLowerCase() ?? "";
     const matching = [...this.recordsByKey.values()]
       .filter((record) => includeOpen || record.closedAt !== undefined
         || includeOpenProviders?.has(record.provider) === true)
+      .filter((record) => includeRecord?.(record) ?? true)
       .filter((record) => matches(record, normalizedQuery))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id));
     const offset = decodeCursor(cursor);

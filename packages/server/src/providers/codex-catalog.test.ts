@@ -207,7 +207,7 @@ describe("Codex unarchived catalog", () => {
       await seed.refresh();
       seedSessions = [];
       await seed.refresh();
-      expect(seed.historyPage().sessions).toContainEqual(expect.objectContaining({ id: target }));
+      expect(seed.historyPage().sessions).toEqual([]);
       await expect(seed.removeHistorySession(target)).resolves.toBeUndefined();
 
       const repository = new SessionRepository([new CodexProvider(new LiveProviderEnvironment(home))], {
@@ -262,7 +262,7 @@ describe("Codex unarchived catalog", () => {
       await seed.refresh();
       sessions = [];
       await seed.refresh();
-      expect(seed.historyPage().sessions).toContainEqual(expect.objectContaining({ id: threadID }));
+      expect(seed.historyPage().sessions).toEqual([]);
 
       const repository = new SessionRepository([new CodexProvider(new LiveProviderEnvironment(home))], {
         retainedHistoryPath: historyPath,
@@ -329,16 +329,16 @@ describe("Codex unarchived catalog", () => {
         retainedHistoryPath: historyPath,
       });
       await repository.refresh();
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({ id: threadID }));
+      expect(repository.historyPage().sessions).toEqual([]);
 
       environment.fail = true;
       await repository.refresh();
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({ id: threadID }));
+      expect(repository.historyPage().sessions).toEqual([]);
 
       environment.fail = false;
       sql("delete from threads");
       await repository.refresh();
-      expect(repository.historyPage().sessions).toContainEqual(expect.objectContaining({ id: threadID }));
+      expect(repository.historyPage().sessions).toEqual([]);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

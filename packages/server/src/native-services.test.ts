@@ -269,6 +269,33 @@ describe("native services", () => {
     expect(helper.presentedNewNotifications).toBe(true);
   });
 
+  it("suppresses routine notifications for hidden rows but preserves a current request", async () => {
+    const { services, helper } = await notificationFixture();
+    const hidden = {
+      ...session,
+      id: "hidden-ready",
+      canOpenOwner: false,
+      section: "ready" as const,
+    };
+    const request = {
+      ...hidden,
+      id: "hidden-request",
+      section: "needs_you" as const,
+      subtitle: "Answer required",
+      attention: {
+        kind: "question" as const,
+        evidence: "current" as const,
+        observedAt: "2026-08-22T10:00:00.000Z",
+      },
+    };
+
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 1, sessions: [hidden, request],
+    });
+
+    expect(helper.presentedNotifications.map(({ sessionId }) => sessionId)).toEqual([request.id]);
+  });
+
   it("replaces stale approvals and removes resolved notices without Dock badges", async () => {
     let toolUseId = "tool-1";
     const { services, effects, helper } = await notificationFixture(() => ({

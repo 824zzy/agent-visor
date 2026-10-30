@@ -99,7 +99,7 @@ describe("session lifecycle presentation", () => {
     });
 
     expect(sessionPresencePresentation(catalogQuestion)).toMatchObject({
-      group: "history", status: "needs_you", label: "Needs you", tone: "attention",
+      group: "current", subgroup: "needs_you", status: "needs_you", label: "Needs you", tone: "attention",
       attention: { kind: "question", evidence: "current", tone: "attention" },
     });
   });
@@ -198,7 +198,7 @@ describe("session lifecycle presentation", () => {
       attention: { kind: "question", evidence: "current", label: "Needs you", tone: "attention" },
     });
     expect(sessionPresencePresentation(current)).toMatchObject({
-      group: "unavailable", subgroup: "needs_you", status: "needs_you", tone: "attention",
+      group: "current", subgroup: "needs_you", status: "needs_you", tone: "attention",
       attention: { kind: "question", evidence: "current", label: "Needs you", tone: "attention" },
     });
 

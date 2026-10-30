@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -43,6 +43,143 @@ const discovered = (
 });
 
 describe("SessionRepository presence contract", () => {
+  it("projects fixture evidence through Sessions while filtering retained pages before pagination", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "agent-visor-session-visibility-"));
+    const historyPath = path.join(root, "retained-history.json");
+    const executableRef = path.join(root, "claude");
+    writeFileSync(executableRef, "#!/bin/sh\n");
+    chmodSync(executableRef, 0o755);
+    const resumeCwd = path.join(root, "resume-cwd");
+    const transcriptPath = path.join(resumeCwd, "resume.jsonl");
+    mkdirSync(resumeCwd, { recursive: true });
+    writeFileSync(transcriptPath, "{}\n");
+    const now = new Date("2026-10-26T10:00:00.000Z");
+    const resume = {
+      version: 1 as const,
+      provider: "claude_code" as const,
+      host: "Ghostty" as const,
+      executableRef,
+      profileState: "verified_absent" as const,
+      overrideNames: [],
+      provenanceObservedAt: now.toISOString(),
+    };
+    const route = {
+      kind: "terminal" as const,
+      target: {
+        application: "Ghostty" as const,
+        pid: 101,
+        tty: "ttys101",
+        cwd: "/fixture/open",
+      },
+    };
+    const available: DiscoveredProviderSession = {
+      id: "claude:same-title-open",
+      provider: "claude_code",
+      title: "same-title",
+      subtitle: "Ready to continue",
+      cwd: "/fixture/open",
+      owner: "Ghostty",
+      section: "ready",
+      updatedAt: now.toISOString(),
+      canOpenOwner: true,
+      canEnterChat: true,
+      sessionClass: "terminal",
+      ambientEligible: true,
+      presence: { state: "open", evidence: "frontend", observedAt: now.toISOString() },
+      conversationState: "open",
+      turnState: "ready",
+      controlTarget: route,
+    };
+    const unavailable: DiscoveredProviderSession = {
+      ...available,
+      id: "claude:same-title-unavailable",
+      cwd: "/fixture/unavailable",
+      canOpenOwner: false,
+      canEnterChat: true,
+      ambientEligible: false,
+      presence: { state: "unknown", evidence: "unavailable", observedAt: now.toISOString() },
+      conversationState: "unknown",
+      turnState: "ready",
+      controlTarget: undefined,
+    };
+    const resumeOnly: DiscoveredProviderSession = {
+      ...available,
+      id: "claude:resume-only",
+      title: "closed resume",
+      cwd: resumeCwd,
+      canOpenOwner: false,
+      canEnterChat: false,
+      ambientEligible: false,
+      controlTarget: {
+        ...route,
+        target: { ...route.target, cwd: resumeCwd, pid: 102, tty: "ttys102" },
+      },
+      chatPath: transcriptPath,
+      historyIdentity: { verified: true, host: "Ghostty", resume },
+    };
+    const chatOnly: DiscoveredProviderSession = {
+      ...available,
+      id: "claude:chat-only",
+      title: "chat only",
+      cwd: "/fixture/chat",
+      canOpenOwner: false,
+      canEnterChat: true,
+      ambientEligible: false,
+      controlTarget: {
+        ...route,
+        target: { ...route.target, cwd: "/fixture/chat", pid: 103, tty: "ttys103" },
+      },
+    };
+    let rows: DiscoveredProviderSession[] = [available, unavailable, resumeOnly, chatOnly];
+    try {
+      const repository = new SessionRepository([{
+        id: "claude_code",
+        discover: async () => structuredClone(rows),
+      }], { retainedHistoryPath: historyPath, now: () => now });
+
+      const initial = await repository.refresh();
+      expect(selectSessions(initial.sessions, "").orderedSessions.map(({ id }) => id)).toEqual([
+        available.id,
+      ]);
+      expect(initial.sessions.map(({ id }) => id).sort()).toEqual([
+        available.id, chatOnly.id, unavailable.id, resumeOnly.id,
+      ].sort());
+
+      const withRequest = repository.applyHook({
+        sessionId: unavailable.id,
+        cwd: unavailable.cwd,
+        provider: "claude_code",
+        tty: "/dev/ttys104",
+        event: "PermissionRequest",
+        status: "waiting_for_approval",
+        expectsResponse: true,
+        receivedAt: now.toISOString(),
+        tool: "Bash",
+        toolUseId: "permission-visibility-1",
+        toolInput: { command: "true" },
+      });
+      expect(selectSessions(withRequest.sessions, "").orderedSessions.map(({ id }) => id)).toEqual([
+        unavailable.id, available.id,
+      ]);
+      expect(withRequest.sessions).toContainEqual(expect.objectContaining({
+        id: unavailable.id,
+        attention: expect.objectContaining({ kind: "permission", evidence: "current" }),
+      }));
+
+      rows = [];
+      await repository.refresh();
+      const page = repository.historyPage(undefined, undefined, 1);
+      expect(page).toMatchObject({
+        total: 1,
+        sessions: [expect.objectContaining({ id: resumeOnly.id, resumeState: "eligible" })],
+      });
+      expect(page.nextCursor).toBeUndefined();
+      expect(page.sessions).not.toContainEqual(expect.objectContaining({ id: chatOnly.id }));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps same-title identity and current request attention through launcher filtering", async () => {
     const now = new Date("2026-10-26T10:00:00.000Z");
     const open: DiscoveredProviderSession = {
@@ -159,9 +296,9 @@ describe("SessionRepository presence contract", () => {
 
     const open = await repository.refresh();
     expect(selectSessions(open.sessions, "fixture").orderedSessions.map(({ id }) => id).sort())
-      .toEqual(["closed-fixture", "stable-fixture", "unknown-fixture"]);
+      .toEqual(["stable-fixture", "unknown-fixture"]);
     expect(selectSessions(open.sessions, "").groups.map(({ id }) => id))
-      .toEqual(["ready", "unavailable", "history"]);
+      .toEqual(["ready", "unavailable"]);
 
     phase = "unknown";
     const unknown = await repository.refresh();
@@ -174,10 +311,10 @@ describe("SessionRepository presence contract", () => {
     phase = "closed";
     const closed = await repository.refresh();
     expect(selectSessions(closed.sessions, "stable fixture").orderedSessions.map(({ id }) => id))
-      .toEqual(["stable-fixture"]);
+      .toEqual([]);
     expect(selectSessions(closed.sessions, "").groups.flatMap(({ sessions }) => sessions)
       .filter(({ id }) => id === "stable-fixture").map(({ presence }) => presence?.state))
-      .toEqual(["closed"]);
+      .toEqual([]);
   });
 
   it("keeps a successful catalog observation in Saved through the real repository and menu", async () => {
@@ -197,11 +334,7 @@ describe("SessionRepository presence contract", () => {
     }]);
 
     const snapshot = await repository.refresh();
-    expect(selectSessions(snapshot.sessions, "").groups).toEqual([expect.objectContaining({
-      id: "history",
-      title: "Saved",
-      sessions: [expect.objectContaining({ id: "catalog-only" })],
-    })]);
+    expect(selectSessions(snapshot.sessions, "").groups).toEqual([]);
     expect(sessionPresencePresentation(snapshot.sessions[0]!)).toEqual({
       group: "history",
       status: "saved",
@@ -302,10 +435,7 @@ describe("SessionRepository presence contract", () => {
       ambientEligible: false,
       completionUnseen: true,
     });
-    expect(selectSessions(saved.sessions, "").groups).toEqual([expect.objectContaining({
-      id: "history",
-      sessions: [expect.objectContaining({ id: "downgrade-fixture" })],
-    })]);
+    expect(selectSessions(saved.sessions, "").groups).toEqual([]);
     expect(menuPresentation(saved, [], atObserved).pills.map(({ id }) => id))
       .not.toContain("downgrade-fixture");
 
@@ -406,10 +536,7 @@ describe("SessionRepository presence contract", () => {
       });
       expect(row?.attentionTier).toBe("ready");
       expect(row?.completionUnseen).not.toBe(true);
-      expect(reopened.historyPage().sessions[0]).toMatchObject({
-        sourceProfile: "fixture-profile",
-        presence: { state: "unknown", evidence: "unavailable" },
-      });
+      expect(reopened.historyPage().sessions).toEqual([]);
       const reopenedPill = menuPresentation(snapshot, [], new Date(observedAt).valueOf()).pills
         .find(({ id }) => id === sessionID);
       expect(reopenedPill).toBeUndefined();
@@ -429,10 +556,7 @@ describe("SessionRepository presence contract", () => {
       expect(savedRow?.completionUnseen).not.toBe(true);
       expect(menuPresentation(healthy, [], new Date(observedAt).valueOf()).pills)
         .not.toEqual(expect.arrayContaining([expect.objectContaining({ id: "codex-public-alias" })]));
-      expect(reopened.historyPage().sessions[0]).toMatchObject({
-        sourceProfile: "fixture-profile",
-        title: "Reopened Codex fixture",
-      });
+      expect(reopened.historyPage().sessions).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
