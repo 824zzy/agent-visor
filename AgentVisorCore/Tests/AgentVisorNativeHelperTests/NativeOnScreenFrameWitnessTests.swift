@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class NativeOnScreenFrameWitnessTests: XCTestCase {
-    func testReportsOnlyTheOwnedFixtureWindowServerFrameAfterPixelsChange() async throws {
+    func testReportsOnlyTheOwnedFixtureWindowServerFrameMatchingExpectedPixels() async throws {
         guard CGPreflightScreenCaptureAccess() else {
             throw XCTSkip("Screen capture access is not already authorized; this test never requests it.")
         }
@@ -32,10 +32,27 @@ final class NativeOnScreenFrameWitnessTests: XCTestCase {
         try await witness.start()
         try await waitUntil(timeout: 2) { witness.isPrimed }
 
-        let sourceEvidenceAt = NativeMachClock.nowTicks()
+        let initialOrangeFingerprint = try XCTUnwrap(witness.latestFingerprint)
         view.fillColor = .systemGreen
         view.needsDisplay = true
-        witness.beginPresentation(revision: "fixture-ready", sourceEvidenceAtMachTicks: sourceEvidenceAt)
+        try await waitUntil(timeout: 2) {
+            witness.latestFingerprint != initialOrangeFingerprint
+        }
+        let expectedGreenFingerprint = try XCTUnwrap(witness.latestFingerprint)
+
+        view.fillColor = .systemOrange
+        view.needsDisplay = true
+        try await waitUntil(timeout: 2) {
+            witness.latestFingerprint == initialOrangeFingerprint
+        }
+        let readySourceEvidenceAt = NativeMachClock.nowTicks()
+        witness.beginPresentation(
+            revision: "fixture-ready",
+            expectedFingerprint: expectedGreenFingerprint,
+            sourceEvidenceAtMachTicks: readySourceEvidenceAt
+        )
+        view.fillColor = .systemGreen
+        view.needsDisplay = true
 
         await fulfillment(of: [changed], timeout: 2)
         let value = try XCTUnwrap(receipt)
@@ -45,6 +62,8 @@ final class NativeOnScreenFrameWitnessTests: XCTestCase {
         XCTAssertEqual(value.windowID, CGWindowID(window.windowNumber))
         XCTAssertGreaterThan(value.displayTimeMachTicks, 0)
         XCTAssertNotNil(value.elapsedNanoseconds)
+        XCTAssertEqual(value.fingerprint, expectedGreenFingerprint)
+        XCTAssertGreaterThanOrEqual(value.displayTimeMachTicks, readySourceEvidenceAt)
     }
 
     private func waitUntil(

@@ -16,11 +16,19 @@ enum NativeRenderedAppearanceSurface: String, Equatable, Sendable {
     case windowServerFrame
 }
 
+enum NativeRenderedPhaseMarker: String, Equatable, Hashable, Sendable {
+    case needsYou
+    case ready
+    case working
+    case history
+}
+
 struct NativeOnScreenFrameReceipt: Equatable, Sendable {
     let revision: String
     let surface: NativeRenderedAppearanceSurface
     let windowID: CGWindowID
     let fingerprint: UInt64
+    let phaseMarker: NativeRenderedPhaseMarker?
     let displayTimeMachTicks: UInt64
     let receiptMachTicks: UInt64
     let sourceEvidenceAtMachTicks: UInt64?
@@ -39,6 +47,8 @@ struct NativeOnScreenFrameReceipt: Equatable, Sendable {
 
 private struct NativeOnScreenFrameRawFrame: Sendable {
     let fingerprint: UInt64
+    let phaseMarker: NativeRenderedPhaseMarker?
+    let markerDiagnostics: String
     let displayTimeMachTicks: UInt64
 }
 
@@ -52,14 +62,15 @@ enum NativeOnScreenFrameWitnessError: Error, Equatable {
 ///
 /// Callers start the stream once, wait until `isPrimed`, then call
 /// `beginPresentation` immediately after the fixture render update. A receipt
-/// is delivered only when a complete frame's pixels differ from the previous
-/// complete frame and its WindowServer `displayTime` is available.
+/// is delivered only when a complete frame matches the expected pixels and its
+/// WindowServer `displayTime` is newer than the source evidence.
 ///
 /// This type never requests TCC access, activates the app, or moves focus.
 @MainActor
 final class NativeOnScreenFrameWitness {
     private struct PendingPresentation {
         let revision: String
+        let expectedFingerprint: UInt64
         let sourceEvidenceAtMachTicks: UInt64?
     }
 
@@ -71,10 +82,14 @@ final class NativeOnScreenFrameWitness {
     private var stream: SCStream?
     private var output: NativeOnScreenFrameOutput?
     private var capturedWindowID: CGWindowID?
-    private var lastFingerprint: UInt64?
     private var pendingPresentation: PendingPresentation?
 
     private(set) var isPrimed = false
+    private(set) var latestFingerprint: UInt64?
+    private(set) var latestPhaseMarker: NativeRenderedPhaseMarker?
+    private(set) var latestMarkerDiagnostics: String?
+    private(set) var catalogWindowIsOnScreen: Bool?
+    private(set) var parsedFrameCount = 0
     var onReceipt: ((NativeOnScreenFrameReceipt) -> Void)?
 
     init(window: NSWindow) {
@@ -99,11 +114,17 @@ final class NativeOnScreenFrameWitness {
             throw NativeOnScreenFrameWitnessError.fixtureWindowUnavailable
         }
         let windowID = CGWindowID(window.windowNumber)
+        // The controller's nonactivating main-menu-level panel can be visible
+        // through AppKit while ScreenCaptureKit reports `isOnScreen == false`
+        // for the inactive test runner. Exact window identity plus the
+        // AppKit visibility guard above remains the safety boundary; the
+        // stream itself must still yield a complete displayed frame.
         guard let shareableWindow = content.windows.first(where: {
-            $0.windowID == windowID && $0.isOnScreen
+            $0.windowID == windowID
         }) else {
             throw NativeOnScreenFrameWitnessError.fixtureWindowUnavailable
         }
+        catalogWindowIsOnScreen = shareableWindow.isOnScreen
         let filter = SCContentFilter(desktopIndependentWindow: shareableWindow)
         let scale = max(CGFloat(filter.pointPixelScale), 1)
         let configuration = SCStreamConfiguration()
@@ -122,6 +143,13 @@ final class NativeOnScreenFrameWitness {
                 self?.accept(raw)
             }
         }
+        // Publish the owned identity before capture starts. A visible panel
+        // can deliver its first frame while `startCapture` is invoking its
+        // completion callback; dropping those frames makes a static fixture
+        // appear to have no rendered output.
+        self.stream = stream
+        self.output = output
+        capturedWindowID = windowID
         do {
             try stream.addStreamOutput(
                 output,
@@ -135,18 +163,22 @@ final class NativeOnScreenFrameWitness {
                 }
             }
         } catch {
+            self.stream = nil
+            self.output = nil
+            capturedWindowID = nil
             throw NativeOnScreenFrameWitnessError.streamStartFailed
         }
-
-        self.stream = stream
-        self.output = output
-        capturedWindowID = windowID
     }
 
-    func beginPresentation(revision: String, sourceEvidenceAtMachTicks: UInt64? = nil) {
+    func beginPresentation(
+        revision: String,
+        expectedFingerprint: UInt64,
+        sourceEvidenceAtMachTicks: UInt64? = nil
+    ) {
         guard !revision.isEmpty else { return }
         pendingPresentation = PendingPresentation(
             revision: revision,
+            expectedFingerprint: expectedFingerprint,
             sourceEvidenceAtMachTicks: sourceEvidenceAtMachTicks
         )
     }
@@ -163,20 +195,30 @@ final class NativeOnScreenFrameWitness {
         self.output = nil
         self.capturedWindowID = nil
         self.pendingPresentation = nil
-        self.lastFingerprint = nil
         self.isPrimed = false
+        self.latestFingerprint = nil
+        self.latestPhaseMarker = nil
+        self.latestMarkerDiagnostics = nil
+        self.catalogWindowIsOnScreen = nil
+        self.parsedFrameCount = 0
     }
 
     private func accept(_ frame: NativeOnScreenFrameRawFrame) {
         guard let capturedWindowID else { return }
-        guard let previous = lastFingerprint else {
-            lastFingerprint = frame.fingerprint
+        parsedFrameCount += 1
+        latestFingerprint = frame.fingerprint
+        latestPhaseMarker = frame.phaseMarker
+        latestMarkerDiagnostics = frame.markerDiagnostics
+        if !isPrimed {
             isPrimed = true
             return
         }
-        guard previous != frame.fingerprint else { return }
-        lastFingerprint = frame.fingerprint
         guard let pendingPresentation else { return }
+        guard frame.fingerprint == pendingPresentation.expectedFingerprint else { return }
+        if let sourceEvidenceAtMachTicks = pendingPresentation.sourceEvidenceAtMachTicks,
+           frame.displayTimeMachTicks < sourceEvidenceAtMachTicks {
+            return
+        }
         self.pendingPresentation = nil
         onReceipt?(
             NativeOnScreenFrameReceipt(
@@ -184,6 +226,7 @@ final class NativeOnScreenFrameWitness {
                 surface: .windowServerFrame,
                 windowID: capturedWindowID,
                 fingerprint: frame.fingerprint,
+                phaseMarker: frame.phaseMarker,
                 displayTimeMachTicks: frame.displayTimeMachTicks,
                 receiptMachTicks: NativeMachClock.nowTicks(),
                 sourceEvidenceAtMachTicks: pendingPresentation.sourceEvidenceAtMachTicks
@@ -220,14 +263,22 @@ private final class NativeOnScreenFrameOutput: NSObject, SCStreamOutput {
               SCFrameStatus(rawValue: statusRaw) == .complete,
               let displayTime = (attachment[.displayTime] as? NSNumber)?.uint64Value,
               displayTime > 0,
-              let fingerprint = fingerprint(of: imageBuffer) else { return nil }
+              let sample = sample(of: imageBuffer) else { return nil }
         return NativeOnScreenFrameRawFrame(
-            fingerprint: fingerprint,
+            fingerprint: sample.fingerprint,
+            phaseMarker: sample.phaseMarker,
+            markerDiagnostics: sample.markerDiagnostics,
             displayTimeMachTicks: displayTime
         )
     }
 
-    private static func fingerprint(of imageBuffer: CVPixelBuffer) -> UInt64? {
+    private static func sample(
+        of imageBuffer: CVPixelBuffer
+    ) -> (
+        fingerprint: UInt64,
+        phaseMarker: NativeRenderedPhaseMarker?,
+        markerDiagnostics: String
+    )? {
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(imageBuffer) else { return nil }
@@ -237,12 +288,61 @@ private final class NativeOnScreenFrameOutput: NSObject, SCStreamOutput {
         guard height > 0, bytesPerRow > 0 else { return nil }
 
         var hash: UInt64 = 1_469_598_103_934_665_603
+        var markerCounts = [NativeRenderedPhaseMarker: Int]()
         let bytes = base.assumingMemoryBound(to: UInt8.self)
         for index in 0..<(height * bytesPerRow) {
             hash ^= UInt64(bytes[index])
             hash &*= 1_099_511_628_211
         }
-        return hash
+        let pixelWidth = bytesPerRow / 4
+        let markerWidth = pixelWidth
+        let markerStartRow = 0
+        let markerEndRow = height
+        var diagnosticColors = [String: Int]()
+        for row in markerStartRow..<min(markerEndRow, height) {
+            for column in 0..<markerWidth {
+                let offset = row * bytesPerRow + column * 4
+                let blue = Int(bytes[offset])
+                let green = Int(bytes[offset + 1])
+                let red = Int(bytes[offset + 2])
+                if red + green + blue > 30 {
+                    let key = "\(red),\(green),\(blue)"
+                    diagnosticColors[key, default: 0] += 1
+                }
+                guard let marker = phaseMarker(
+                    red: red, green: green, blue: blue
+                ) else { continue }
+                markerCounts[marker, default: 0] += 1
+            }
+        }
+        let marker = markerCounts
+            .filter { $0.value >= 4 }
+            .max { lhs, rhs in lhs.value < rhs.value }?.key
+        let diagnostics = diagnosticColors
+            .sorted { lhs, rhs in lhs.value > rhs.value }
+            .prefix(6)
+            .map { "\($0.key)x\($0.value)" }
+            .joined(separator: ";")
+        return (hash, marker, diagnostics)
+    }
+
+    private static func phaseMarker(
+        red: Int,
+        green: Int,
+        blue: Int
+    ) -> NativeRenderedPhaseMarker? {
+        let brightness = red + green + blue
+        guard brightness > 60 else { return nil }
+        if green >= red + 8, green >= blue + 8 {
+            return .ready
+        }
+        if red >= green + 20, green >= blue + 5 {
+            return .working
+        }
+        if red > 130, green > 100, blue < 100, abs(red - green) < 100 {
+            return .needsYou
+        }
+        return nil
     }
 }
 
