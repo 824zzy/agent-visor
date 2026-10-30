@@ -24,7 +24,11 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             throw XCTSkip("Screen capture access is not already authorized; this test never requests it.")
         }
 
-        _ = NSApplication.shared
+        // Keep XCTest's AppKit context accessory-only, matching the helper's
+        // nonactivating native-panel environment without activating or
+        // focusing any user-facing application.
+        let application = NSApplication.shared
+        _ = application.setActivationPolicy(.accessory)
         let repositoryRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -90,7 +94,7 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             assertEmissionPhases(startBatch.emissions, expected: .working, label: "start")
             let startReceipt = try await renderBatch(
                 startBatch, expectedPhase: .working, controller: controller, witness: witness,
-                predecessor: .ready
+                predecessor: .ready, bridge: bridge
             )
             if let elapsed = startReceipt.elapsedNanoseconds { startLatencies.append(elapsed) }
 
@@ -99,7 +103,7 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             assertEmissionPhases(progressBatch.emissions, expected: .working, label: "progress")
             _ = try await renderBatch(
                 progressBatch, expectedPhase: .working, controller: controller, witness: witness,
-                predecessor: .working
+                predecessor: .working, bridge: bridge
             )
 
             let finishBatch = try await bridge.send(phase: "ready", revision: "cohort-\(cohort)-finish")
@@ -107,15 +111,32 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             assertEmissionPhases(finishBatch.emissions, expected: .ready, label: "finish")
             let finishReceipt = try await renderBatch(
                 finishBatch, expectedPhase: .ready, controller: controller, witness: witness,
-                predecessor: .working
+                predecessor: .working, bridge: bridge
             )
             if let elapsed = finishReceipt.elapsedNanoseconds { finishLatencies.append(elapsed) }
         }
 
         XCTAssertEqual(startLatencies.count, cohortCount, "missing start receipts")
         XCTAssertEqual(finishLatencies.count, cohortCount, "missing finish receipts")
-        assertP95(startLatencies, label: "start")
-        assertP95(finishLatencies, label: "finish")
+        // Give the readability handler one main-actor turn to deliver any
+        // trailing watcher emissions, then render them before asserting that
+        // the global emission cursor is fully consumed. This is a delivery
+        // drain, not a timing filter or quiet-window acceptance rule.
+        await Task.yield()
+        let trailing = bridge.takeUndeliveredEmissions()
+        responses.append(contentsOf: trailing)
+        for emission in trailing {
+            guard let expectedPhase = NativeRenderedPhaseMarker(rawValue: emission.phase) else {
+                XCTFail("unrecognised trailing phase: \(emission.phase)")
+                continue
+            }
+            _ = try await renderAndReceive(
+                emission, expectedPhase: expectedPhase, measureLatency: false,
+                controller: controller, witness: witness, panel: panel
+            )
+        }
+        assertP95(startLatencies, label: "\(frontend) start")
+        assertP95(finishLatencies, label: "\(frontend) finish")
 
         XCTAssertTrue(frameTrace.contains { $0.0 == .working }, "frame trace: \(frameTrace)")
         XCTAssertTrue(frameTrace.contains { $0.0 == .ready }, "frame trace: \(frameTrace)")
@@ -123,6 +144,10 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             "each source append must receive one watcher-backed matched emission")
         XCTAssertGreaterThanOrEqual(bridge.emissions.count, cohortCount * 3,
             "all repository emissions must remain observable")
+        XCTAssertEqual(
+            bridge.consumedEmissionCount, bridge.emissions.count,
+            "every watcher emission must be rendered, including emissions received between commands"
+        )
         XCTAssertTrue(responses.dropFirst().allSatisfy { $0.sessionID == initial.sessionID })
         XCTAssertTrue(responses.dropFirst().allSatisfy { $0.pillTitle == initial.pillTitle },
             "source revisions must not be encoded by rewriting the conversation title")
@@ -145,7 +170,8 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         expectedPhase: NativeRenderedPhaseMarker,
         controller: NativeMenuController,
         witness: NativeOnScreenFrameWitness,
-        predecessor: NativeRenderedPhaseMarker
+        predecessor: NativeRenderedPhaseMarker,
+        bridge: FixtureNativeSourceBridge
     ) async throws -> NativeOnScreenFrameReceipt {
         XCTAssertEqual(
             witness.latestPhaseMarker, predecessor,
@@ -158,10 +184,12 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
                 expectedPhase: expectedPhase,
                 measureLatency: emission.correlationID == batch.matched.correlationID,
                 controller: controller,
-                witness: witness
+                witness: witness,
+                panel: try XCTUnwrap(controller.fixtureWindow(for: emission.sessionID))
             )
             if emission.correlationID == batch.matched.correlationID { matchedReceipt = receipt }
         }
+        bridge.markEmissionsConsumed(batch.emissionEndIndex)
         guard let matchedReceipt else {
             throw SourceToFrameTimingError.timedOut("matched emission was not rendered")
         }
@@ -173,7 +201,8 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         expectedPhase: NativeRenderedPhaseMarker,
         measureLatency: Bool,
         controller: NativeMenuController,
-        witness: NativeOnScreenFrameWitness
+        witness: NativeOnScreenFrameWitness,
+        panel: NSWindow
     ) async throws -> NativeOnScreenFrameReceipt {
         let receiptExpectation = XCTestExpectation(description: "\(response.commandPhase ?? response.phase) visible frame")
         var receipt: NativeOnScreenFrameReceipt?
@@ -194,6 +223,20 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         XCTAssertEqual(value.revision, response.revision)
         XCTAssertEqual(value.phaseMarker, expectedPhase)
         XCTAssertTrue(value.provesOnScreenCompositor)
+        XCTAssertEqual(value.windowID, CGWindowID(panel.windowNumber))
+        XCTAssertTrue(panel.isVisible, "owned fixture panel is not visible: \(fixturePanelDiagnostics(panel))")
+        XCTAssertGreaterThan(panel.alphaValue, 0, "owned fixture panel is transparent")
+        XCTAssertTrue(
+            panelCGWindowIsOnScreen(panel),
+            "WindowServer reported the owned fixture panel off-screen: \(fixturePanelDiagnostics(panel))"
+        )
+        if witness.catalogWindowIsOnScreen == false {
+            // ScreenCaptureKit can report false for an inactive, nonactivating
+            // XCTest process even while the exact CGWindow is on-screen and
+            // emits a complete display-time frame. The CGWindow assertion
+            // above is the strict visibility boundary for this fixture.
+            print("native freshness ScreenCaptureKit catalog isOnScreen=false; CGWindow isOnScreen=true")
+        }
         if measureLatency {
             XCTAssertGreaterThanOrEqual(value.displayTimeMachTicks, response.sourceEvidenceAtMachTicks)
         }
@@ -207,6 +250,17 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         return "frame=\(panel.frame) visible=\(panel.isVisible) alpha=\(panel.alphaValue) "
             + "number=\(panel.windowNumber) content=\(String(describing: panel.contentView?.frame)) "
             + "subviews=\(subviews)"
+    }
+
+    private func panelCGWindowIsOnScreen(_ panel: NSWindow) -> Bool {
+        guard panel.windowNumber > 0,
+              let values = CGWindowListCopyWindowInfo(
+                [.optionIncludingWindow], CGWindowID(panel.windowNumber)
+              ) as? [[String: Any]],
+              let onScreen = values.first?[kCGWindowIsOnscreen as String] as? Bool else {
+            return false
+        }
+        return onScreen
     }
 
     private func present(_ response: FixtureNativeSourceResponse, on controller: NativeMenuController) throws {
@@ -226,13 +280,6 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             fullScreenPolicy: fullScreenPolicy ?? .alwaysShow, hotkeyTrigger: hotkeyTrigger ?? .off,
             customHotkeyCombo: customHotkeyCombo, menuBarIconEnabled: menuBarIconEnabled
         )
-        // Flush only the owned fixture panel before the WindowServer witness
-        // observes it. This is an explicit AppKit display boundary, not a
-        // delay or an activation/focus workaround.
-        if let panel = controller.fixtureWindow(for: response.sessionID) {
-            panel.displayIfNeeded()
-            panel.contentView?.displayIfNeeded()
-        }
     }
 
     private func assertP95(_ values: [UInt64], label: String) {
@@ -292,6 +339,7 @@ private struct FixtureNativeSourceResponse {
 private struct FixtureNativeSourceBatch {
     let matched: FixtureNativeSourceResponse
     let emissions: [FixtureNativeSourceResponse]
+    let emissionEndIndex: Int
 }
 
 @MainActor
@@ -308,6 +356,7 @@ private final class FixtureNativeSourceBridge {
     private var readyWaiter: CheckedContinuation<FixtureNativeSourceResponse, Error>?
     private var readyTimeoutTask: Task<Void, Never>?
     private(set) var emissions: [FixtureNativeSourceResponse] = []
+    private(set) var consumedEmissionCount = 0
     private var stopped = false
 
     init(script: URL, root: URL, frontend: String) throws {
@@ -353,7 +402,10 @@ private final class FixtureNativeSourceBridge {
         ]) + Data([0x0a])
         return try await withCheckedThrowingContinuation { continuation in
             pending[correlationID] = continuation
-            pendingEmissionStarts[correlationID] = emissions.count
+            // Keep the cursor at the last rendered emission so events that
+            // arrive between commands are included in the next batch rather
+            // than silently skipped.
+            pendingEmissionStarts[correlationID] = consumedEmissionCount
             sourceEvidence[correlationID] = NativeMachClock.nowTicks()
             timeoutTasks[correlationID] = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -362,6 +414,17 @@ private final class FixtureNativeSourceBridge {
             }
             input.fileHandleForWriting.write(command)
         }
+    }
+
+    func markEmissionsConsumed(_ endIndex: Int) {
+        consumedEmissionCount = max(consumedEmissionCount, min(endIndex, emissions.count))
+    }
+
+    func takeUndeliveredEmissions() -> [FixtureNativeSourceResponse] {
+        guard consumedEmissionCount < emissions.count else { return [] }
+        let values = Array(emissions[consumedEmissionCount...])
+        consumedEmissionCount = emissions.count
+        return values
     }
 
     func stop() {
@@ -405,7 +468,8 @@ private final class FixtureNativeSourceBridge {
         let start = pendingEmissionStarts.removeValue(forKey: correlationID) ?? max(0, emissions.count - 1)
         let batch = FixtureNativeSourceBatch(
             matched: response,
-            emissions: Array(emissions[start...])
+            emissions: Array(emissions[start...]),
+            emissionEndIndex: emissions.count
         )
         sourceEvidence[correlationID] = nil
         continuation.resume(returning: batch)
