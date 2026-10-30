@@ -273,6 +273,8 @@ it("reconstructs durable CLI provenance without restoring a Desktop route", asyn
     expect(repository.chatRecord(first)?.controlTarget).toBeUndefined();
     expect(menuPresentation(snapshot, [], now.valueOf()).pills).not.toContainEqual(expect.objectContaining({ id: first }));
     expect(nativeActionFor({ version: 1, type: "event", event: "activate_pill", sessionId: first }, snapshot))
+      .toBeUndefined();
+    expect(nativeActionFor({ version: 1, type: "event", event: "activate_pill", sessionId: first, intent: "chat" }, snapshot))
       .toEqual({ type: "native_action", action: "open_chat", sessionId: first });
   } finally {
     rmSync(directory, { recursive: true, force: true });

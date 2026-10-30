@@ -1548,7 +1548,9 @@ describe("live provider adapters", () => {
       expect(presentation.pills).toEqual([]);
       expect(presentation.navigatorPills).toHaveLength(0);
       await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: "cursor-history" }, repository, effects);
-      expect(effects).toHaveBeenCalledWith({ type: "native_action", action: "open_chat", sessionId: "cursor-history" });
+      expect(effects).toHaveBeenCalledWith(expect.objectContaining({
+        type: "native_effect", action: "session_focus_failed",
+      }));
       expect(opened).not.toHaveBeenCalled();
     }
   });

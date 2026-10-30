@@ -17,6 +17,13 @@ The product-level relationship between surfaces is defined in [product-surfaces.
 
 The `+N` popover is not a compact copy of this browser. It shows only sessions omitted from the rendered pill strip until the user searches. Popover search covers the current recent navigable snapshot by title and lightweight metadata; `Open Agent Sessions` opens this complete surface for broader browsing, saved history, Chat previews, and session details.
 
+Native launcher staging note: while ticket 01 is integrated, the
+[Native menu bar launcher visibility contract](native-menu.md#launcher-visibility)
+is authoritative for menu-bar pills and native `+N` overflow/search, and keeps
+them Open-only. The ownerless-Chat and Chat-only history behavior in this
+browser contract remains a Sessions/browser capability until ticket 02 aligns
+the broader consumers.
+
 ## Data And Ordering
 
 With an empty query, the browser shows the shared presence sections:

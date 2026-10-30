@@ -168,6 +168,28 @@ final class NativeMenuOverflowTests: XCTestCase {
         XCTAssertEqual(snapshot.selection(query: "hi").orderedSessionIDs.first, "managed")
     }
 
+    func testOpenOnlyNativeProjectionDoesNotReserveOverflowForFilteredRows() {
+        // Unusable launcher rows are filtered before this Swift wire boundary;
+        // the packer must not invent a +N slot for a row it never receives.
+        let open = pill(
+            "open", title: "Open conversation", project: "Codes",
+            defaultOverflowEligible: true
+        )
+        let snapshot = NativeMenuOverflowSnapshot(
+            menuPills: [open], navigatorPills: [open], visibleSessionIDs: [open.id]
+        )
+        let packed = PillBarPacker.pack(
+            candidates: [.init(id: open.id, pillWidth: 80)],
+            leftMax: 100, rightMax: 100, pillSpacing: 4,
+            supplementalHiddenCount: snapshot.overflowSessionIDs.count,
+            overflowPillWidthFor: { _ in 30 }
+        )
+
+        XCTAssertEqual(snapshot.overflowSessionIDs, [])
+        XCTAssertEqual(packed.hiddenCount, 0)
+        XCTAssertEqual(packed.leftVisibleIds + packed.rightVisibleIds, [open.id])
+    }
+
     func testOmittedNavigatorOnlyEligibilityPreservesLegacyOverflowBehavior() {
         let visible = pill("visible", title: "Visible migration", project: "Personal")
         let legacyNavigatorOnly = pill("legacy", title: "Legacy transcript", project: "Archive")

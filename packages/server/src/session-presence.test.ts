@@ -6,6 +6,7 @@ import {
   sessionPresencePresentation,
   type SessionSnapshot,
 } from "@agent-visor/protocol";
+import { alfredResults } from "./alfred.js";
 import { menuPresentation } from "./menu.js";
 import { SessionRepository, type DiscoveredProviderSession } from "./sessions.js";
 import { selectSessions } from "../../app/src/session-groups.js";
@@ -42,6 +43,77 @@ const discovered = (
 });
 
 describe("SessionRepository presence contract", () => {
+  it("keeps same-title identity and current request attention through launcher filtering", async () => {
+    const now = new Date("2026-10-26T10:00:00.000Z");
+    const open: DiscoveredProviderSession = {
+      id: "claude:same-title-open",
+      provider: "claude_code",
+      title: "same-title",
+      subtitle: "Ready to continue",
+      cwd: "/fixture/open",
+      owner: "Ghostty",
+      sourceProfile: "open-profile",
+      section: "ready",
+      updatedAt: now.toISOString(),
+      canOpenOwner: true,
+      canEnterChat: true,
+      sessionClass: "terminal",
+      ambientEligible: true,
+      conversationState: "open",
+      turnState: "ready",
+      controlTarget: { kind: "terminal", target: {
+        application: "Ghostty", pid: 101, tty: "ttys101", cwd: "/fixture/open",
+      } },
+    };
+    const unavailable: DiscoveredProviderSession = {
+      ...open,
+      id: "claude:same-title-unavailable",
+      cwd: "/fixture/unavailable",
+      sourceProfile: "unavailable-profile",
+      canOpenOwner: false,
+      ambientEligible: false,
+      conversationState: "unknown",
+      presence: { state: "unknown", evidence: "unavailable", observedAt: now.toISOString() },
+      turnState: "needs_you",
+      controlTarget: undefined,
+    };
+    const provider = { id: "claude_code" as const, discover: async () => [open, unavailable] };
+    const repository = new SessionRepository([provider], { now: () => now });
+    const initial = await repository.refresh();
+    expect(initial.sessions.map(({ id }) => id).sort()).toEqual([
+      "claude:same-title-open", "claude:same-title-unavailable",
+    ]);
+
+    const withRequest = repository.applyHook({
+      sessionId: unavailable.id,
+      cwd: unavailable.cwd,
+      provider: "claude_code",
+      tty: "/dev/ttys102",
+      event: "PermissionRequest",
+      status: "waiting_for_approval",
+      expectsResponse: true,
+      receivedAt: now.toISOString(),
+      tool: "Bash",
+      toolUseId: "permission-1",
+      toolInput: { command: "true" },
+    });
+    const pending = withRequest.sessions.find(({ id }) => id === unavailable.id);
+    expect(pending).toMatchObject({
+      id: unavailable.id,
+      cwd: unavailable.cwd,
+      canOpenOwner: false,
+      attention: { kind: "permission", evidence: "current" },
+    });
+    expect(repository.pendingAction(unavailable.id)).toMatchObject({
+      type: "approval", toolUseId: "permission-1",
+    });
+
+    expect(alfredResults(withRequest, "same-title").items.map(({ arg }) => arg))
+      .toEqual([open.id]);
+    expect(menuPresentation(withRequest, [], now.valueOf()).navigatorPills.map(({ id }) => id))
+      .toEqual([open.id]);
+  });
+
   it("feeds one exact identity through open, unavailable, and closed search placement", async () => {
     let phase: "open" | "unknown" | "closed" = "open";
     const provider = {

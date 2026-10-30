@@ -1049,7 +1049,7 @@ describe("menu presentation", () => {
     });
   });
 
-  it("routes owner actions first and falls back to Chat when no owner exists", () => {
+  it("routes owner actions first and explicit Chat actions when requested", () => {
     expect(nativeActionFor({
       version: 1,
       type: "event",
@@ -1083,6 +1083,13 @@ describe("menu presentation", () => {
       type: "event",
       event: "activate_pill",
       sessionId: "chat-only",
+    }, chatOnly)).toBeUndefined();
+    expect(nativeActionFor({
+      version: 1,
+      type: "event",
+      event: "activate_pill",
+      sessionId: "chat-only",
+      intent: "chat",
     }, chatOnly)).toEqual({
       type: "native_action",
       action: "open_chat",
@@ -1125,6 +1132,13 @@ describe("menu presentation", () => {
       type: "event",
       event: "activate_pill",
       sessionId: saved.id,
+    }, { ...snapshot, sessions: [saved] })).toBeUndefined();
+    expect(nativeActionFor({
+      version: 1,
+      type: "event",
+      event: "activate_pill",
+      sessionId: saved.id,
+      intent: "chat",
     }, { ...snapshot, sessions: [saved] })).toEqual({
       type: "native_action",
       action: "open_chat",
@@ -1132,7 +1146,7 @@ describe("menu presentation", () => {
     });
   });
 
-  it("opens Chat on a normal click when the session has no owner route", () => {
+  it("fails closed when a stale normal click has no owner route", async () => {
     const chatOnly = {
       ...snapshot,
       sessions: [{
@@ -1148,10 +1162,36 @@ describe("menu presentation", () => {
       type: "event",
       event: "activate_pill",
       sessionId: "chat-only-normal-click",
+    }, chatOnly)).toBeUndefined();
+    expect(nativeActionFor({
+      version: 1,
+      type: "event",
+      event: "activate_pill",
+      sessionId: "chat-only-normal-click",
+      intent: "chat",
     }, chatOnly)).toEqual({
       type: "native_action",
       action: "open_chat",
       sessionId: "chat-only-normal-click",
+    });
+
+    const dispatch = vi.fn();
+    const error = "The original app for this session is no longer available. Search again.";
+    const focusSession = vi.fn(async () => error);
+    await activateMenuPill({
+      version: 1,
+      type: "event",
+      event: "activate_pill",
+      sessionId: "chat-only-normal-click",
+    }, {
+      current: () => chatOnly,
+      focusSession,
+    }, dispatch);
+    expect(focusSession).toHaveBeenCalledExactlyOnceWith("chat-only-normal-click");
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "native_effect",
+      action: "session_focus_failed",
+      message: error,
     });
   });
 });

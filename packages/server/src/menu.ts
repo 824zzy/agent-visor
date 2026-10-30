@@ -103,13 +103,10 @@ export function nativeActionFor(event: NativeHelperEvent, snapshot: SessionSnaps
     && !session.canOpenOwner) {
     return { type: "native_action", action: "open_sessions" } as const;
   }
-  // Owner-first remains the normal path for source-backed sessions: bin.ts
-  // resolves focus asynchronously when an owner route exists. A Chat-capable
-  // row without that route needs an authoritative primary action instead of
-  // silently dropping a normal click/Return.
-  return session.owner !== "Herdr" && !session.canOpenOwner && session.canEnterChat
-    ? { type: "native_action", action: "open_chat", sessionId: session.id } as const
-    : undefined;
+  // Normal native launcher activation is Open-only. An ownerless Chat route is
+  // an explicit `intent: "chat"` action above (or a Sessions-browser action),
+  // never a fallback for a stale/default pill activation.
+  return undefined;
 }
 
 export function menuPresentation(

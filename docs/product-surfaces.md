@@ -35,6 +35,13 @@ Permission setup and recovery are specified in [Permission Health](permission-he
 | Usage glance | Peripheral account-capacity awareness when supported | Available Codex 5-hour and 7-day limits | Open compact usage detail | A placeholder for unavailable provider data |
 | Permission health | Explain and repair blocked macOS capabilities | Verified Accessibility state and recovery action | Open the relevant setup path | A permanent warning or a proxy for transient layout evidence |
 
+Native launcher staging note: ticket 01 currently applies the narrower Open-only
+projection defined in [Native menu bar — Launcher visibility](native-menu.md#launcher-visibility)
+to pills and native overflow/search. That native section takes precedence over
+the broader `+N`/ownerless-Chat wording below until ticket 02 reconciles the
+Sessions/browser and notification consumers; those broader contracts remain
+browser-scoped in the meantime.
+
 ## Menu-Bar Pill Identity
 
 A pill title is a stable session identity, not a live activity ticker.

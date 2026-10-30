@@ -101,6 +101,12 @@ existing exact-target validation and successful-only acknowledgment boundary;
 visibility does not close, acknowledge, or otherwise mutate the underlying
 conversation.
 
+This is intentionally narrower than the broader Sessions/browser contract:
+those surfaces may retain Chat-only rows and their ownerless Chat action until
+the follow-up Sessions visibility work lands. For this native launcher, the
+Open-only projection takes precedence, so Chat-only rows do not enter native
+overflow/search and cannot be reached through a normal pill activation.
+
 Codex async questions remain yellow Needs you while unanswered in their owning
 in-progress turn, including after delivery acknowledgment and sibling work.
 The owning turn's completion or abortion ends pending status. A replacement turn
@@ -177,7 +183,9 @@ Completion acknowledgment requires a successful explicit source activation throu
 
 Each item matches the released 24-point dark capsule, six-point status dot, seven-point outer padding, and three-point dot-to-title spacing.
 
-Hovering for 0.35 seconds opens a compact session inspector. Leaving the item dismisses it, while clicking keeps the normal source action or opens Chat for an ownerless Chat-capable row.
+Hovering for 0.35 seconds opens a compact session inspector. Leaving the item
+dismisses it, while clicking keeps the normal source action. Ownerless Chat is
+an explicit Sessions-browser action, not a native launcher fallback.
 
 The inspector matches Swift’s content order: title, phase badge, source, conditional detail rows, project path, conditional context, activity, and direct-open shortcut.
 
@@ -210,9 +218,9 @@ Visible items retain their normal labels, up to 20 characters plus an ellipsis. 
 
 Clicking `+N` opens a nonactivating More Sessions popover. Its count and initial rows are the exact default-overflow-eligible navigator sessions omitted by the current pill layout.
 
-The popover freezes that layout while open. The placeholder reads “Search N recent sessions”. Search covers the bounded seven-day navigator catalog, including visible items, Chat-only Saved rows, and searchable-only automation that do not enter menu packing.
+The popover freezes that layout while open. The placeholder reads “Search N recent sessions”. Search covers the bounded seven-day Open-capable navigator catalog, including visible items omitted by packing; searchable-only automation remains excluded from native overflow/search.
 
-Rows open the exact source session when one is available. An ownerless Chat-capable row opens Chat as its primary normal-click/Return action. Footer actions open Sessions or Settings, and a second `+N` activation closes the popover.
+Rows open the exact source session when one is available. Ownerless Chat-only rows remain a Sessions-browser capability and are not native overflow/search rows. Footer actions open Sessions or Settings, and a second `+N` activation closes the popover.
 
 Activity, phase, and membership changes adopt the daemon's new priority order. Existing panels move or update in place without replacing their native buttons.
 
@@ -235,7 +243,7 @@ The application shortcut hides an active Sessions window. Otherwise it raises Se
 
 A helper action travels back through the authenticated local helper connection. The daemon resolves current capabilities before acting.
 
-A normal click opens the exact source session when an owner route is available. An ownerless Chat-capable row opens Agent Visor Chat as the primary action; a failed owner focus does not invent a new owner window or silently fall back to Chat. Option-click remains the explicit Chat action for owner-backed rows. Electron serializes owner activations and rejects owners outside its application allowlist.
+A normal click opens the exact source session when an owner route is available. Native rows without an owner route are omitted; a stale normal activation fails through the existing exact-focus error path rather than silently opening Chat. Option-click remains the explicit Chat action for owner-backed rows. Electron serializes owner activations and rejects owners outside its application allowlist.
 
 Pill actions use the provider-owned exact target when one exists.
 
