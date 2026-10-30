@@ -400,7 +400,11 @@ private struct NativeMenuPanelHitSnapshot {
 final class NativeMenuController: NSObject {
     var emit: (NativeHelperEvent) -> Void = { _ in }
 
-    private let stableItem: NSStatusItem
+    private let stableItem: NSStatusItem?
+    /// A test-only owned panel lane. The live controller leaves this nil and
+    /// keeps the existing status-item, menu-owner, and screen-selection path.
+    private let fixtureFrame: CGRect?
+    private let fixtureScreenID: CGDirectDisplayID?
     private var menuBarIconEnabled = true
     private var sessionPanels: [String: NativePillPanel] = [:]
     private var sessionPresentations: [String: NativeHelperPill] = [:]
@@ -474,9 +478,16 @@ final class NativeMenuController: NSObject {
     private let layoutDiagnosticsEnabled = ProcessInfo.processInfo.environment["AGENT_VISOR_MENU_DIAGNOSTICS"] == "1"
     private var lastLayoutDiagnostic: String?
 
-    init(statusItem: NSStatusItem? = nil) {
-        stableItem = statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    init(statusItem: NSStatusItem? = nil, fixtureFrame: CGRect? = nil) {
+        self.fixtureFrame = fixtureFrame
+        self.fixtureScreenID = fixtureFrame.flatMap { frame in
+            NSScreen.screens.first(where: { $0.frame.intersects(frame) }).flatMap(nativeDisplayID(of:))
+        }
+        stableItem = fixtureFrame == nil
+            ? (statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength))
+            : nil
         super.init()
+        guard fixtureFrame == nil else { return }
         configureStableItem()
         registerShortcuts()
         startLayoutUpdates()
@@ -498,7 +509,7 @@ final class NativeMenuController: NSObject {
     ) {
         if let menuBarIconEnabled, menuBarIconEnabled != self.menuBarIconEnabled {
             self.menuBarIconEnabled = menuBarIconEnabled
-            stableItem.isVisible = menuBarIconEnabled
+            stableItem?.isVisible = menuBarIconEnabled
             if menuBarIconEnabled { configureStableItem() }
         }
         if let hotkeyTrigger {
@@ -511,7 +522,8 @@ final class NativeMenuController: NSObject {
         }
         if let fullScreenPolicy { self.fullScreenPolicy = fullScreenPolicy }
         syncFullScreenRevealState()
-        if let shortcutModifierFamily,
+        if fixtureFrame == nil,
+           let shortcutModifierFamily,
            shortcutModifierFamily != self.shortcutModifierFamily {
             self.shortcutModifierFamily = shortcutModifierFamily
             clearShortcutSnapshot()
@@ -532,7 +544,18 @@ final class NativeMenuController: NSObject {
             sessionPanels.removeValue(forKey: id)?.close()
         }
         for id in pillsByID.keys where sessionPanels[id] == nil {
-            sessionPanels[id] = NativePillPanel()
+            let panel = NativePillPanel()
+            if fixtureFrame != nil {
+                // A fixture is a visible, owned floating window rather than
+                // a menu-bar surface. This keeps the native renderer intact
+                // while making the window eligible for the fixture-only
+                // WindowServer frame witness.
+                panel.level = .floating
+                panel.collectionBehavior = []
+                panel.isOpaque = true
+                panel.backgroundColor = .clear
+            }
+            sessionPanels[id] = panel
         }
         sessionPresentations = pillsByID
         sessionHoverState.retain(sessionIDs: Set(pillsByID.keys))
@@ -569,7 +592,21 @@ final class NativeMenuController: NSObject {
         refreshReadyPulse()
     }
 
+    /// Returns the owned native panel only for the fixture initializer. The
+    /// timing test uses this handle to attach a fixture-only rendered-frame
+    /// witness; the live controller never exposes its panel windows.
+    func fixtureWindow(for sessionID: String) -> NSWindow? {
+        guard fixtureFrame != nil, let panel = sessionPanels[sessionID], panel.isVisible else {
+            return nil
+        }
+        return panel
+    }
+
     private func refreshReadyPulse() {
+        if fixtureFrame != nil {
+            stopReadyPulse()
+            return
+        }
         let now = Date()
         updateReadyPulse(now: now)
         guard presentationIsVisible && readyAttention.hasActivePulse(
@@ -1264,7 +1301,11 @@ final class NativeMenuController: NSObject {
         if isFullScreenActive, fullScreenPolicy == .onDemand {
             updateFullScreenPointerReveal(at: NSEvent.mouseLocation)
         }
-        let bounds = layoutBounds(on: screen)
+        // The fixture initializer supplies only the external geometry needed
+        // by the planner. Keep the live menu-owner/tray measurements out of
+        // fixture tests, but run the same packer, transition, placement and
+        // render path as the status-item controller.
+        let bounds = fixtureLayoutBounds(on: screen) ?? layoutBounds(on: screen)
         guard bounds.leftWidth > 0 || bounds.rightWidth > 0 else {
             hidePresentation()
             return
@@ -1394,12 +1435,19 @@ final class NativeMenuController: NSObject {
             proposedFrames: proposedFrames,
             availableTargets: available,
             safeAreas: layoutSafeAreas,
-            pointer: presentationIsVisible ? (pointer ?? NSEvent.mouseLocation) : nil,
-            mouseDown: NSEvent.pressedMouseButtons & 1 != 0,
-            shortcutsHeld: shortcutsAreArmed(NSEvent.modifierFlags),
+            // Fixture panels use deterministic external interaction inputs so
+            // a user's pointer, modifier keys, or a held mouse button cannot
+            // pause the production planner during a timing witness.
+            pointer: fixtureFrame == nil
+                ? (presentationIsVisible ? (pointer ?? NSEvent.mouseLocation) : nil)
+                : nil,
+            mouseDown: fixtureFrame == nil && NSEvent.pressedMouseButtons & 1 != 0,
+            shortcutsHeld: fixtureFrame == nil && shortcutsAreArmed(NSEvent.modifierFlags),
             popoverOpen: sessionPopover?.isShown == true
                 || overflowPopover?.isShown == true || usagePopover?.isShown == true,
-            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !presentationIsVisible,
+            reduceMotion: fixtureFrame != nil
+                || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                || !presentationIsVisible,
             preferredTarget: lastActivation.map { .session($0.id) },
             now: ProcessInfo.processInfo.systemUptime
         )
@@ -1547,7 +1595,8 @@ final class NativeMenuController: NSObject {
         )
         updateSessionAppearance(
             panel.pillButton, pill: pill, now: Date(),
-            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            reduceMotion: fixtureFrame != nil
+                || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         )
     }
 
@@ -1643,7 +1692,7 @@ final class NativeMenuController: NSObject {
     }
 
     private func layoutBounds(on screen: NSScreen) -> LayoutBounds {
-        let stableTrayEdge = (stableItem.isVisible ? stableItem.button?.window : nil).flatMap {
+        let stableTrayEdge = (stableItem?.isVisible == true ? stableItem?.button?.window : nil).flatMap {
             $0.screen == screen ? $0.frame.minX : nil
         }
         let ownerPID = menuOwnerPID(on: screen)
@@ -1671,6 +1720,26 @@ final class NativeMenuController: NSObject {
             }
         }
         return bounds
+    }
+
+    /// Returns a fixture-only geometry injection while preserving the normal
+    /// planner. `fixtureFrame` is an owned test panel lane, never a production
+    /// menu-bar or status-item measurement. The screen identity and frame are
+    /// still taken from the real display so layout freshness and WindowServer
+    /// placement remain exercised.
+    private func fixtureLayoutBounds(on _: NSScreen) -> LayoutBounds? {
+        guard let fixtureFrame, fixtureFrame.width > 0, fixtureFrame.height > 0 else {
+            return nil
+        }
+        let y = fixtureFrame.minY
+        return LayoutBounds(
+            leftInnerEdge: fixtureFrame.minX,
+            rightInnerEdge: fixtureFrame.minX,
+            leftWidth: 0,
+            rightWidth: fixtureFrame.width,
+            innerPadding: 0,
+            y: y
+        )
     }
 
     nonisolated static func layoutBounds(
@@ -1825,6 +1894,9 @@ final class NativeMenuController: NSObject {
     }
 
     private func targetScreen() -> NSScreen? {
+        if let fixtureScreenID {
+            return NSScreen.screens.first { nativeDisplayID(of: $0) == fixtureScreenID }
+        }
         let screens = NSScreen.screens.compactMap(nativeHelperScreen(for:))
         guard let displayId = NativeMenuScreenSelectionPolicy.resolve(
             preference: pillScreen,
@@ -1889,7 +1961,7 @@ final class NativeMenuController: NSObject {
     }
 
     private func configureStableItem() {
-        guard let button = stableItem.button else { return }
+        guard let button = stableItem?.button else { return }
         button.image = NSImage(
             systemSymbolName: "rectangle.stack",
             accessibilityDescription: nil
