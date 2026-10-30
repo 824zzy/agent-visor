@@ -70,7 +70,8 @@ enum NativeOnScreenFrameWitnessError: Error, Equatable {
 final class NativeOnScreenFrameWitness {
     private struct PendingPresentation {
         let revision: String
-        let expectedFingerprint: UInt64
+        let expectedFingerprint: UInt64?
+        let expectedPhaseMarker: NativeRenderedPhaseMarker?
         let sourceEvidenceAtMachTicks: UInt64?
     }
 
@@ -176,13 +177,15 @@ final class NativeOnScreenFrameWitness {
 
     func beginPresentation(
         revision: String,
-        expectedFingerprint: UInt64,
+        expectedFingerprint: UInt64? = nil,
+        expectedPhaseMarker: NativeRenderedPhaseMarker? = nil,
         sourceEvidenceAtMachTicks: UInt64? = nil
     ) {
         guard !revision.isEmpty else { return }
         pendingPresentation = PendingPresentation(
             revision: revision,
             expectedFingerprint: expectedFingerprint,
+            expectedPhaseMarker: expectedPhaseMarker,
             sourceEvidenceAtMachTicks: sourceEvidenceAtMachTicks
         )
     }
@@ -221,7 +224,10 @@ final class NativeOnScreenFrameWitness {
             return
         }
         guard let pendingPresentation else { return }
-        guard frame.fingerprint == pendingPresentation.expectedFingerprint else { return }
+        if let expectedFingerprint = pendingPresentation.expectedFingerprint,
+           frame.fingerprint != expectedFingerprint { return }
+        if let expectedPhaseMarker = pendingPresentation.expectedPhaseMarker,
+           frame.phaseMarker != expectedPhaseMarker { return }
         if let sourceEvidenceAtMachTicks = pendingPresentation.sourceEvidenceAtMachTicks,
            frame.displayTimeMachTicks < sourceEvidenceAtMachTicks {
             return
@@ -255,11 +261,11 @@ private final class NativeOnScreenFrameOutput: NSObject, SCStreamOutput {
         of type: SCStreamOutputType
     ) {
         guard type == .screen,
-              let frame = Self.frame(from: sampleBuffer) else { return }
+              let frame = frame(from: sampleBuffer) else { return }
         receive(frame)
     }
 
-    private static func frame(from sampleBuffer: CMSampleBuffer) -> NativeOnScreenFrameRawFrame? {
+    private func frame(from sampleBuffer: CMSampleBuffer) -> NativeOnScreenFrameRawFrame? {
         guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               let attachments = CMSampleBufferGetSampleAttachmentsArray(
                 sampleBuffer,
@@ -270,7 +276,7 @@ private final class NativeOnScreenFrameOutput: NSObject, SCStreamOutput {
               SCFrameStatus(rawValue: statusRaw) == .complete,
               let displayTime = (attachment[.displayTime] as? NSNumber)?.uint64Value,
               displayTime > 0,
-              let sample = sample(of: imageBuffer) else { return nil }
+              let sample = Self.sample(of: imageBuffer) else { return nil }
         return NativeOnScreenFrameRawFrame(
             fingerprint: sample.fingerprint,
             phaseMarker: sample.phaseMarker,
@@ -279,20 +285,18 @@ private final class NativeOnScreenFrameOutput: NSObject, SCStreamOutput {
         )
     }
 
-    private static func sample(
-        of imageBuffer: CVPixelBuffer
-    ) -> (
+    private static func sample(of imageBuffer: CVPixelBuffer) -> (
         fingerprint: UInt64,
-        phaseMarker: NativeRenderedPhaseMarker?,
-        markerDiagnostics: String
+        phaseMarker: NativeRenderedPhaseMarker?, markerDiagnostics: String
     )? {
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(imageBuffer) else { return nil }
 
         let height = CVPixelBufferGetHeight(imageBuffer)
+        let width = CVPixelBufferGetWidth(imageBuffer)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(imageBuffer)
-        guard height > 0, bytesPerRow > 0 else { return nil }
+        guard width > 0, height > 0, bytesPerRow > 0 else { return nil }
 
         var hash: UInt64 = 1_469_598_103_934_665_603
         var markerCounts = [NativeRenderedPhaseMarker: Int]()
@@ -301,7 +305,9 @@ private final class NativeOnScreenFrameOutput: NSObject, SCStreamOutput {
             hash ^= UInt64(bytes[index])
             hash &*= 1_099_511_628_211
         }
-        let pixelWidth = bytesPerRow / 4
+        // bytesPerRow may include padding; marker coordinates must use the
+        // visible pixel width reported by CoreVideo.
+        let pixelWidth = width
         let markerWidth = pixelWidth
         let markerStartRow = 0
         let markerEndRow = height

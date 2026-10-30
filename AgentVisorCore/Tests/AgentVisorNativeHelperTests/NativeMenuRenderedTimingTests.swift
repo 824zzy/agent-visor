@@ -53,7 +53,9 @@ final class NativeMenuRenderedTimingTests: XCTestCase {
         try await witness.start()
         do {
             try await waitUntil(label: "initial ready frame", timeout: 2) {
-                witness.isPrimed && witness.latestFingerprint != nil
+                witness.isPrimed
+                    && witness.latestFingerprint != nil
+                    && witness.latestPhaseMarker == .ready
             }
         } catch {
             XCTFail(
@@ -81,6 +83,7 @@ final class NativeMenuRenderedTimingTests: XCTestCase {
         )
         try await waitUntil(label: "ready revision repaint", timeout: 2) {
             witness.latestFingerprint != initialReadyFingerprint
+                && witness.latestPhaseMarker == .ready
         }
         let revisedReadyFingerprint = try XCTUnwrap(witness.latestFingerprint)
         XCTAssertEqual(
@@ -104,6 +107,7 @@ final class NativeMenuRenderedTimingTests: XCTestCase {
         )
         try await waitUntil(label: "working phase repaint", timeout: 2) {
             witness.latestFingerprint != revisedReadyFingerprint
+                && witness.latestPhaseMarker == .working
         }
         XCTAssertEqual(
             witness.latestPhaseMarker,

@@ -1,108 +1,129 @@
 #!/usr/bin/env node
 
 // Fixture-only source-to-native bridge for the pill-freshness acceptance test.
-// It deliberately uses the built production server modules: a real Codex
-// rollout parser, SQLite catalog, SessionRepository, menuPresentation, and
-// native-helper serializer. The process/terminal identities are synthetic so
-// no live session or application is inspected or changed.
+// It uses a real Codex catalog, rollout reader, lifecycle watcher,
+// SessionRepository, menuPresentation, and native-helper serializer. All
+// process, database, and terminal identities are synthetic and temporary.
 
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const root = process.argv[2];
-if (!root || !path.isAbsolute(root)) {
+const rootArgument = process.argv[2];
+if (!rootArgument || !path.isAbsolute(rootArgument)) {
   throw new Error("Usage: native-freshness-fixture.mjs /absolute/fixture-root");
 }
+const root = realpathSync(rootArgument);
+const frontend = process.argv[3] ?? "cli";
+if (!new Set(["cli", "desktop"]).has(frontend)) {
+  throw new Error("frontend must be cli or desktop");
+}
+const isDesktop = frontend === "desktop";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const serverDist = path.join(repositoryRoot, "packages", "server", "dist");
-const [{ LiveProviderEnvironment }, { CodexProvider }, { SessionRepository }, { menuPresentation }, { serializeNativeHelperRequest }] = await Promise.all([
+const [
+  { LiveProviderEnvironment },
+  { CodexProvider },
+  { SessionRepository },
+  { menuPresentation },
+  { serializeNativeHelperRequest },
+  { processInstanceToken },
+] = await Promise.all([
   import(pathToFileURL(path.join(serverDist, "providers", "environment.js")).href),
   import(pathToFileURL(path.join(serverDist, "providers", "codex.js")).href),
   import(pathToFileURL(path.join(serverDist, "sessions.js")).href),
   import(pathToFileURL(path.join(serverDist, "menu.js")).href),
   import(pathToFileURL(path.join(serverDist, "native-helper.js")).href),
+  import(pathToFileURL(path.join(serverDist, "providers", "shared.js")).href),
 ]);
 
-const threadID = "11111111-1111-4111-8111-111111111111";
+const threadID = isDesktop
+  ? "22222222-2222-4222-8222-222222222222"
+  : "11111111-1111-4111-8111-111111111111";
 const cwd = path.join(root, "project");
 const codexHome = path.join(root, ".codex");
 const database = path.join(codexHome, "sqlite", "state_5.sqlite");
-const rollout = path.join(codexHome, "sessions", `${threadID}.jsonl`);
+const rollout = path.join(
+  codexHome,
+  "sessions",
+  isDesktop ? `rollout-2026-10-30T13-00-00-${threadID}.jsonl` : `${threadID}.jsonl`,
+);
+const observer = path.join(codexHome, "agent-visor", "cli", "42.json");
 const index = path.join(codexHome, "session_index.jsonl");
-const now = new Date();
-const processStartToken = "fixture-process-start";
-const codexPID = 42;
+let virtualNowMs = Date.now();
+const processStartedAt = new Date(virtualNowMs - 1_000);
+const codexPID = isDesktop ? 44 : 42;
 const ghosttyPID = 43;
+const desktopBackendPID = 45;
+const desktopCommand = "/Applications/Codex.app/Contents/MacOS/Codex";
+const desktopBackendCommand = "/Applications/Codex.app/Contents/Resources/codex";
+const processStartToken = processInstanceToken(codexPID, processStartedAt);
 let activeTurnID;
 
 mkdirSync(path.dirname(database), { recursive: true });
 mkdirSync(path.dirname(rollout), { recursive: true });
+if (!isDesktop) mkdirSync(path.dirname(observer), { recursive: true });
 mkdirSync(cwd, { recursive: true });
 execFileSync("/usr/bin/sqlite3", [database, [
   "create table threads (id text primary key, rollout_path text, cwd text, title text, updated_at integer, archived integer, source text)",
-  `insert into threads values ('${threadID}', '${rollout}', '${cwd}', 'fixture freshness', ${now.valueOf() / 1000}, 0, 'cli')`,
+  `insert into threads values ('${threadID}', '${rollout}', '${cwd}', 'fixture freshness', ${Math.floor(virtualNowMs / 1000)}, 0, '${isDesktop ? "vscode" : "cli"}')`,
 ].join("; ")]);
-writeFileSync(rollout, JSON.stringify({
-  type: "session_meta",
-  timestamp: now.toISOString(),
-  payload: { id: threadID, originator: "codex-tui" },
-}) + "\n");
+
+const isoNow = () => new Date(virtualNowMs).toISOString();
+const appendEvent = (type, payload) => {
+  virtualNowMs += 1;
+  appendFileSync(rollout, JSON.stringify({ type, timestamp: isoNow(), payload }) + "\n");
+};
+// A completed bootstrap turn makes the initial native request a real source
+// panel. Later source revisions keep the catalog title/index unchanged.
+appendEvent("session_meta", { id: threadID, originator: isDesktop ? "Codex Desktop" : "codex-tui" });
+appendEvent("event_msg", { type: "task_complete", turn_id: "bootstrap-turn" });
 writeFileSync(index, "");
+if (!isDesktop) {
+  writeFileSync(observer, JSON.stringify({
+    version: 1,
+    sessionId: threadID,
+    pid: codexPID,
+    tty: "ttys001",
+    cwd,
+    home: codexHome,
+    observedAt: isoNow(),
+    processStartToken,
+    ended: false,
+    sessionFile: rollout,
+  }) + "\n", { mode: 0o600 });
+}
 
 class FixtureEnvironment extends LiveProviderEnvironment {
   constructor() {
-    super(root, { now: () => now });
+    super(root, { now: () => new Date(virtualNowMs) });
   }
 
   async processes() {
+    if (isDesktop) {
+      return [
+        { pid: codexPID, parentPID: 1, processStartToken,
+          command: desktopCommand, arguments: desktopCommand },
+        { pid: desktopBackendPID, parentPID: codexPID,
+          command: desktopBackendCommand, arguments: `${desktopBackendCommand} app-server` },
+      ];
+    }
     return [
-      {
-        pid: codexPID,
-        parentPID: ghosttyPID,
-        processStartToken,
-        tty: "ttys001",
-        command: "/usr/local/bin/codex",
-        arguments: "codex",
-      },
-      {
-        pid: ghosttyPID,
-        parentPID: 1,
-        command: "/Applications/Ghostty.app/Contents/MacOS/ghostty",
-        arguments: "Ghostty",
-      },
+      { pid: codexPID, parentPID: ghosttyPID, processStartToken, tty: "ttys001",
+        command: "/usr/local/bin/codex", arguments: "codex" },
+      { pid: ghosttyPID, parentPID: 1,
+        command: "/Applications/Ghostty.app/Contents/MacOS/ghostty", arguments: "Ghostty" },
     ];
   }
 
-  async cwd(pid) {
-    return pid === codexPID ? cwd : undefined;
-  }
-
-  async processStartedAt(pid) {
-    return pid === codexPID ? new Date(now.valueOf() - 1_000) : undefined;
-  }
-
-  async codexProcessHome(pid) {
-    return pid === codexPID ? codexHome : undefined;
-  }
-
-  async codexCliObservation(pid, home) {
-    return pid === codexPID && home === codexHome ? {
-      version: 1,
-      sessionId: threadID,
-      pid,
-      tty: "ttys001",
-      cwd,
-      home,
-      observedAt: now.toISOString(),
-      processStartToken,
-      ended: false,
-      sessionFile: rollout,
-    } : undefined;
-  }
+  async cwd(pid) { return pid === codexPID || pid === desktopBackendPID ? cwd : undefined; }
+  async processStartedAt(pid) { return pid === codexPID ? processStartedAt : undefined; }
+  async codexProcessHome(pid) { return pid === codexPID ? codexHome : undefined; }
+  async codexDesktopCommand(pid) { return isDesktop && pid === codexPID ? desktopCommand : undefined; }
+  async codexDesktopRollouts(pid) { return isDesktop && pid === codexPID ? [rollout] : []; }
 
   // Prevent the fixture from consulting Herdr, cmux, or any running terminal.
   async herdrCodexSurface() { return undefined; }
@@ -110,66 +131,121 @@ class FixtureEnvironment extends LiveProviderEnvironment {
   async cmuxSurface() { return undefined; }
 }
 
-const repository = new SessionRepository([new CodexProvider(new FixtureEnvironment())]);
+const environment = new FixtureEnvironment();
+const provider = new CodexProvider(environment);
+const repository = new SessionRepository([provider], { now: () => environment.now() });
+const pending = [];
+let emissionIndex = 0;
+let ready = false;
+let stopped = false;
+
+function present(snapshot, correlationId = null, commandPhase = null) {
+  if (emissionIndex > 0xffff) throw new Error("fixture emission index overflow");
+  const presentation = menuPresentation(snapshot, [], Date.now());
+  const pill = presentation.pills.find((candidate) => candidate.id === threadID);
+  const session = snapshot.sessions.find((candidate) => candidate.id === threadID);
+  if (!pill || !session) {
+    throw new Error(`fixture session was not in physical pills: ${JSON.stringify({
+      sessions: snapshot.sessions.map(({ id, section, owner, canOpenOwner }) => ({ id, section, owner, canOpenOwner })),
+      pillIDs: presentation.pills.map(({ id }) => id),
+      navigatorIDs: presentation.navigatorPills.map(({ id }) => id),
+    })}`);
+  }
+  const requestID = correlationId ?? `fixture-emission-${emissionIndex + 1}`;
+  const serialized = serializeNativeHelperRequest("present_pills", {
+    pills: presentation.pills,
+    navigatorPills: presentation.navigatorPills,
+    usageGlances: presentation.usageGlances,
+  }, requestID);
+  return {
+    ok: true,
+    kind: "emission",
+    emissionIndex: emissionIndex++,
+    correlationId,
+    requestID,
+    sessionId: pill.id,
+    phase: pill.phase,
+    commandPhase,
+    // SessionSnapshot intentionally exposes the bounded state revision rather
+    // than transcript file stamps. It is the renderer's exact lifecycle
+    // revision and remains stable across title/index metadata.
+    revision: String(session.stateRevision ?? 0),
+    turnId: session.turnId ?? "",
+    pillPhase: pill.phase,
+    pillTitle: pill.title,
+    payload: serialized.frame.subarray(4).toString("base64"),
+  };
+}
+
+function matchPending(snapshot) {
+  const session = snapshot.sessions.find((candidate) => candidate.id === threadID);
+  if (!session) return undefined;
+  const phase = session.section === "working" ? "working" : session.section === "ready" ? "ready" : undefined;
+  if (!phase) return undefined;
+  // The public SessionSnapshot intentionally does not expose provider turn
+  // IDs. Commands are serialized by the bridge, so FIFO phase matching keeps
+  // the opaque source identity inside the provider while preserving every
+  // watcher emission.
+  const index = pending.findIndex((candidate) => candidate.phase === phase);
+  if (index < 0) return undefined;
+  return pending.splice(index, 1)[0];
+}
+
+const unsubscribe = repository.subscribe((snapshot) => {
+  if (!ready || stopped) return;
+  try {
+    const matched = matchPending(snapshot);
+    process.stdout.write(JSON.stringify(present(snapshot, matched?.correlationId ?? null, matched?.commandPhase ?? null)) + "\n");
+  } catch (error) {
+    process.stdout.write(JSON.stringify({ ok: false, kind: "error",
+      error: error instanceof Error ? error.message : String(error) }) + "\n");
+  }
+});
+
 await repository.refresh();
+const initial = present(repository.current(), null, "initial");
+initial.kind = "ready";
+ready = true;
+process.stdout.write(JSON.stringify(initial) + "\n");
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-for await (const line of input) {
-  if (!line.trim()) continue;
-  let command;
-  try {
-    command = JSON.parse(line);
-    if (!command || typeof command !== "object") throw new Error("command must be an object");
-    const correlationId = boundedString(command.correlationId, "correlationId");
-    const phase = command.phase;
-    const revision = boundedString(command.revision, "revision");
-    if (!["working", "ready"].includes(phase)) throw new Error("phase must be working or ready");
-
-    const eventType = phase === "working" ? "task_started" : "task_complete";
-    if (phase === "working") activeTurnID = revision;
-    const turnID = activeTurnID ?? revision;
-    appendFileSync(rollout, JSON.stringify({
-      type: "event_msg",
-      timestamp: now.toISOString(),
-      payload: { type: eventType, turn_id: turnID },
-    }) + "\n");
-    // The title is fixture-only revision evidence. It is rendered by the same
-    // title/index path as a normal Codex conversation, not painted by Swift.
-    appendFileSync(index, JSON.stringify({ id: threadID, thread_name: `fixture-${phase}-${revision}` }) + "\n");
-
-    const snapshot = await repository.refresh();
-    const presentation = menuPresentation(snapshot, [], now.valueOf());
-    const pill = presentation.pills.find((candidate) => candidate.id === threadID);
-    if (!pill) {
-      throw new Error(`fixture session was not in physical pills: ${JSON.stringify({
-        sessions: snapshot.sessions.map(({ id, section, owner, canOpenOwner }) => ({ id, section, owner, canOpenOwner })),
-        pillIDs: presentation.pills.map(({ id }) => id),
-        navigatorIDs: presentation.navigatorPills.map(({ id }) => id),
-      })}`);
+try {
+  for await (const line of input) {
+    if (stopped || !line.trim()) continue;
+    let command;
+    try {
+      command = JSON.parse(line);
+      if (!command || typeof command !== "object") throw new Error("command must be an object");
+      const correlationId = boundedString(command.correlationId, "correlationId");
+      const commandPhase = boundedString(command.phase, "phase");
+      const revision = boundedString(command.revision, "revision");
+      if (!["working", "progress", "ready"].includes(commandPhase)) {
+        throw new Error("phase must be working, progress, or ready");
+      }
+      if (commandPhase === "working") activeTurnID = `turn-${revision}`;
+      const turnID = activeTurnID ?? `turn-${revision}`;
+      pending.push({ correlationId, commandPhase,
+        phase: commandPhase === "ready" ? "ready" : "working",
+        turnId: commandPhase === "ready" ? (activeTurnID ?? turnID) : turnID });
+      if (commandPhase === "working") {
+        appendEvent("event_msg", { type: "task_started", turn_id: turnID });
+      } else if (commandPhase === "progress") {
+        if (!activeTurnID) throw new Error("progress requires an active turn");
+        appendEvent("event_msg", { type: "agent_reasoning", turn_id: activeTurnID, summary: "fixture progress" });
+      } else {
+        appendEvent("event_msg", { type: "task_complete", turn_id: activeTurnID ?? turnID });
+      }
+    } catch (error) {
+      process.stdout.write(JSON.stringify({ ok: false, kind: "error",
+        correlationId: command && typeof command === "object" && typeof command.correlationId === "string"
+          ? command.correlationId : "unknown",
+        error: error instanceof Error ? error.message : String(error) }) + "\n");
     }
-    const serialized = serializeNativeHelperRequest("present_pills", {
-      pills: presentation.pills,
-      navigatorPills: presentation.navigatorPills,
-      usageGlances: presentation.usageGlances,
-    }, correlationId);
-    process.stdout.write(JSON.stringify({
-      ok: true,
-      correlationId,
-      sessionId: pill.id,
-      phase,
-      revision,
-      pillPhase: pill.phase,
-      pillTitle: pill.title,
-      payload: serialized.frame.subarray(4).toString("base64"),
-    }) + "\n");
-  } catch (error) {
-    process.stdout.write(JSON.stringify({
-      ok: false,
-      correlationId: command && typeof command === "object" && typeof command.correlationId === "string"
-        ? command.correlationId : "unknown",
-      error: error instanceof Error ? error.message : String(error),
-    }) + "\n");
   }
+} finally {
+  stopped = true;
+  unsubscribe();
+  await repository.close();
 }
 
 function boundedString(value, name) {

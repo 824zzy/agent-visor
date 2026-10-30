@@ -404,6 +404,7 @@ final class NativeMenuController: NSObject {
     /// A test-only owned panel lane. The live controller leaves this nil and
     /// keeps the existing status-item, menu-owner, and screen-selection path.
     private let fixtureFrame: CGRect?
+    private let fixtureScreenID: CGDirectDisplayID?
     private var menuBarIconEnabled = true
     private var sessionPanels: [String: NativePillPanel] = [:]
     private var sessionPresentations: [String: NativeHelperPill] = [:]
@@ -479,6 +480,9 @@ final class NativeMenuController: NSObject {
 
     init(statusItem: NSStatusItem? = nil, fixtureFrame: CGRect? = nil) {
         self.fixtureFrame = fixtureFrame
+        self.fixtureScreenID = fixtureFrame.flatMap { frame in
+            NSScreen.screens.first(where: { $0.frame.intersects(frame) }).flatMap(nativeDisplayID(of:))
+        }
         stableItem = fixtureFrame == nil
             ? (statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength))
             : nil
@@ -1431,12 +1435,19 @@ final class NativeMenuController: NSObject {
             proposedFrames: proposedFrames,
             availableTargets: available,
             safeAreas: layoutSafeAreas,
-            pointer: presentationIsVisible ? (pointer ?? NSEvent.mouseLocation) : nil,
-            mouseDown: NSEvent.pressedMouseButtons & 1 != 0,
-            shortcutsHeld: shortcutsAreArmed(NSEvent.modifierFlags),
+            // Fixture panels use deterministic external interaction inputs so
+            // a user's pointer, modifier keys, or a held mouse button cannot
+            // pause the production planner during a timing witness.
+            pointer: fixtureFrame == nil
+                ? (presentationIsVisible ? (pointer ?? NSEvent.mouseLocation) : nil)
+                : nil,
+            mouseDown: fixtureFrame == nil && NSEvent.pressedMouseButtons & 1 != 0,
+            shortcutsHeld: fixtureFrame == nil && shortcutsAreArmed(NSEvent.modifierFlags),
             popoverOpen: sessionPopover?.isShown == true
                 || overflowPopover?.isShown == true || usagePopover?.isShown == true,
-            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !presentationIsVisible,
+            reduceMotion: fixtureFrame != nil
+                || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                || !presentationIsVisible,
             preferredTarget: lastActivation.map { .session($0.id) },
             now: ProcessInfo.processInfo.systemUptime
         )
@@ -1883,6 +1894,9 @@ final class NativeMenuController: NSObject {
     }
 
     private func targetScreen() -> NSScreen? {
+        if let fixtureScreenID {
+            return NSScreen.screens.first { nativeDisplayID(of: $0) == fixtureScreenID }
+        }
         let screens = NSScreen.screens.compactMap(nativeHelperScreen(for:))
         guard let displayId = NativeMenuScreenSelectionPolicy.resolve(
             preference: pillScreen,

@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class NativeOnScreenFrameWitnessTests: XCTestCase {
-    func testReportsOnlyTheOwnedFixtureWindowServerFrameMatchingExpectedPixels() async throws {
+    func testReportsOnlyTheOwnedFixtureWindowServerFrameMatchingExpectedPhase() async throws {
         guard CGPreflightScreenCaptureAccess() else {
             throw XCTSkip("Screen capture access is not already authorized; this test never requests it.")
         }
@@ -30,25 +30,23 @@ final class NativeOnScreenFrameWitnessTests: XCTestCase {
             changed.fulfill()
         }
         try await witness.start()
-        try await waitUntil(timeout: 2) { witness.isPrimed }
+        try await waitUntil(label: "fixture frame primed", witness: witness, timeout: 2) { witness.isPrimed }
 
         let initialOrangeFingerprint = try XCTUnwrap(witness.latestFingerprint)
         view.fillColor = .systemGreen
         view.needsDisplay = true
-        try await waitUntil(timeout: 2) {
+        try await waitUntil(label: "green fixture repaint", witness: witness, timeout: 2) {
             witness.latestFingerprint != initialOrangeFingerprint
         }
-        let expectedGreenFingerprint = try XCTUnwrap(witness.latestFingerprint)
-
         view.fillColor = .systemOrange
         view.needsDisplay = true
-        try await waitUntil(timeout: 2) {
-            witness.latestFingerprint == initialOrangeFingerprint
+        try await waitUntil(label: "orange fixture repaint", witness: witness, timeout: 2) {
+            witness.latestPhaseMarker == .working
         }
         let readySourceEvidenceAt = NativeMachClock.nowTicks()
         witness.beginPresentation(
             revision: "fixture-ready",
-            expectedFingerprint: expectedGreenFingerprint,
+            expectedPhaseMarker: .ready,
             sourceEvidenceAtMachTicks: readySourceEvidenceAt
         )
         view.fillColor = .systemGreen
@@ -62,24 +60,37 @@ final class NativeOnScreenFrameWitnessTests: XCTestCase {
         XCTAssertEqual(value.windowID, CGWindowID(window.windowNumber))
         XCTAssertGreaterThan(value.displayTimeMachTicks, 0)
         XCTAssertNotNil(value.elapsedNanoseconds)
-        XCTAssertEqual(value.fingerprint, expectedGreenFingerprint)
+        XCTAssertEqual(value.phaseMarker, .ready)
         XCTAssertGreaterThanOrEqual(value.displayTimeMachTicks, readySourceEvidenceAt)
     }
 
     private func waitUntil(
+        label: String,
+        witness: NativeOnScreenFrameWitness,
         timeout: TimeInterval,
         condition: @escaping @MainActor () -> Bool
     ) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
-            if Date() >= deadline { throw WitnessTestError.timedOut }
+            if Date() >= deadline {
+                throw WitnessTestError.timedOut(
+                    "\(label) frames=\(witnessFrameDiagnostics(witness))"
+                )
+            }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+    }
+
+    private func witnessFrameDiagnostics(_ witness: NativeOnScreenFrameWitness) -> String {
+        "primed=\(witness.isPrimed) parsed=\(witness.parsedFrameCount) "
+            + "fingerprint=\(String(describing: witness.latestFingerprint)) "
+            + "phase=\(String(describing: witness.latestPhaseMarker)) "
+            + "diagnostics=\(String(describing: witness.latestMarkerDiagnostics))"
     }
 }
 
 private enum WitnessTestError: Error {
-    case timedOut
+    case timedOut(String)
 }
 
 private final class FixtureWindow: NSPanel {

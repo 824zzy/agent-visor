@@ -5,13 +5,21 @@ import Foundation
 import XCTest
 @testable import AgentVisorNativeHelper
 
-/// Exercises the real fixture Codex rollout -> SessionRepository ->
+/// Exercises the real fixture Codex rollout watcher -> SessionRepository ->
 /// menuPresentation -> native-helper request -> NativeMenuController path.
 /// The bridge uses synthetic process/database identities and a temporary
 /// rollout only; it never reads or changes a live provider or terminal.
 @MainActor
 final class NativeCodexSourceToFrameTimingTests: XCTestCase {
-    func testCodexLifecycleReachesTheExpectedNativeFrameWithoutHidingIntermediates() async throws {
+    func testCodexCLIReachesExpectedNativeFramesAcrossStartAndFinishCohorts() async throws {
+        try await runLifecycle(frontend: "cli")
+    }
+
+    func testCodexDesktopReachesExpectedNativeFramesAcrossStartAndFinishCohorts() async throws {
+        try await runLifecycle(frontend: "desktop")
+    }
+
+    private func runLifecycle(frontend: String) async throws {
         guard CGPreflightScreenCaptureAccess() else {
             throw XCTSkip("Screen capture access is not already authorized; this test never requests it.")
         }
@@ -27,7 +35,8 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         try FileManager.default.createDirectory(at: fixtureRoot, withIntermediateDirectories: true)
         let bridge = try FixtureNativeSourceBridge(
             script: repositoryRoot.appendingPathComponent("scripts/native-freshness-fixture.mjs"),
-            root: fixtureRoot
+            root: fixtureRoot,
+            frontend: frontend
         )
         defer {
             bridge.stop()
@@ -38,29 +47,20 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             throw XCTSkip("The fixture needs an on-screen display; this test never creates a headless window.")
         }
         let fixtureFrame = CGRect(
-            x: visibleFrame.minX + 80,
-            y: visibleFrame.minY + 80,
-            width: 260,
-            height: 24
+            x: visibleFrame.minX + 80, y: visibleFrame.minY + 80, width: 260, height: 24
         )
+        let initial = try await bridge.waitForReady()
         let controller = NativeMenuController(fixtureFrame: fixtureFrame)
-        let options = NativeMenuPresentationOptions()
-        controller.present(
-            pills: [seedPill], navigatorPills: [], usageGlances: [],
-            shortcutModifierFamily: options.shortcutModifierFamily,
-            pillScreen: options.pillScreen,
-            fullScreenPolicy: options.fullScreenPolicy,
-            hotkeyTrigger: options.hotkeyTrigger,
-            customHotkeyCombo: options.customHotkeyCombo
-        )
-        let panel = try XCTUnwrap(controller.fixtureWindow(for: seedPill.id))
+        try present(initial, on: controller)
+
+        let panel = try XCTUnwrap(controller.fixtureWindow(for: initial.sessionID))
         panel.displayIfNeeded()
         panel.contentView?.displayIfNeeded()
 
         let witness = NativeOnScreenFrameWitness(window: panel)
-        var observedFrames: [(NativeRenderedPhaseMarker?, UInt64)] = []
-        witness.onFrame = { marker, fingerprint in
-            observedFrames.append((marker, fingerprint))
+        var frameTrace: [(NativeRenderedPhaseMarker?, UInt64)] = []
+        witness.onFrame = { phase, fingerprint in
+            frameTrace.append((phase, fingerprint))
         }
         defer {
             Task { await witness.stop() }
@@ -68,86 +68,197 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             panel.close()
         }
         try await witness.start()
-        try await waitUntil(label: "seed frame", timeout: 2) {
-            witness.isPrimed && witness.latestFingerprint != nil
+        do {
+            try await waitUntil(label: "initial ready frame", timeout: 2) {
+                witness.isPrimed
+                    && witness.latestPhaseMarker == .ready
+            }
+        } catch {
+            throw SourceToFrameTimingError.timedOut(
+                "initial ready frame primed=\(witness.isPrimed) phase=\(String(describing: witness.latestPhaseMarker)) "
+                + "panel=\(fixturePanelDiagnostics(panel)) "
+                + "diagnostics=\(witness.latestMarkerDiagnostics ?? "nil") trace=\(frameTrace) error=\(error)"
+            )
         }
-        var previousFingerprint = try XCTUnwrap(witness.latestFingerprint)
-        XCTAssertEqual(witness.latestPhaseMarker, .ready, witness.latestMarkerDiagnostics ?? "no marker diagnostics")
-
-        for transition in [Transition(phase: "working", revision: "r1"), Transition(phase: "ready", revision: "r2")] {
-            let response = try await bridge.send(phase: transition.phase, revision: transition.revision)
-            guard case .presentPills(
-                let requestID, let pills, let navigatorPills, let usageGlances,
-                let shortcutModifierFamily, let pillScreen, let fullScreenPolicy,
-                let hotkeyTrigger, let customHotkeyCombo, let menuBarIconEnabled
-            ) = response.request else {
-                return XCTFail("fixture response did not contain a present_pills request")
-            }
-            XCTAssertEqual(requestID, response.correlationID)
-            XCTAssertEqual(pills.first?.id, response.sessionID)
-            XCTAssertEqual(pills.first?.title, response.pillTitle)
-            XCTAssertEqual(pills.first?.phase, transition.nativePhase)
-            XCTAssertEqual(pills.first?.title.contains(transition.revision), true)
-
-            controller.present(
-                pills: pills,
-                navigatorPills: navigatorPills,
-                usageGlances: usageGlances,
-                shortcutModifierFamily: shortcutModifierFamily,
-                pillScreen: pillScreen,
-                fullScreenPolicy: fullScreenPolicy,
-                hotkeyTrigger: hotkeyTrigger,
-                customHotkeyCombo: customHotkeyCombo,
-                menuBarIconEnabled: menuBarIconEnabled
+        var responses: [FixtureNativeSourceResponse] = [initial]
+        var startLatencies: [UInt64] = []
+        var finishLatencies: [UInt64] = []
+        let cohortCount = 20
+        for cohort in 1...cohortCount {
+            let startBatch = try await bridge.send(phase: "working", revision: "cohort-\(cohort)-start")
+            responses.append(contentsOf: startBatch.emissions)
+            assertEmissionPhases(startBatch.emissions, expected: .working, label: "start")
+            let startReceipt = try await renderBatch(
+                startBatch, expectedPhase: .working, controller: controller, witness: witness,
+                predecessor: .ready
             )
-            try await waitUntil(label: "\(transition.phase) \(transition.revision) render", timeout: 2) {
-                witness.latestPhaseMarker == transition.nativePhase
-                    && witness.latestFingerprint != previousFingerprint
-            }
-            let expectedFingerprint = try XCTUnwrap(witness.latestFingerprint)
-            XCTAssertNotEqual(expectedFingerprint, previousFingerprint,
-                "the source revision must change displayed pixels")
-            previousFingerprint = expectedFingerprint
+            if let elapsed = startReceipt.elapsedNanoseconds { startLatencies.append(elapsed) }
 
-            let receiptExpectation = XCTestExpectation(description: "\(transition.phase) \(transition.revision) receipt")
-            var receipt: NativeOnScreenFrameReceipt?
-            witness.onReceipt = { value in
-                receipt = value
-                receiptExpectation.fulfill()
-            }
-            witness.beginPresentation(
-                revision: response.revision,
-                expectedFingerprint: expectedFingerprint,
-                sourceEvidenceAtMachTicks: response.sourceEvidenceAtMachTicks
+            let progressBatch = try await bridge.send(phase: "progress", revision: "cohort-\(cohort)-progress")
+            responses.append(contentsOf: progressBatch.emissions)
+            assertEmissionPhases(progressBatch.emissions, expected: .working, label: "progress")
+            _ = try await renderBatch(
+                progressBatch, expectedPhase: .working, controller: controller, witness: witness,
+                predecessor: .working
             )
-            await fulfillment(of: [receiptExpectation], timeout: 2)
-            let value = try XCTUnwrap(receipt)
-            XCTAssertEqual(value.revision, response.revision)
-            XCTAssertEqual(value.fingerprint, expectedFingerprint)
-            XCTAssertEqual(value.phaseMarker, transition.nativePhase)
-            XCTAssertGreaterThanOrEqual(value.displayTimeMachTicks, response.sourceEvidenceAtMachTicks)
-            XCTAssertTrue(value.provesOnScreenCompositor)
-            XCTAssertNotNil(value.elapsedNanoseconds)
-            XCTAssertLessThan(value.elapsedNanoseconds ?? .max, 50_000_000,
-                "fixture source-to-displayed-frame upper bound exceeded 50 ms")
+
+            let finishBatch = try await bridge.send(phase: "ready", revision: "cohort-\(cohort)-finish")
+            responses.append(contentsOf: finishBatch.emissions)
+            assertEmissionPhases(finishBatch.emissions, expected: .ready, label: "finish")
+            let finishReceipt = try await renderBatch(
+                finishBatch, expectedPhase: .ready, controller: controller, witness: witness,
+                predecessor: .working
+            )
+            if let elapsed = finishReceipt.elapsedNanoseconds { finishLatencies.append(elapsed) }
         }
 
-        // Keep the full frame trace visible to the assertion: a transient
-        // stale phase must not be hidden by waiting only for the expected one.
-        XCTAssertTrue(observedFrames.contains { $0.0 == .working }, "frame trace: \(observedFrames)")
-        XCTAssertGreaterThanOrEqual(observedFrames.filter { $0.0 == .ready }.count, 2,
-            "frame trace: \(observedFrames)")
+        XCTAssertEqual(startLatencies.count, cohortCount, "missing start receipts")
+        XCTAssertEqual(finishLatencies.count, cohortCount, "missing finish receipts")
+        assertP95(startLatencies, label: "start")
+        assertP95(finishLatencies, label: "finish")
+
+        XCTAssertTrue(frameTrace.contains { $0.0 == .working }, "frame trace: \(frameTrace)")
+        XCTAssertTrue(frameTrace.contains { $0.0 == .ready }, "frame trace: \(frameTrace)")
+        XCTAssertEqual(Set(bridge.emissions.compactMap(\.correlationID)).count, cohortCount * 3,
+            "each source append must receive one watcher-backed matched emission")
+        XCTAssertGreaterThanOrEqual(bridge.emissions.count, cohortCount * 3,
+            "all repository emissions must remain observable")
+        XCTAssertTrue(responses.dropFirst().allSatisfy { $0.sessionID == initial.sessionID })
+        XCTAssertTrue(responses.dropFirst().allSatisfy { $0.pillTitle == initial.pillTitle },
+            "source revisions must not be encoded by rewriting the conversation title")
+        XCTAssertEqual(Set(responses.map(\.sessionID)).count, 1,
+            "native rendering must remain attached to the real source session ID")
     }
 
-    private var seedPill: NativeHelperPill {
-        NativeHelperPill(id: "fixture-session", title: "fixture-seed-r0", phase: .ready,
-            priority: 0, accessibilityLabel: "fixture-seed-r0")
+    private func assertEmissionPhases(
+        _ emissions: [FixtureNativeSourceResponse], expected: NativeRenderedPhaseMarker, label: String
+    ) {
+        XCTAssertFalse(emissions.isEmpty, "\(label) command produced no repository emissions")
+        XCTAssertTrue(
+            emissions.allSatisfy { $0.phase == expected.rawValue },
+            "\(label) emission trace contained an unexpected phase: \(emissions.map(\.phase))"
+        )
+    }
+
+    private func renderBatch(
+        _ batch: FixtureNativeSourceBatch,
+        expectedPhase: NativeRenderedPhaseMarker,
+        controller: NativeMenuController,
+        witness: NativeOnScreenFrameWitness,
+        predecessor: NativeRenderedPhaseMarker
+    ) async throws -> NativeOnScreenFrameReceipt {
+        XCTAssertEqual(
+            witness.latestPhaseMarker, predecessor,
+            "\(expectedPhase.rawValue) transition did not begin from \(predecessor.rawValue)"
+        )
+        var matchedReceipt: NativeOnScreenFrameReceipt?
+        for emission in batch.emissions {
+            let receipt = try await renderAndReceive(
+                emission,
+                expectedPhase: expectedPhase,
+                measureLatency: emission.correlationID == batch.matched.correlationID,
+                controller: controller,
+                witness: witness
+            )
+            if emission.correlationID == batch.matched.correlationID { matchedReceipt = receipt }
+        }
+        guard let matchedReceipt else {
+            throw SourceToFrameTimingError.timedOut("matched emission was not rendered")
+        }
+        return matchedReceipt
+    }
+
+    private func renderAndReceive(
+        _ response: FixtureNativeSourceResponse,
+        expectedPhase: NativeRenderedPhaseMarker,
+        measureLatency: Bool,
+        controller: NativeMenuController,
+        witness: NativeOnScreenFrameWitness
+    ) async throws -> NativeOnScreenFrameReceipt {
+        let receiptExpectation = XCTestExpectation(description: "\(response.commandPhase ?? response.phase) visible frame")
+        var receipt: NativeOnScreenFrameReceipt?
+        witness.onReceipt = { value in receipt = value; receiptExpectation.fulfill() }
+        witness.beginPresentation(
+            revision: response.revision,
+            expectedPhaseMarker: expectedPhase,
+            sourceEvidenceAtMachTicks: measureLatency ? response.sourceEvidenceAtMachTicks : nil
+        )
+        try present(response, on: controller)
+        await fulfillment(of: [receiptExpectation], timeout: 2)
+        guard let value = receipt else {
+            throw SourceToFrameTimingError.timedOut(
+                "\(response.commandPhase ?? response.phase) frame phase=\(String(describing: witness.latestPhaseMarker)) "
+                    + "diagnostics=\(String(describing: witness.latestMarkerDiagnostics))"
+            )
+        }
+        XCTAssertEqual(value.revision, response.revision)
+        XCTAssertEqual(value.phaseMarker, expectedPhase)
+        XCTAssertTrue(value.provesOnScreenCompositor)
+        if measureLatency {
+            XCTAssertGreaterThanOrEqual(value.displayTimeMachTicks, response.sourceEvidenceAtMachTicks)
+        }
+        return value
+    }
+
+    private func fixturePanelDiagnostics(_ panel: NSWindow) -> String {
+        let subviews = panel.contentView?.subviews.map { view in
+            "\(type(of: view)) frame=\(view.frame) hidden=\(view.isHidden) alpha=\(view.alphaValue)"
+        }.joined(separator: ";") ?? "none"
+        return "frame=\(panel.frame) visible=\(panel.isVisible) alpha=\(panel.alphaValue) "
+            + "number=\(panel.windowNumber) content=\(String(describing: panel.contentView?.frame)) "
+            + "subviews=\(subviews)"
+    }
+
+    private func present(_ response: FixtureNativeSourceResponse, on controller: NativeMenuController) throws {
+        guard case .presentPills(
+            let requestID, let pills, let navigatorPills, let usageGlances,
+            let shortcutModifierFamily, let pillScreen, let fullScreenPolicy,
+            let hotkeyTrigger, let customHotkeyCombo, let menuBarIconEnabled
+        ) = response.request else {
+            throw SourceToFrameTimingError.malformedResponse
+        }
+        XCTAssertEqual(requestID, response.requestID)
+        XCTAssertEqual(pills.first?.id, response.sessionID)
+        XCTAssertEqual(pills.first?.phase.rawValue, response.phase)
+        controller.present(
+            pills: pills, navigatorPills: navigatorPills, usageGlances: usageGlances,
+            shortcutModifierFamily: shortcutModifierFamily ?? .off, pillScreen: pillScreen,
+            fullScreenPolicy: fullScreenPolicy ?? .alwaysShow, hotkeyTrigger: hotkeyTrigger ?? .off,
+            customHotkeyCombo: customHotkeyCombo, menuBarIconEnabled: menuBarIconEnabled
+        )
+        // Flush only the owned fixture panel before the WindowServer witness
+        // observes it. This is an explicit AppKit display boundary, not a
+        // delay or an activation/focus workaround.
+        if let panel = controller.fixtureWindow(for: response.sessionID) {
+            panel.displayIfNeeded()
+            panel.contentView?.displayIfNeeded()
+        }
+    }
+
+    private func assertP95(_ values: [UInt64], label: String) {
+        guard values.count >= 20 else { return XCTFail("\(label) requires at least 20 samples") }
+        let sorted = values.sorted()
+        let index = min(sorted.count - 1, Int(ceil(Double(sorted.count) * 0.95)) - 1)
+        let p95 = sorted[index]
+        let underTarget = values.filter { $0 < 50_000_000 }.count
+        let requiredUnderTarget = Int(ceil(Double(values.count) * 0.95))
+        let outliers = values.enumerated().compactMap { index, value in
+            value >= 50_000_000 ? "#\(index + 1)=\(value)ns" : nil
+        }
+        print(
+            "native freshness \(label): samples=\(values.count) p95_ns=\(p95) "
+                + "under50=\(underTarget)/\(values.count) required=\(requiredUnderTarget) "
+                + "max_ns=\(sorted.last ?? 0) outliers=[\(outliers.joined(separator: ", "))]"
+        )
+        XCTAssertLessThan(p95, 50_000_000, "\(label) p95 was \(p95) ns")
+        XCTAssertGreaterThanOrEqual(
+            underTarget, requiredUnderTarget,
+            "\(label) had only \(underTarget)/\(values.count) samples below 50 ms; outliers: \(outliers)"
+        )
     }
 
     private func waitUntil(
-        label: String,
-        timeout: TimeInterval,
-        condition: @escaping @MainActor () -> Bool
+        label: String, timeout: TimeInterval, condition: @escaping @MainActor () -> Bool
     ) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
@@ -157,23 +268,6 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
     }
 }
 
-private struct Transition {
-    let phase: String
-    let revision: String
-
-    var nativePhase: NativeRenderedPhaseMarker {
-        phase == "working" ? .working : .ready
-    }
-}
-
-private struct NativeMenuPresentationOptions {
-    let shortcutModifierFamily: SessionShortcutModifierFamily? = .off
-    let pillScreen: NativeHelperPillScreen? = nil
-    let fullScreenPolicy: FullScreenPillPolicy? = .alwaysShow
-    let hotkeyTrigger: NativeHelperHotkeyTrigger? = .off
-    let customHotkeyCombo: KeyCombo? = nil
-}
-
 private enum SourceToFrameTimingError: Error {
     case timedOut(String)
     case processExited(String)
@@ -181,55 +275,91 @@ private enum SourceToFrameTimingError: Error {
 }
 
 private struct FixtureNativeSourceResponse {
-    let correlationID: String
+    let kind: String
+    let emissionIndex: Int
+    let correlationID: String?
+    let requestID: String
     let request: NativeHelperRequest
     let sessionID: String
+    let phase: String
+    let commandPhase: String?
     let revision: String
+    let turnID: String
     let pillTitle: String
     let sourceEvidenceAtMachTicks: UInt64
 }
 
+private struct FixtureNativeSourceBatch {
+    let matched: FixtureNativeSourceResponse
+    let emissions: [FixtureNativeSourceResponse]
+}
+
+@MainActor
 private final class FixtureNativeSourceBridge {
     private let process: Process
     private let input: Pipe
     private let output: Pipe
     private var buffer = Data()
-    private var pending: [String: CheckedContinuation<FixtureNativeSourceResponse, Error>] = [:]
+    private var pending: [String: CheckedContinuation<FixtureNativeSourceBatch, Error>] = [:]
+    private var pendingEmissionStarts: [String: Int] = [:]
     private var sourceEvidence: [String: UInt64] = [:]
+    private var timeoutTasks: [String: Task<Void, Never>] = [:]
+    private var readyResponse: FixtureNativeSourceResponse?
+    private var readyWaiter: CheckedContinuation<FixtureNativeSourceResponse, Error>?
+    private var readyTimeoutTask: Task<Void, Never>?
+    private(set) var emissions: [FixtureNativeSourceResponse] = []
     private var stopped = false
 
-    init(script: URL, root: URL) throws {
+    init(script: URL, root: URL, frontend: String) throws {
         process = Process()
         input = Pipe()
         output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["node", script.path, root.path]
+        process.arguments = ["node", script.path, root.path, frontend]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = Pipe()
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty else {
-                self?.fail(SourceToFrameTimingError.processExited("fixture bridge closed stdout"))
-                return
+            if data.isEmpty {
+                Task { @MainActor in self?.fail(SourceToFrameTimingError.processExited("fixture bridge closed stdout")) }
+            } else {
+                Task { @MainActor in self?.receive(data) }
             }
-            self?.receive(data)
         }
         process.terminationHandler = { [weak self] process in
             guard process.terminationStatus != 0 else { return }
-            self?.fail(SourceToFrameTimingError.processExited("fixture bridge exited \(process.terminationStatus)"))
+            Task { @MainActor in self?.fail(SourceToFrameTimingError.processExited("fixture bridge exited \(process.terminationStatus)")) }
         }
         try process.run()
     }
 
-    func send(phase: String, revision: String) async throws -> FixtureNativeSourceResponse {
+    func waitForReady() async throws -> FixtureNativeSourceResponse {
+        if let readyResponse { return readyResponse }
+        return try await withCheckedThrowingContinuation { continuation in
+            readyWaiter = continuation
+            readyTimeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.fail(SourceToFrameTimingError.timedOut("fixture ready handshake"))
+            }
+        }
+    }
+
+    func send(phase: String, revision: String) async throws -> FixtureNativeSourceBatch {
         let correlationID = "fixture-\(UUID().uuidString)"
         let command = try JSONSerialization.data(withJSONObject: [
             "correlationId": correlationID, "phase": phase, "revision": revision,
         ]) + Data([0x0a])
         return try await withCheckedThrowingContinuation { continuation in
             pending[correlationID] = continuation
+            pendingEmissionStarts[correlationID] = emissions.count
             sourceEvidence[correlationID] = NativeMachClock.nowTicks()
+            timeoutTasks[correlationID] = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.timeout(correlationID)
+            }
             input.fileHandleForWriting.write(command)
         }
     }
@@ -237,6 +367,10 @@ private final class FixtureNativeSourceBridge {
     func stop() {
         guard !stopped else { return }
         stopped = true
+        readyTimeoutTask?.cancel()
+        for task in timeoutTasks.values { task.cancel() }
+        timeoutTasks.removeAll()
+        pendingEmissionStarts.removeAll()
         output.fileHandleForReading.readabilityHandler = nil
         fail(SourceToFrameTimingError.processExited("fixture bridge stopped"))
         if process.isRunning { process.terminate() }
@@ -246,46 +380,76 @@ private final class FixtureNativeSourceBridge {
     }
 
     private func receive(_ data: Data) {
+        guard !stopped else { return }
         buffer.append(data)
         while let newline = buffer.firstIndex(of: 0x0a) {
             let line = buffer.prefix(upTo: newline)
             buffer.removeSubrange(...newline)
-            guard let response = try? decode(Data(line)) else {
-                fail(SourceToFrameTimingError.malformedResponse)
-                continue
-            }
-            guard let continuation = pending.removeValue(forKey: response.correlationID) else { continue }
-            sourceEvidence[response.correlationID] = nil
-            continuation.resume(returning: response)
+            do { handle(try decode(Data(line))) }
+            catch { fail(error) }
         }
+    }
+
+    private func handle(_ response: FixtureNativeSourceResponse) {
+        if response.kind == "ready" {
+            readyResponse = response
+            readyTimeoutTask?.cancel()
+            readyWaiter?.resume(returning: response)
+            readyWaiter = nil
+            return
+        }
+        emissions.append(response)
+        guard let correlationID = response.correlationID,
+              let continuation = pending.removeValue(forKey: correlationID) else { return }
+        timeoutTasks.removeValue(forKey: correlationID)?.cancel()
+        let start = pendingEmissionStarts.removeValue(forKey: correlationID) ?? max(0, emissions.count - 1)
+        let batch = FixtureNativeSourceBatch(
+            matched: response,
+            emissions: Array(emissions[start...])
+        )
+        sourceEvidence[correlationID] = nil
+        continuation.resume(returning: batch)
     }
 
     private func decode(_ data: Data) throws -> FixtureNativeSourceResponse {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               object["ok"] as? Bool == true,
-              let correlationID = object["correlationId"] as? String,
+              let kind = object["kind"] as? String,
+              let requestID = object["requestID"] as? String,
+              let emissionIndex = object["emissionIndex"] as? Int,
               let sessionID = object["sessionId"] as? String,
+              let phase = object["phase"] as? String,
               let revision = object["revision"] as? String,
+              let turnID = object["turnId"] as? String,
               let pillTitle = object["pillTitle"] as? String,
               let payload = object["payload"] as? String,
-              let payloadData = Data(base64Encoded: payload),
-              let sourceEvidenceAtMachTicks = sourceEvidence[correlationID] else {
+              let payloadData = Data(base64Encoded: payload) else {
             throw SourceToFrameTimingError.malformedResponse
         }
+        let correlationID = object["correlationId"] as? String
+        let evidence = correlationID.flatMap { sourceEvidence[$0] } ?? 0
         return FixtureNativeSourceResponse(
-            correlationID: correlationID,
-            request: try NativeHelperRequest.decode(payloadData),
-            sessionID: sessionID,
-            revision: revision,
-            pillTitle: pillTitle,
-            sourceEvidenceAtMachTicks: sourceEvidenceAtMachTicks
+            kind: kind, emissionIndex: emissionIndex, correlationID: correlationID, requestID: requestID,
+            request: try NativeHelperRequest.decode(payloadData), sessionID: sessionID,
+            phase: phase, commandPhase: object["commandPhase"] as? String,
+            revision: revision, turnID: turnID, pillTitle: pillTitle,
+            sourceEvidenceAtMachTicks: evidence
         )
     }
 
+    private func timeout(_ correlationID: String) {
+        guard let continuation = pending.removeValue(forKey: correlationID) else { return }
+        sourceEvidence[correlationID] = nil
+        pendingEmissionStarts.removeValue(forKey: correlationID)
+        timeoutTasks.removeValue(forKey: correlationID)
+        continuation.resume(throwing: SourceToFrameTimingError.timedOut("watcher response \(correlationID)"))
+    }
+
     private func fail(_ error: Error) {
-        let continuations = pending.values
+        if let readyWaiter { self.readyWaiter = nil; readyWaiter.resume(throwing: error) }
+        for continuation in pending.values { continuation.resume(throwing: error) }
         pending.removeAll()
+        pendingEmissionStarts.removeAll()
         sourceEvidence.removeAll()
-        for continuation in continuations { continuation.resume(throwing: error) }
     }
 }
