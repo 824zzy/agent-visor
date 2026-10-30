@@ -18,7 +18,7 @@ type Checkpoint = {
   state: CodexTranscriptState;
 };
 
-type CodexTranscriptState = {
+export type CodexTranscriptState = {
   lifecycle?: CodexLifecycle;
   /** Turn progress only; settings, navigation, and unknown records cannot refresh it. */
   activityAt?: string;

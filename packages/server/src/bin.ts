@@ -56,6 +56,7 @@ await runDaemon(async (lifetime) => {
   let refreshing = false;
 
   let sessionControls: NativeSessionControls | undefined;
+  let repository: SessionRepository | undefined;
   let running: Awaited<ReturnType<typeof startServer>> | undefined;
   let refreshTimer: NodeJS.Timeout | undefined;
   let flushNavigationDiagnostics = async () => {};
@@ -72,7 +73,7 @@ await runDaemon(async (lifetime) => {
     stopCodexTurns();
     // A failed or slow close must not prevent closing the helper connection.
     const results = await Promise.allSettled([
-      alfredSocket?.close(), sessionControls?.close(), hookSocket?.close(),
+      repository?.close(), alfredSocket?.close(), sessionControls?.close(), hookSocket?.close(),
       nativeHelper?.close(), running?.close(),
     ]);
     await flushNavigationDiagnostics();
@@ -104,7 +105,7 @@ await runDaemon(async (lifetime) => {
   if (process.env.AGENT_VISOR_LAUNCH_AT_LOGIN) {
     await settings.update({ launchAtLogin: process.env.AGENT_VISOR_LAUNCH_AT_LOGIN === "true" });
   }
-  const repository = new SessionRepository(
+  repository = new SessionRepository(
     liveProviders(
       os.homedir(),
       () => settings.current().observedWindowHours * 60 * 60 * 1_000,
@@ -309,9 +310,11 @@ await runDaemon(async (lifetime) => {
 
   async function refresh(): Promise<void> {
     if (refreshing) return;
+    const currentRepository = repository;
+    if (!currentRepository) return;
     refreshing = true;
     try {
-      await repository.refresh();
+      await currentRepository.refresh();
     } finally {
       refreshing = false;
     }

@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { menuPresentation } from "../menu.js";
-import { SessionRepository } from "../sessions.js";
+import { SessionRepository, type ProviderAdapter, type SessionSnapshot } from "../sessions.js";
 import { CodexProvider } from "./codex.js";
 import { LiveProviderEnvironment, type ProcessRecord } from "./environment.js";
 
@@ -14,37 +15,69 @@ const rollout = "/fixture/.codex/session.jsonl";
 class StatusEnvironment extends LiveProviderEnvironment {
   clock = Date.parse("2026-08-30T21:45:25.000Z");
   content = "";
+  rolloutPath = rollout;
+  readonly historicalContents = new Map<string, string>();
   modifiedAt = this.clock;
   unavailable = false;
   terminal = false;
+  cliBinding = false;
   source?: string;
   title = "Desktop task";
+  private readonly transcriptWatchers = new Map<string, Set<() => void>>();
+  private delayedScan?: {
+    file: string;
+    entered: () => void;
+    gate: Promise<void>;
+    completed: () => void;
+  };
 
   constructor() { super("/fixture"); }
   override now() { return new Date(this.clock); }
   override async processes(): Promise<ProcessRecord[]> {
-    return this.terminal ? [{ pid: 42, parentPID: 1, tty: "ttys001", command: "codex", arguments: "codex" }] : [];
+    return this.terminal ? [
+      { pid: 42, parentPID: 1, tty: "ttys001", command: "codex", arguments: "codex" },
+      { pid: 1, parentPID: 0, command: "/Applications/Ghostty.app/Contents/MacOS/ghostty", arguments: "ghostty" },
+    ] : [];
   }
   override async cwd() { return cwd; }
   override async processStartedAt() { return new Date(0); }
+  override async codexProcessHome() { return "/fixture/.codex"; }
+  override readonly readCodexTuiBinding = async () => {
+    return this.cliBinding ? {
+      sessionIds: [sessionId],
+      origin: "http://127.0.0.1:60119",
+      socketPath: "/fixture/.codex/app-server-control/app-server-control.sock",
+      socketIdentity: "fixture-socket",
+      inventory: { loaded: [sessionId], roots: [{ id: sessionId, path: rollout }] },
+    } : undefined;
+  };
   override async stamp(file: string) {
     if (file === "/fixture/.codex/state_5.sqlite") {
       return { modifiedAt: this.now(), size: 100 };
     }
-    return file === rollout
-      ? { modifiedAt: new Date(this.modifiedAt), size: Buffer.byteLength(this.content) }
-      : undefined;
+    const content = file === this.rolloutPath ? this.content : this.historicalContents.get(file);
+    return content === undefined
+      ? undefined
+      : { modifiedAt: new Date(this.modifiedAt), size: Buffer.byteLength(content) };
   }
   override async read() { return undefined; }
   override async sqlite() {
-    return [{ id: sessionId, cwd, rollout_path: rollout, title: this.title,
+    return [{ id: sessionId, cwd, rollout_path: this.rolloutPath, title: this.title,
       updated_at: this.modifiedAt / 1_000, archived: 0, source: this.source ?? (this.terminal ? "cli" : "vscode") }];
   }
   override async scanLinePrefixes(
     _file: string, prefixBytes: number, visit: (line: string) => void, startAt = 0,
   ) {
     if (this.unavailable) return startAt;
-    const bytes = Buffer.from(this.content);
+    const delayed = this.delayedScan;
+    if (delayed?.file === _file) {
+      this.delayedScan = undefined;
+      delayed.entered();
+      await delayed.gate;
+      delayed.completed();
+    }
+    const content = _file === this.rolloutPath ? this.content : this.historicalContents.get(_file) ?? "";
+    const bytes = Buffer.from(content);
     let offset = startAt;
     for (;;) {
       const end = bytes.indexOf(0x0a, offset);
@@ -52,6 +85,28 @@ class StatusEnvironment extends LiveProviderEnvironment {
       visit(bytes.subarray(offset, Math.min(end, offset + prefixBytes)).toString("utf8"));
       offset = end + 1;
     }
+  }
+  override watchCodexTranscript(file: string, onChange: () => void): () => void {
+    const listeners = this.transcriptWatchers.get(file) ?? new Set<() => void>();
+    listeners.add(onChange);
+    this.transcriptWatchers.set(file, listeners);
+    return () => {
+      listeners.delete(onChange);
+      if (!listeners.size) this.transcriptWatchers.delete(file);
+    };
+  }
+  emitTranscriptChange(file = rollout): void {
+    for (const listener of this.transcriptWatchers.get(file) ?? []) listener();
+  }
+  delayScan(file: string): { entered: Promise<void>; release: () => void; completed: Promise<void> } {
+    let enter!: () => void;
+    let release!: () => void;
+    let complete!: () => void;
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const completed = new Promise<void>((resolve) => { complete = resolve; });
+    this.delayedScan = { file, entered: enter, gate, completed: complete };
+    return { entered, release, completed };
   }
   append(type: string, turnId?: string) {
     this.clock += 1_000;
@@ -80,6 +135,277 @@ function setup() {
 }
 
 describe("Codex desktop lifecycle status", () => {
+  it("publishes a Codex start before an unrelated provider discovery settles", async () => {
+    const environment = new StatusEnvironment();
+    let releaseUnrelated!: () => void;
+    let blockUnrelated = false;
+    const unrelated: ProviderAdapter = {
+      id: "pi",
+      discover: async () => blockUnrelated
+        ? new Promise<[]>((resolve) => { releaseUnrelated = () => resolve([]); })
+        : [],
+    };
+    const repository = new SessionRepository([new CodexProvider(environment), unrelated], {
+      now: () => environment.now(),
+    });
+    environment.append("task_complete", "turn-1");
+    await repository.refresh();
+    const updates: SessionSnapshot[] = [];
+    repository.subscribe((snapshot) => updates.push(snapshot));
+
+    environment.append("task_started", "turn-2");
+    blockUnrelated = true;
+    const stalledRefresh = repository.refresh();
+    environment.emitTranscriptChange();
+
+    await vi.waitFor(() => {
+      expect(repository.current().sessions.find(({ id }) => id === sessionId)?.section).toBe("working");
+    });
+    expect(updates.at(-1)?.sessions.find(({ id }) => id === sessionId)?.section).toBe("working");
+    expect(menuPresentation(repository.current(), [], environment.clock).navigatorPills
+      .find(({ id }) => id === sessionId)?.phase).toBe("working");
+    releaseUnrelated();
+    await stalledRefresh;
+  });
+
+  it("publishes a Codex finish before an unrelated provider discovery settles", async () => {
+    const environment = new StatusEnvironment();
+    let releaseUnrelated!: () => void;
+    let blockUnrelated = false;
+    const unrelated: ProviderAdapter = {
+      id: "pi",
+      discover: async () => blockUnrelated
+        ? new Promise<[]>((resolve) => { releaseUnrelated = () => resolve([]); })
+        : [],
+    };
+    const repository = new SessionRepository([new CodexProvider(environment), unrelated], {
+      now: () => environment.now(),
+    });
+    environment.append("task_started", "turn-1");
+    await repository.refresh();
+    const updates: SessionSnapshot[] = [];
+    repository.subscribe((snapshot) => updates.push(snapshot));
+
+    environment.append("task_complete", "turn-1");
+    blockUnrelated = true;
+    const stalledRefresh = repository.refresh();
+    environment.emitTranscriptChange();
+
+    await vi.waitFor(() => {
+      expect(repository.current().sessions.find(({ id }) => id === sessionId)?.section).toBe("ready");
+    });
+    expect(updates.at(-1)?.sessions.find(({ id }) => id === sessionId)?.section).toBe("ready");
+    expect(menuPresentation(repository.current(), [], environment.clock).navigatorPills
+      .find(({ id }) => id === sessionId)?.phase).toBe("ready");
+    releaseUnrelated();
+    await stalledRefresh;
+  });
+
+  it.each(["desktop", "cli"] as const)("keeps %s lifecycle updates on the shared watcher path", async (source) => {
+    const environment = new StatusEnvironment();
+    environment.terminal = source === "cli";
+    environment.cliBinding = source === "cli";
+    const repository = new SessionRepository([new CodexProvider(environment)], {
+      now: () => environment.now(),
+    });
+    environment.append("task_started", "turn-1");
+    const started = await repository.refresh();
+    expect(started.sessions[0]).toMatchObject({ section: "working", sessionState: { turn: "working" } });
+    environment.response({ type: "message", role: "assistant", content: "interim progress" });
+    environment.emitTranscriptChange();
+    await vi.waitFor(() => {
+      expect(repository.current().sessions[0]?.section).toBe("working");
+    });
+    environment.append("task_complete", "turn-1");
+    environment.emitTranscriptChange();
+    await vi.waitFor(() => {
+      expect(repository.current().sessions[0]?.section).toBe("ready");
+    });
+    expect(repository.current().sessions[0]?.sessionState?.turn).toBe("ready");
+  });
+
+  it("does not publish a late lifecycle read after the Codex rollout is replaced", async () => {
+    const environment = new StatusEnvironment();
+    const repository = new SessionRepository([new CodexProvider(environment)], {
+      now: () => environment.now(),
+    });
+    environment.append("task_started", "old-turn");
+    await repository.refresh();
+
+    const oldFile = environment.rolloutPath;
+    environment.append("task_complete", "old-turn");
+    environment.historicalContents.set(oldFile, environment.content);
+    const delayed = environment.delayScan(oldFile);
+    environment.emitTranscriptChange(oldFile);
+    await delayed.entered;
+
+    environment.rolloutPath = "/fixture/.codex/replaced.jsonl";
+    environment.content = JSON.stringify({ type: "event_msg", timestamp: environment.now().toISOString(),
+      payload: { type: "task_started", turn_id: "new-turn" } }) + "\n";
+    environment.modifiedAt = environment.clock;
+    await repository.refresh();
+
+    delayed.release();
+    await delayed.completed;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(repository.current().sessions[0]).toMatchObject({
+      section: "working", sessionState: { turn: "working" },
+    });
+  });
+
+  it("coalesces transcript invalidations while a lifecycle read is in flight", async () => {
+    const environment = new StatusEnvironment();
+    const provider = new CodexProvider(environment);
+    const updates: DiscoveredProviderSession[] = [];
+    provider.subscribeLifecycle((session) => updates.push(session));
+    environment.append("task_started", "turn-1");
+    await provider.discover();
+
+    environment.append("task_complete", "turn-1");
+    environment.emitTranscriptChange();
+    environment.emitTranscriptChange();
+    environment.emitTranscriptChange();
+
+    await vi.waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({
+      section: "ready", turnState: "ready",
+    });
+  });
+
+  it("publishes the latest Codex progress activity time while a turn remains Working", async () => {
+    const environment = new StatusEnvironment();
+    const repository = new SessionRepository([new CodexProvider(environment)], {
+      now: () => environment.now(),
+    });
+    environment.append("task_started", "turn-progress");
+    await repository.refresh();
+    environment.response({ type: "message", role: "assistant", content: "interim progress" });
+    const activityAt = environment.now().toISOString();
+    environment.emitTranscriptChange();
+
+    await vi.waitFor(() => {
+      expect(repository.current().sessions[0]).toMatchObject({
+        section: "working", sessionState: { turn: "working" }, updatedAt: activityAt,
+      });
+    });
+  });
+
+  it("keeps real Codex append-to-snapshot start and finish p95 below 50ms", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "codex-watch-timing-"));
+    const codex = path.join(directory, ".codex");
+    const file = path.join(codex, "rollout.jsonl");
+    let clock = Date.parse("2026-10-30T20:00:00.000Z");
+    const record = (type: string, turnId: string) => {
+      clock += 1;
+      return JSON.stringify({ type: "event_msg", timestamp: new Date(clock).toISOString(),
+        payload: { type, turn_id: turnId } }) + "\n";
+    };
+    const waitForPhase = (phase: "working" | "ready", startedAt: number): Promise<number> => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        unsubscribe();
+        reject(new Error(`Codex ${phase} publication timed out`));
+      }, 2_000);
+      const unsubscribe = repository.subscribe((snapshot) => {
+        if (snapshot.sessions[0]?.section !== phase) return;
+        clearTimeout(timeout);
+        unsubscribe();
+        resolve(performance.now() - startedAt);
+      });
+    });
+    mkdirSync(codex, { recursive: true });
+    writeFileSync(path.join(codex, "state_5.sqlite"), "fixture");
+    writeFileSync(file, record("task_complete", "turn-0"));
+    const environment = new LiveProviderEnvironment(directory, { now: () => new Date(clock) });
+    environment.processes = async () => [];
+    environment.sqlite = async () => [{ id: sessionId, cwd, rollout_path: file, title: "Timing",
+      updated_at: clock / 1_000, archived: 0, source: "vscode" }];
+    const repository = new SessionRepository([new CodexProvider(environment)], { now: () => new Date(clock) });
+    const starts: number[] = [];
+    const finishes: number[] = [];
+    try {
+      expect((await repository.refresh()).sessions[0]?.section).toBe("ready");
+      for (let sample = 1; sample <= 20; sample += 1) {
+        const turnId = `timing-${sample}`;
+        const startAt = performance.now();
+        const start = waitForPhase("working", startAt);
+        appendFileSync(file, record("task_started", turnId));
+        starts.push(await start);
+        const finishAt = performance.now();
+        const finish = waitForPhase("ready", finishAt);
+        appendFileSync(file, record("task_complete", turnId));
+        finishes.push(await finish);
+      }
+      const percentile95 = (values: number[]) => values.slice().sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1]!;
+      process.stderr.write(`[codex timing] starts n=${starts.length} samples=${starts.map((value) => value.toFixed(2)).join(",")} p95=${percentile95(starts).toFixed(2)}ms\n`);
+      process.stderr.write(`[codex timing] finishes n=${finishes.length} samples=${finishes.map((value) => value.toFixed(2)).join(",")} p95=${percentile95(finishes).toFixed(2)}ms\n`);
+      expect(percentile95(starts), `start samples=${starts.map((value) => value.toFixed(2)).join(",")}`).toBeLessThan(50);
+      expect(percentile95(finishes), `finish samples=${finishes.map((value) => value.toFixed(2)).join(",")}`).toBeLessThan(50);
+    } finally {
+      await repository.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("observes a real rollout append through the Codex watcher into pill output", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "codex-live-watch-"));
+    const codex = path.join(directory, ".codex");
+    const file = path.join(codex, "rollout.jsonl");
+    const clock = new Date("2026-10-30T20:00:00.000Z");
+    const record = (type: string, turnId: string) => JSON.stringify({
+      type: "event_msg", timestamp: clock.toISOString(), payload: { type, turn_id: turnId },
+    }) + "\n";
+    mkdirSync(codex, { recursive: true });
+    writeFileSync(path.join(codex, "state_5.sqlite"), "fixture");
+    writeFileSync(file, record("task_started", "real-watch-turn"));
+    const environment = new LiveProviderEnvironment(directory, { now: () => clock });
+    environment.processes = async () => [];
+    environment.sqlite = async () => [{ id: sessionId, cwd, rollout_path: file, title: "Real watch",
+      updated_at: clock.valueOf() / 1_000, archived: 0, source: "vscode" }];
+    const repository = new SessionRepository([new CodexProvider(environment)], { now: () => clock });
+    try {
+      expect((await repository.refresh()).sessions[0]?.section).toBe("working");
+      writeFileSync(file, record("task_started", "real-watch-turn") + record("task_complete", "real-watch-turn"));
+      await vi.waitFor(() => {
+        expect(repository.current().sessions[0]?.section).toBe("ready");
+      }, { timeout: 2_000 });
+      expect(menuPresentation(repository.current(), [], clock.valueOf()).navigatorPills
+        .find(({ id }) => id === sessionId)?.phase).toBe("ready");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rebinds the Codex watcher after its rollout directory is replaced", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "codex-watch-rebind-"));
+    const codex = path.join(directory, ".codex");
+    const file = path.join(codex, "rollout.jsonl");
+    const clock = new Date("2026-10-30T20:00:00.000Z");
+    const record = (type: string, turnId: string) => JSON.stringify({
+      type: "event_msg", timestamp: clock.toISOString(), payload: { type, turn_id: turnId },
+    }) + "\n";
+    mkdirSync(codex, { recursive: true });
+    writeFileSync(path.join(codex, "state_5.sqlite"), "fixture");
+    writeFileSync(file, record("task_started", "rebind-turn"));
+    const environment = new LiveProviderEnvironment(directory, { now: () => clock });
+    environment.processes = async () => [];
+    environment.sqlite = async () => [{ id: sessionId, cwd, rollout_path: file, title: "Rebind watch",
+      updated_at: clock.valueOf() / 1_000, archived: 0, source: "vscode" }];
+    const repository = new SessionRepository([new CodexProvider(environment)], { now: () => clock });
+    try {
+      expect((await repository.refresh()).sessions[0]?.section).toBe("working");
+      rmSync(codex, { recursive: true, force: true });
+      mkdirSync(codex, { recursive: true });
+      writeFileSync(path.join(codex, "state_5.sqlite"), "fixture");
+      writeFileSync(file, record("task_started", "rebind-turn") + record("task_complete", "rebind-turn"));
+      await vi.waitFor(() => {
+        expect(repository.current().sessions[0]?.section).toBe("ready");
+      }, { timeout: 2_000 });
+      expect(menuPresentation(repository.current(), [], clock.valueOf()).navigatorPills[0]?.phase).toBe("ready");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("does not silently open Desktop for a CLI-origin conversation without a verified frontend binding", async () => {
     const { environment, repository } = setup();
     environment.content = metadata("codex-tui");
