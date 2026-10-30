@@ -4441,19 +4441,34 @@ function mergeCodexLifecycleEvidence(
   if (incomingAt === currentAt) {
     const currentTurnId = currentLifecycle?.turnId;
     const incomingTurnId = incoming.codexLifecycle.turnId;
-    // A terminal boundary is monotonic for one turn. Conversely, a Ready
-    // record from another turn cannot finish the currently observed turn.
-    // Equal timestamps without a shared turn identity are ambiguous; retain
-    // the current terminal state rather than reviving stale work.
-    if (currentLifecycle?.phase === "ready" && incoming.codexLifecycle.phase === "working"
-      && (!currentTurnId || !incomingTurnId || currentTurnId === incomingTurnId)) return current;
-    if (currentLifecycle?.phase === "working" && incoming.codexLifecycle.phase === "ready"
-      && currentTurnId && incomingTurnId && currentTurnId !== incomingTurnId) return current;
     const incomingActivityAt = Date.parse(incoming.updatedAt);
     const currentActivityAt = Date.parse(current.updatedAt);
+    // A terminal boundary is monotonic for one turn. Conversely, a Ready
+    // record from another turn cannot finish the currently observed turn.
+    // Equal timestamps without a shared turn identity are ambiguous. Keep a
+    // working turn until a terminal record has strictly newer activity, but
+    // never revive a completed turn with stale Working evidence.
+    if (currentLifecycle?.phase === "ready" && incoming.codexLifecycle.phase === "working"
+      && (!currentTurnId || !incomingTurnId || currentTurnId === incomingTurnId)) return current;
+    if (currentLifecycle?.phase === "working" && incoming.codexLifecycle.phase === "ready") {
+      if (currentTurnId && incomingTurnId && currentTurnId === incomingTurnId) {
+        // The parser preserves the active turn ID on an id-less terminal row;
+        // an explicit same-turn completion is therefore safe to accept.
+      } else if (currentTurnId && incomingTurnId && currentTurnId !== incomingTurnId) {
+        return current;
+      } else if (!Number.isFinite(incomingActivityAt) || !Number.isFinite(currentActivityAt)
+        || incomingActivityAt <= currentActivityAt) {
+        return current;
+      }
+    }
+    // A same-time Working record with a different identity is a newer turn,
+    // not a duplicate progress update. Preserve it for its later completion.
+    const isNewWorkingTurn = currentLifecycle?.phase === "working"
+      && incoming.codexLifecycle.phase === "working"
+      && currentTurnId && incomingTurnId && currentTurnId !== incomingTurnId;
     if (Number.isFinite(incomingActivityAt) && Number.isFinite(currentActivityAt)
       && incomingActivityAt < currentActivityAt) return current;
-    if (incoming.section === current.section
+    if (!isNewWorkingTurn && incoming.section === current.section
       && incoming.turnState === current.turnState
       && (!Number.isFinite(incomingActivityAt) || !Number.isFinite(currentActivityAt)
         || incomingActivityAt <= currentActivityAt)) return current;
