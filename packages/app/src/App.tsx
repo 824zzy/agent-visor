@@ -336,6 +336,12 @@ function SessionBrowser({
                   delete next[session.id];
                   return next;
                 });
+              } else if (result.state === "unavailable") {
+                setResumeStates((current) => {
+                  const next = { ...current };
+                  delete next[session.id];
+                  return next;
+                });
               } else {
                 setResumeStates((current) => ({
                   ...current,

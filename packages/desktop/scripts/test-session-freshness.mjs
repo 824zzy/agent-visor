@@ -113,9 +113,10 @@ try {
   await waitFor(`document.querySelector('[aria-label^="Expired completion, Ready,"]')`);
   assert(await evaluate(`document.getElementById('session-row-Expired%20completion').textContent.includes('Ready')`),
     "an aged Ready completion keeps its Ready row text in History placement");
-  await waitFor(`document.querySelector('[aria-label^="Closed terminal, Closed,"]')`);
-  await waitFor(`document.querySelector('[aria-label^="Unverified state, Status unavailable,"]')`);
-  await waitFor(`document.querySelector('[aria-label^="Historical record, Historical,"]')`);
+  assert(await evaluate(`!document.querySelector('[aria-label^="Closed terminal,"]')
+    && !document.querySelector('[aria-label^="Unverified state,"]')
+    && !document.querySelector('[aria-label^="Historical record,"]')`),
+    "historical rows without an owner, Chat, Resume, or current request stay hidden");
   const renderedStatuses = await evaluate(`(() => {
     ${statusDotProbe}
     const read = (id) => {
@@ -131,9 +132,6 @@ try {
       ready: read('session-row-Expired%20completion'),
       working: read('session-row-Working%2029'),
       needsYou: read('session-row-Pending%20approval'),
-      closed: read('session-row-Closed%20terminal'),
-      unavailable: read('session-row-Unverified%20state'),
-      historical: read('session-row-Historical%20record'),
     };
   })()`);
   const green = ["rgb(47, 125, 32)", "rgb(166, 227, 161)"];
@@ -146,10 +144,6 @@ try {
   assert(orange.includes(renderedStatuses.working.color), `working stays orange (${renderedStatuses.working.color})`);
   assert(renderedStatuses.needsYou.label?.startsWith("Pending approval, Needs you,"), "pending status is accessible");
   assert(yellow.includes(renderedStatuses.needsYou.color), `pending stays yellow (${renderedStatuses.needsYou.color})`);
-  for (const [key, label] of [["closed", "Closed"], ["unavailable", "Status unavailable"], ["historical", "Historical"]]) {
-    assert(renderedStatuses[key].label?.includes(`, ${label},`), `${key} status is accessible`);
-    assert(neutral.includes(renderedStatuses[key].color), `${key} stays neutral (${renderedStatuses[key].color})`);
-  }
   await waitFor(`document.querySelector('[aria-label^="Expiring completion, Ready,"]')`);
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
   await waitUntil(() => ownerActions.length === 1);

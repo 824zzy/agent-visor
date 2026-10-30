@@ -197,8 +197,8 @@ The rules in this section define the target behavior. The Electron migration
 currently provides a bounded subset; its parity status and implementation
 order are tracked in [Chat feature parity](chat-feature-parity.md).
 
-- A normal Sessions-browser row click and Return open the canonical owner. If that destination is unavailable, activation safely falls back to Chat when renderable.
-- Shift-Return opens Agent Visor Chat when renderable. If Chat is unavailable, it falls back to the owner.
+- On an independently eligible visible Sessions-browser row, click and Return open the canonical owner. If that destination disappears after rendering, activation may safely fall back to Chat when renderable; this fallback never grants visibility to a hidden row or starts a cold Resume.
+- Shift-Return opens Agent Visor Chat when renderable for an independently eligible visible row or the verified current-request exception. If Chat is unavailable, it falls back to the owner only for that already-visible eligible row.
 - The row names its primary owner destination as `Open in <owner>` with an external-open symbol. It does not repeat the owner as a metadata chip.
 - `Open Chat` remains an always-visible, visually secondary trailing action when both destinations are supported. Its hit target, hover, and selection surface stay separate from the primary row target.
 - Chat replaces the browser content inside the same main window; it is not a modal sheet, popover, or permanent split pane.

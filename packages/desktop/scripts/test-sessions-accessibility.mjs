@@ -93,6 +93,7 @@ const sessions = [
     section: "history",
     presence: { state: "unknown", evidence: "unavailable", observedAt: new Date(now).toISOString() },
     sessionState: { conversation: "unknown", turn: "ready", route: "unavailable" },
+    resumeState: "uncertain",
     updatedAt: new Date(now - 31 * 60_000).toISOString(),
     canOpenOwner: false,
     canEnterChat: true,
@@ -113,6 +114,9 @@ async function run() {
   const expectedReadyNames = Array.from({ length: baseSessionCount }, (_, index) => index)
     .filter((index) => index % 4 === 1)
     .map((index) => `Agent session ${index}`);
+  const expectedVisibleChatCount = sessions.slice(0, baseSessionCount)
+    .filter(({ canEnterChat }) => canEnterChat).length + 2;
+  const expectedSearchCount = baseSessionCount + 2;
   let snapshot = { type: "session_snapshot", revision: 1, sessions };
   const subscribers = new Set();
   let focusActions = 0;
@@ -152,6 +156,28 @@ async function run() {
       for (const subscriber of subscribers) subscriber(snapshot);
       return undefined;
     },
+    resumeSession: async (sessionId) => {
+      if (sessionId !== "eligible-resume") {
+        return { state: "unavailable", sessionId, reason: "Closed terminal resume is unavailable." };
+      }
+      snapshot = {
+        ...snapshot,
+        revision: snapshot.revision + 1,
+        sessions: snapshot.sessions.map((session) => session.id === sessionId
+          ? {
+            ...session,
+            resumeState: "unavailable",
+            resumeReason: "Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.",
+          }
+          : session),
+      };
+      for (const subscriber of subscribers) subscriber(snapshot);
+      return {
+        state: "unavailable",
+        sessionId,
+        reason: "Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.",
+      };
+    },
   };
   const server = await startServer({ port: 0, token, source });
   let ownerActions = 0;
@@ -175,12 +201,10 @@ async function run() {
   await window.loadFile(path.resolve(directory, "../../app/dist/index.html"));
   await waitFor(window, `document.querySelectorAll('[aria-label*="Open in"]').length >= ${baseSessionCount}`);
   const savedNoActionRow = await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label^="Saved Pi no action,"]')?.getAttribute('aria-label')`,
+    `Boolean(document.querySelector('[aria-label^="Saved Pi no action,"]'))`,
   );
-  assert(savedNoActionRow !== undefined
-    && !savedNoActionRow.includes("Open Chat")
-    && !savedNoActionRow.includes("Open in"),
-  "Saved rows without supported actions do not advertise a disabled Chat or owner route");
+  assert(!savedNoActionRow,
+    "Saved rows without supported actions stay hidden instead of advertising a disabled Chat or owner route");
   await waitFor(window, `Boolean(document.querySelector('[aria-label="Load more Saved"]'))`);
   assert(!await window.webContents.executeJavaScript(
     `Boolean(document.querySelector('[aria-label="Load more History"]'))`,
@@ -259,7 +283,8 @@ async function run() {
     };
   })()`);
   assert(frames.primaryCount === baseSessionCount + 1, "all owner-routed rows expose their primary action");
-  assert(frames.chatCount === baseSessionCount + 1, "all Chat-capable rows, including Chat-only Saved rows, expose a fixed Chat action");
+  assert(frames.chatCount === expectedVisibleChatCount,
+    `only visible Chat-capable rows expose the fixed Chat action (${frames.chatCount} rendered, ${expectedVisibleChatCount} expected)`);
   assert(new Set(frames.ownerPrimaryWidths).size === 1, "ordinary owner rows keep one fixed frame");
   assert(new Set(frames.chatLefts).size === 1, "Chat actions keep one aligned column");
   assert(frames.moreLefts.length === 0, "rows without secondary actions reserve an empty More slot");
@@ -267,15 +292,21 @@ async function run() {
   assert(!await window.webContents.executeJavaScript(
     `Boolean(document.querySelector('[aria-hidden="true"][tabindex="0"]'))`,
   ), "the source slot has no hidden focusable duplicate control");
-  assert(await window.webContents.executeJavaScript(`(() => {
-    const row = document.querySelector('[aria-label^="Saved Pi no action,"]')?.closest('[id^="session-row-"]');
-    return Boolean(row) && !row.querySelector('[aria-label*="Open in"], [aria-label^="Retry detection"], [aria-label^="Resume"]');
-  })()`), "a blank source slot has no invisible action control");
-  assert(await window.webContents.executeJavaScript(`(() => {
+  assert(!await window.webContents.executeJavaScript(
+    `Boolean(document.querySelector('[aria-label^="Saved Pi no action,"]'))`,
+  ), "unsupported Saved rows do not consume a result slot or leave a hidden action control");
+  const retryLayout = await window.webContents.executeJavaScript(`(() => {
     const retry = document.querySelector('[aria-label^="Retry detection for Agent retryable"]');
-    const chat = retry?.closest('[id^="session-row-"]')?.querySelector('[aria-label^="Read chat for"]');
-    return Boolean(retry && chat) && retry.getBoundingClientRect().right <= chat.getBoundingClientRect().left;
-  })()`), "Retry detection occupies the source slot before fixed Chat");
+    const chat = retry?.closest('[id^="session-row-"]')?.querySelector('[aria-label^="Read chat for"], [aria-label^="Open Chat for"]');
+    return {
+      retry: retry?.getAttribute('aria-label'),
+      chat: chat?.getAttribute('aria-label'),
+      separated: Boolean(retry && chat)
+        && retry.getBoundingClientRect().right <= chat.getBoundingClientRect().left,
+    };
+  })()`);
+  assert(retryLayout.separated,
+    `Retry detection occupies the source slot before fixed Chat (${JSON.stringify(retryLayout)})`);
   assert(await window.webContents.executeJavaScript(`(() => {
     const row = document.querySelector('[aria-label^="Agent session 3,"]')?.closest('[id^="session-row-"]');
     const retry = row?.querySelector('[aria-label^="Retry detection for Agent session 3"]');
@@ -308,8 +339,8 @@ async function run() {
   const savedChatButton = await window.webContents.executeJavaScript(
     `document.querySelector('[aria-label^="Read chat for Saved Pi read-only Chat"]')?.getAttribute('aria-label')`,
   );
-  assert(savedChatButton?.includes("Read chat") === true && savedChatRow?.includes("Saved") === true,
-    "ownerless Saved catalog rows expose Read chat without Retry");
+  assert(savedChatButton === undefined && savedChatRow === undefined,
+    "ownerless Saved catalog rows without a supported action stay hidden");
   assert(!await window.webContents.executeJavaScript(
     `Boolean(document.querySelector('[aria-label^="Retry detection for Saved Pi"]'))`,
   ), "Saved catalog rows do not expose detection Retry");
@@ -329,10 +360,14 @@ async function run() {
   await waitFor(window, `document.querySelector(${JSON.stringify(retryRow)})?.getAttribute('aria-label').includes(', Ready,')`);
   const recoveredRetry = await window.webContents.executeJavaScript(`(() => {
     const element = document.querySelector(${JSON.stringify(retryRow)});
-    return { sameRow: Boolean(document.getElementById('session-row-unavailable-retry')), label: element?.getAttribute('aria-label') };
+    return {
+      sameRow: Boolean(document.getElementById('session-row-unavailable-retry')),
+      label: element?.getAttribute('aria-label'),
+      retry: Boolean(document.querySelector(${JSON.stringify(retrySourceAction)})),
+    };
   })()`);
-  assert(recoveredRetry.sameRow && recoveredRetry.label?.includes(", Ready,"),
-    "Retry detection recovers the exact unavailable session identity");
+  assert(recoveredRetry.sameRow && recoveredRetry.label?.includes(", Ready,") && !recoveredRetry.retry,
+    `Retry detection recovers the exact unavailable session identity without changing its row identity (${JSON.stringify(recoveredRetry)})`);
   assert(focusActions === 0 && acknowledgements === 0,
     "detection retry never focuses or acknowledges the recovered session");
 
@@ -367,7 +402,7 @@ async function run() {
     setter.call(input, 'Agent');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="${sessions.length} search results"]'))`);
+  await waitFor(window, `Boolean(document.querySelector('[aria-label="${expectedSearchCount} search results"]'))`);
   await window.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`);
   await new Promise((resolve) => setTimeout(resolve, 100));
   const before = await window.webContents.executeJavaScript(`(() => {
@@ -524,54 +559,47 @@ async function run() {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  const restingResume = await window.webContents.executeJavaScript(`(() => ({
+  const hiddenUnsupportedResume = await window.webContents.executeJavaScript(`(() => ({
+    row: Boolean(document.querySelector('[aria-label^="Agent unavailable resume,"]')),
     reasonVisible: document.body.textContent.includes('Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.'),
     more: Boolean(document.querySelector('[aria-label="More actions for Agent unavailable resume"]')),
-    rowHeight: document.querySelector('[aria-label^="Agent unavailable resume,"]')?.getBoundingClientRect().height,
   }))()`);
-  assert(!restingResume.reasonVisible && restingResume.more, "known unsupported resume stays out of the resting row but advertises More");
+  assert(!hiddenUnsupportedResume.row && !hiddenUnsupportedResume.reasonVisible && !hiddenUnsupportedResume.more,
+    "unsupported Resume explanations stay hidden until a supported action exists");
+
+  snapshot = {
+    ...snapshot,
+    revision: snapshot.revision + 1,
+    sessions: [{
+      ...sessions[0],
+      id: "eligible-resume",
+      title: "Agent eligible resume",
+      source: "Claude Code",
+      owner: "Herdr",
+      section: "history",
+      presence: { state: "closed", evidence: "authoritative_inventory", observedAt: new Date(now).toISOString() },
+      sessionState: { conversation: "archived", turn: "unknown", route: "unavailable" },
+      subtitle: "Closed terminal conversation",
+      lifecycleStatus: "closed",
+      canOpenOwner: false,
+      canEnterChat: true,
+      canRemoveHistory: true,
+      resumeState: "eligible",
+    }],
+  };
+  for (const subscriber of subscribers) subscriber(snapshot);
+  await waitFor(window, `Boolean(document.querySelector('[aria-label^="Agent eligible resume,"]'))`);
+  await waitFor(window, `Boolean(document.querySelector('[aria-label="Resume Agent eligible resume in Ghostty"]'))`);
   await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label="More actions for Agent unavailable resume"]')?.click()`,
+    `document.querySelector('[aria-label="Resume Agent eligible resume in Ghostty"]')?.click()`,
   );
-  await waitFor(window, `document.body.textContent.includes('Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.')`);
-  const resumeMenu = await window.webContents.executeJavaScript(`(() => {
-    const menu = document.querySelector('[aria-label="More actions for Agent unavailable resume"] + [role="menu"]')
-      || document.querySelector('[aria-label="More actions for Agent unavailable resume"]')?.parentElement.querySelector('[role="menu"]');
-    const reason = [...(menu?.querySelectorAll('*') ?? [])].find(element => !element.children.length
-      && element.textContent === 'Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.');
-    const remove = menu?.querySelector('[aria-label="Remove Agent unavailable resume from Agent Visor"]');
-    const textStyle = reason ? getComputedStyle(reason) : undefined;
-    return {
-      menu: Boolean(menu),
-      reason: Boolean(reason),
-      heading: menu?.textContent.includes('Automatic resume unavailable') === true,
-      completeText: Boolean(reason && textStyle
-        && reason.scrollHeight <= reason.clientHeight + 1
-        && reason.scrollWidth <= reason.clientWidth + 1
-        && textStyle.textOverflow !== 'ellipsis'
-        && (!textStyle.webkitLineClamp || textStyle.webkitLineClamp === 'none')),
-      removalInMenu: Boolean(remove && menu?.contains(remove)),
-      horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
-    };
-  })()`);
-  assert(resumeMenu.menu && resumeMenu.reason && resumeMenu.heading,
-    "More exposes one neutral unsupported-resume explanation on demand");
-  assert(resumeMenu.completeText && !resumeMenu.horizontalOverflow,
-    "the entire resume reason remains visible without horizontal overflow");
-  assert(resumeMenu.removalInMenu, "eligible removal is grouped into More without deleting source history");
-  await window.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  await waitFor(window, `!document.querySelector('[role="menu"]')`);
-  await window.webContents.executeJavaScript(`(() => {
-    const button = document.querySelector('[aria-label="More actions for Agent unavailable resume"]');
-    button?.focus();
-    button?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  })()`);
-  await waitFor(window, `Boolean(document.querySelector('[role="menu"]'))`);
-  const moreKeyboard = await window.webContents.executeJavaScript(`document.activeElement?.getAttribute('aria-label')`);
-  assert(moreKeyboard === "More actions for Agent unavailable resume",
-    "More opens from its keyboard-accessible button without moving row focus");
-  await window.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  await waitFor(window, `!document.querySelector('[role="menu"]')`);
+  await waitFor(window, `!document.querySelector('[aria-label^="Agent eligible resume,"]')`);
+  const rejectedResume = await window.webContents.executeJavaScript(`(() => ({
+    row: Boolean(document.querySelector('[aria-label^="Agent eligible resume,"]')),
+    retry: Boolean(document.querySelector('[aria-label="Retry resume for Agent eligible resume"]')),
+  }))()`);
+  assert(!rejectedResume.row && !rejectedResume.retry,
+    `definitive unavailable Resume rejection does not leave a local uncertain row visible (${JSON.stringify(rejectedResume)})`);
 
   console.log("Sessions accessibility PASS: action labels, disjoint frames, aligned columns, shared canvas, and retained browser state.");
   } finally {
