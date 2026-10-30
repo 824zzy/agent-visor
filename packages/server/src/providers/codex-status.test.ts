@@ -371,6 +371,7 @@ describe("Codex desktop lifecycle status", () => {
       expect(menuPresentation(repository.current(), [], clock.valueOf()).navigatorPills
         .find(({ id }) => id === sessionId)?.phase).toBe("ready");
     } finally {
+      await repository.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -402,6 +403,7 @@ describe("Codex desktop lifecycle status", () => {
       }, { timeout: 2_000 });
       expect(menuPresentation(repository.current(), [], clock.valueOf()).navigatorPills[0]?.phase).toBe("ready");
     } finally {
+      await repository.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -546,6 +548,31 @@ describe("Codex desktop lifecycle status", () => {
     environment.response({ type: "function_call_output", call_id: "resumed-work", output: "working" });
     snapshot = await repository.refresh();
     expect(snapshot.sessions[0]?.section).toBe("working");
+    expect(menuPresentation(snapshot, [], environment.clock).navigatorPills[0]?.phase).toBe("working");
+  });
+
+  it("clears a fast async question when a refresh observes its reply after a missed watcher event", async () => {
+    const { environment, repository } = setup();
+    environment.append("task_started", "turn-1");
+    expect((await repository.refresh()).sessions[0]?.section).toBe("working");
+    environment.response({ type: "function_call", name: "request_user_input_async", call_id: "missed-reply",
+      arguments: JSON.stringify({ questions: [{ title: "Which option?" }] }) });
+    environment.response({ type: "function_call_output", call_id: "missed-reply", output: '{"accepted":true}' });
+    environment.emitTranscriptChange();
+    await vi.waitFor(() => {
+      expect(repository.current().sessions[0]?.section).toBe("needs_you");
+    });
+
+    // Simulate the reply arriving while the file notification is lost. The
+    // next authoritative refresh must reconcile the answer instead of
+    // reapplying the older fast NeedsYou overlay.
+    environment.response({ type: "message", role: "user", content: [{ type: "input_text", text:
+      `<send_user_message_question_reply>${JSON.stringify([{
+        questionItemId: JSON.stringify(["request_user_input_async", "missed-reply", 0]), answer: "A",
+      }])}</send_user_message_question_reply>`,
+    }] });
+    const snapshot = await repository.refresh();
+    expect(snapshot.sessions[0]).toMatchObject({ section: "working", sessionState: { turn: "working" } });
     expect(menuPresentation(snapshot, [], environment.clock).navigatorPills[0]?.phase).toBe("working");
   });
 

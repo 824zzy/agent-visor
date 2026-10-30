@@ -151,14 +151,17 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
     let fileWatcher: ReturnType<typeof watchFile> | undefined;
     let directoryWatcher: ReturnType<typeof watchFile> | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryAttempts = 0;
     let closed = false;
 
     const scheduleRebind = () => {
-      if (closed || retryTimer) return;
+      if (closed || retryTimer || retryAttempts >= 3) return;
+      const delay = 25 * (2 ** retryAttempts);
+      retryAttempts += 1;
       retryTimer = setTimeout(() => {
         retryTimer = undefined;
         attach(true);
-      }, 25);
+      }, delay);
       retryTimer.unref?.();
     };
     const attachFile = (): boolean => {
@@ -166,6 +169,7 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
       try {
         const watcher = watchFile(file, { persistent: false }, () => onChange());
         fileWatcher = watcher;
+        retryAttempts = 0;
         watcher.on("error", () => {
           if (fileWatcher === watcher) fileWatcher = undefined;
           watcher.close();
@@ -184,6 +188,7 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
           if (changed && changed.toString() !== basename) return;
           if (event !== "rename") return;
           onChange();
+          retryAttempts = 0;
           fileWatcher?.close();
           fileWatcher = undefined;
           watcher.close();
