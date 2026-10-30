@@ -42,7 +42,7 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             root: fixtureRoot,
             frontend: frontend
         )
-        defer {
+        addTeardownBlock { @MainActor in
             bridge.stop()
             try? FileManager.default.removeItem(at: fixtureRoot)
         }
@@ -62,12 +62,12 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         panel.contentView?.displayIfNeeded()
 
         let witness = NativeOnScreenFrameWitness(window: panel)
-        var frameTrace: [(NativeRenderedPhaseMarker?, UInt64)] = []
-        witness.onFrame = { phase, fingerprint in
-            frameTrace.append((phase, fingerprint))
+        var frameTrace: [(NativeRenderedPhaseMarker?, UInt64, UInt64)] = []
+        witness.onFrame = { phase, fingerprint, displayTimeMachTicks in
+            frameTrace.append((phase, fingerprint, displayTimeMachTicks))
         }
-        defer {
-            Task { await witness.stop() }
+        addTeardownBlock { @MainActor in
+            await witness.stop()
             panel.orderOut(nil)
             panel.close()
         }
@@ -96,22 +96,50 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
                 startBatch, expectedPhase: .working, controller: controller, witness: witness,
                 predecessor: .ready, bridge: bridge
             )
+            assertVisibleTransition(
+                frameTrace,
+                sourceEvidenceAtMachTicks: startBatch.matched.sourceEvidenceAtMachTicks,
+                receiptDisplayTimeMachTicks: startReceipt.displayTimeMachTicks,
+                expected: .working,
+                label: "\(frontend) cohort \(cohort) start"
+            )
             if let elapsed = startReceipt.elapsedNanoseconds { startLatencies.append(elapsed) }
 
             let progressBatch = try await bridge.send(phase: "progress", revision: "cohort-\(cohort)-progress")
             responses.append(contentsOf: progressBatch.emissions)
             assertEmissionPhases(progressBatch.emissions, expected: .working, label: "progress")
-            _ = try await renderBatch(
+            let progressReceipt = try await renderBatch(
                 progressBatch, expectedPhase: .working, controller: controller, witness: witness,
                 predecessor: .working, bridge: bridge
+            )
+            assertVisibleTransition(
+                frameTrace,
+                sourceEvidenceAtMachTicks: progressBatch.matched.sourceEvidenceAtMachTicks,
+                receiptDisplayTimeMachTicks: progressReceipt.displayTimeMachTicks,
+                expected: .working,
+                label: "\(frontend) cohort \(cohort) progress"
             )
 
             let finishBatch = try await bridge.send(phase: "ready", revision: "cohort-\(cohort)-finish")
             responses.append(contentsOf: finishBatch.emissions)
             assertEmissionPhases(finishBatch.emissions, expected: .ready, label: "finish")
+            assertNoFrame(
+                frameTrace,
+                phase: .ready,
+                afterDisplayTimeMachTicks: startReceipt.displayTimeMachTicks,
+                beforeDisplayTimeMachTicks: finishBatch.matched.sourceEvidenceAtMachTicks,
+                label: "\(frontend) cohort \(cohort) ready gap after start"
+            )
             let finishReceipt = try await renderBatch(
                 finishBatch, expectedPhase: .ready, controller: controller, witness: witness,
                 predecessor: .working, bridge: bridge
+            )
+            assertVisibleTransition(
+                frameTrace,
+                sourceEvidenceAtMachTicks: finishBatch.matched.sourceEvidenceAtMachTicks,
+                receiptDisplayTimeMachTicks: finishReceipt.displayTimeMachTicks,
+                expected: .ready,
+                label: "\(frontend) cohort \(cohort) finish"
             )
             if let elapsed = finishReceipt.elapsedNanoseconds { finishLatencies.append(elapsed) }
         }
@@ -138,8 +166,7 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         assertP95(startLatencies, label: "\(frontend) start")
         assertP95(finishLatencies, label: "\(frontend) finish")
 
-        XCTAssertTrue(frameTrace.contains { $0.0 == .working }, "frame trace: \(frameTrace)")
-        XCTAssertTrue(frameTrace.contains { $0.0 == .ready }, "frame trace: \(frameTrace)")
+        XCTAssertFalse(frameTrace.isEmpty, "native frame trace was empty")
         XCTAssertEqual(Set(bridge.emissions.compactMap(\.correlationID)).count, cohortCount * 3,
             "each source append must receive one watcher-backed matched emission")
         XCTAssertGreaterThanOrEqual(bridge.emissions.count, cohortCount * 3,
@@ -162,6 +189,51 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         XCTAssertTrue(
             emissions.allSatisfy { $0.phase == expected.rawValue },
             "\(label) emission trace contained an unexpected phase: \(emissions.map(\.phase))"
+        )
+    }
+
+    private func assertVisibleTransition(
+        _ frames: [(NativeRenderedPhaseMarker?, UInt64, UInt64)],
+        sourceEvidenceAtMachTicks: UInt64,
+        receiptDisplayTimeMachTicks: UInt64,
+        expected: NativeRenderedPhaseMarker,
+        label: String
+    ) {
+        XCTAssertLessThanOrEqual(
+            sourceEvidenceAtMachTicks, receiptDisplayTimeMachTicks,
+            "\(label) receipt predates its source evidence"
+        )
+        let interval = frames.filter {
+            $0.2 >= sourceEvidenceAtMachTicks && $0.2 <= receiptDisplayTimeMachTicks
+        }
+        let displayTimes = interval.map { $0.2 }
+        XCTAssertEqual(
+            displayTimes, displayTimes.sorted(),
+            "\(label) frame display times were not ordered: \(displayTimes)"
+        )
+        XCTAssertTrue(
+            interval.contains { $0.0 == expected },
+            "\(label) had no expected \(expected.rawValue) frame in interval: \(interval)"
+        )
+    }
+
+    private func assertNoFrame(
+        _ frames: [(NativeRenderedPhaseMarker?, UInt64, UInt64)],
+        phase: NativeRenderedPhaseMarker,
+        afterDisplayTimeMachTicks: UInt64,
+        beforeDisplayTimeMachTicks: UInt64,
+        label: String
+    ) {
+        XCTAssertLessThan(
+            afterDisplayTimeMachTicks, beforeDisplayTimeMachTicks,
+            "\(label) has no positive display-time interval"
+        )
+        let interval = frames.filter {
+            $0.2 > afterDisplayTimeMachTicks && $0.2 < beforeDisplayTimeMachTicks
+        }
+        XCTAssertFalse(
+            interval.contains { $0.0 == phase },
+            "\(label) contained \(phase.rawValue) after the start receipt and before the finish source command: \(interval)"
         )
     }
 
