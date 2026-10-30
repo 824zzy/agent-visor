@@ -127,7 +127,7 @@ describe("cmux Claude source integration", () => {
 
     expect(snapshot.sessions).toMatchObject([{ id: sessionID, owner: "cmux",
       sessionState: { turn: "ready", route: "unavailable" } }]);
-    expect(menuPresentation(snapshot, [], now.valueOf()).pills).toMatchObject([{ id: sessionID, phase: "ready" }]);
+    expect(menuPresentation(snapshot, [], now.valueOf()).pills).toEqual([]);
   });
 
   it("gives the parent pill an exact cmux surface focus without terminal input or attachment", async () => {

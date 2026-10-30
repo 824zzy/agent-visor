@@ -1,4 +1,8 @@
-import type { SessionSnapshot, SessionSummary } from "@agent-visor/protocol";
+import {
+  sessionHasUsableOriginalAppOpen,
+  type SessionSnapshot,
+  type SessionSummary,
+} from "@agent-visor/protocol";
 import { chmod, lstat, mkdir, unlink } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -23,7 +27,7 @@ const labels: Record<string, string> = {
 /** Only session summaries enter Alfred; conversation bodies and runtime credentials stay private. */
 export function alfredResults(snapshot: SessionSnapshot, query: string) {
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const matches = snapshot.sessions.filter((session) => {
+  const matches = snapshot.sessions.filter(sessionHasUsableOriginalAppOpen).filter((session) => {
     const text = [session.title, session.project, session.source, session.owner, session.cwd]
       .join(" ").toLocaleLowerCase();
     return words.every((word) => text.includes(word));
@@ -107,7 +111,7 @@ export async function startAlfredSocket(options: { socketPath: string; source: S
         return;
       }
       const selected = options.source.current().sessions.find((session) => session.id === request.sessionId);
-      if (!selected?.canOpenOwner) {
+      if (!selected || !sessionHasUsableOriginalAppOpen(selected)) {
         socket.end(JSON.stringify({ error: "The original app for this session is no longer available. Search again." }));
         return;
       }

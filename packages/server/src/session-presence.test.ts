@@ -136,11 +136,7 @@ describe("SessionRepository presence contract", () => {
       label: "Saved",
       tone: "neutral",
     });
-    expect(menuPresentation(snapshot, []).navigatorPills[0]).toMatchObject({
-      id: "catalog-only",
-      lifecycleStatus: "saved",
-      inspector: { status: "Saved", detailRows: [] },
-    });
+    expect(menuPresentation(snapshot, []).navigatorPills).toEqual([]);
   });
 
   it("puts known unopened Saved rows before newer reviewed Saved rows in the navigator", async () => {
@@ -189,15 +185,9 @@ describe("SessionRepository presence contract", () => {
       completionUnseen: true,
     });
     const menu = menuPresentation(snapshot, [], new Date(observedAt).valueOf());
-    expect(menu.navigatorPills.map(({ id }) => id)).toEqual([
-      "old-closed-unopened", "old-catalog-unopened", "new-reviewed",
-    ]);
-    expect(menu.navigatorPills[0]).toMatchObject({
-      id: "old-closed-unopened",
-      completionUnseen: true,
-      inspector: { detailRows: [{ label: "Review", value: "Unopened" }] },
-    });
-    expect(menu.navigatorPills[1]).toMatchObject({ id: "old-catalog-unopened", completionUnseen: true });
+    expect(menu.navigatorPills).toEqual([]);
+    expect(snapshot.sessions.filter(({ completionUnseen }) => completionUnseen === true))
+      .toHaveLength(2);
     expect(menu.pills).toEqual([]);
   });
 
@@ -255,7 +245,7 @@ describe("SessionRepository presence contract", () => {
       completionUnseen: true,
     });
     expect(menuPresentation(unavailable, [], atObserved).pills.map(({ id }) => id))
-      .toContain("downgrade-fixture");
+      .not.toContain("downgrade-fixture");
 
     phase = "live";
     const recovered = await repository.refresh();
@@ -350,8 +340,7 @@ describe("SessionRepository presence contract", () => {
       });
       const reopenedPill = menuPresentation(snapshot, [], new Date(observedAt).valueOf()).pills
         .find(({ id }) => id === sessionID);
-      expect(reopenedPill).toMatchObject({ id: sessionID, lifecycleStatus: "unavailable" });
-      expect(reopenedPill?.completionUnseen).not.toBe(true);
+      expect(reopenedPill).toBeUndefined();
 
       mode = "saved";
       const healthy = await reopened.refresh();

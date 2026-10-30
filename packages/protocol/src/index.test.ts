@@ -31,11 +31,17 @@ import {
   nativeHelperResponseSchema,
   nativeHelperRequestSchema,
   serverMessageSchema,
+  sessionHasUsableOriginalAppOpen,
   sessionHistoryPageSchema,
   sessionSnapshotSchema,
 } from "./index.js";
 
 describe("session snapshot protocol", () => {
+  it("keeps launcher eligibility Open-only and independent per session", () => {
+    expect(sessionHasUsableOriginalAppOpen({ canOpenOwner: true })).toBe(true);
+    expect(sessionHasUsableOriginalAppOpen({ canOpenOwner: false })).toBe(false);
+  });
+
   it("accepts optional native inactivity without changing lifecycle or legacy pills", () => {
     const pill = { id: "gc", title: "gc", phase: "history", lifecycleStatus: "ready", priority: 0, accessibilityLabel: "gc, Ready" };
     const request = (value: object) => ({ version: 1, id: "menu", method: "present_pills", params: { pills: [value] } });

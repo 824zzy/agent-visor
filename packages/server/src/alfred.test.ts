@@ -80,13 +80,56 @@ describe("Alfred session search", () => {
       .toEqual(["a", "b"]);
   });
 
-  it("preserves exact IDs for duplicate and Unicode titles and disables missing owners", () => {
+  it("preserves exact IDs for duplicate and Unicode titles while omitting missing owners", () => {
     const results = alfredResults(snapshot([
       session({ id: "cursor:first", title: "修复 🪟" }),
       session({ id: "cursor:second", title: "修复 🪟", canOpenOwner: false }),
     ]), "修复");
     expect(results.items.map((item) => [item.arg, item.valid]))
-      .toEqual([["cursor:first", true], ["cursor:second", false]]);
+      .toEqual([["cursor:first", true]]);
+  });
+
+  it("omits an unavailable same-title conversation before allocating Alfred results", () => {
+    const results = alfredResults(snapshot([
+      session({
+        id: "claude:available",
+        title: "ccx-thinking-block-sneha",
+        source: "Claude Code",
+        sourceProfile: "default",
+        cwd: "/Users/test/Codes/available",
+        canOpenOwner: true,
+      }),
+      session({
+        id: "claude:unavailable",
+        title: "ccx-thinking-block-sneha",
+        source: "Claude Code",
+        sourceProfile: "work",
+        cwd: "/Users/test/Codes/unavailable",
+        canOpenOwner: false,
+        canEnterChat: true,
+        section: "needs_you",
+      }),
+    ]), "ccx-thinking-block-sneha");
+
+    expect(results.items.map((item) => item.arg)).toEqual(["claude:available"]);
+    expect(results.items[0]).toMatchObject({ valid: true, arg: "claude:available" });
+    expect(JSON.stringify(results)).not.toContain("Original app unavailable");
+
+    const bothAvailable = alfredResults(snapshot([
+      session({ id: "claude:available-a", title: "ccx-thinking-block-sneha", canOpenOwner: true }),
+      session({ id: "claude:available-b", title: "ccx-thinking-block-sneha", canOpenOwner: true }),
+    ]), "ccx-thinking-block-sneha");
+    expect(bothAvailable.items.map((item) => item.arg)).toEqual([
+      "claude:available-a", "claude:available-b",
+    ]);
+
+    const hiddenOverflow = alfredResults(snapshot([
+      session({ id: "usable", title: "usable", canOpenOwner: true }),
+      ...Array.from({ length: 110 }, (_, index) => session({
+        id: `hidden-${index}`, title: "hidden", canOpenOwner: false,
+      })),
+    ]), "");
+    expect(hiddenOverflow.items.map((item) => item.arg)).toEqual(["usable"]);
   });
 
   it("bounds result count and visible metadata and distinguishes empty from unmatched lists", () => {

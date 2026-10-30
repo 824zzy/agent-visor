@@ -5,6 +5,7 @@ import {
   sessionPresenceProjection,
   sessionPresencePresentation,
   sessionSavedSubtitle,
+  sessionHasUsableOriginalAppOpen,
   type NativeHelperUsageGlance,
   type SessionSnapshot,
 } from "@agent-visor/protocol";
@@ -122,8 +123,7 @@ export function menuPresentation(
   const ordered = presentedSessions
     .map((session) => menuSession(session, now))
     .filter((session) => Date.parse(session.updatedAt) >= cutoff)
-    .filter((session) => session.canOpenOwner || session.canEnterChat
-      || (session.presence?.state === "unknown" && session.ambientEligible === true))
+    .filter(sessionHasUsableOriginalAppOpen)
     .sort((left, right) => {
       // Saved presentation rows never enter the physical bar. Normalize their
       // stale attention tier only for this shared ordering so known Unopened
@@ -146,12 +146,9 @@ export function menuPresentation(
     // Automation and app-managed conversations stay in the navigator, while
     // direct conversations receive ambient menu-bar space and Ready attention.
     .filter(isAmbientSession)
-    // Historical Claude failures stay searchable in the navigator, but only
-    // a newly observed failure may occupy ambient menu-bar attention.
+    // Historical Claude failures with a verified owner stay searchable in the
+    // navigator, but only a newly observed failure may occupy ambient attention.
     .filter((session) => session.failureAlert !== false)
-    .filter((session) => session.canOpenOwner
-      || (session.section !== "history" && session.canEnterChat)
-      || (session.presence?.state === "unknown" && session.ambientEligible === true))
     .slice(0, 64)
     .map(presentationPill);
 

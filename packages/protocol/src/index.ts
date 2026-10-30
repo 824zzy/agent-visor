@@ -1627,6 +1627,17 @@ export type SessionPresence = z.infer<typeof sessionPresenceSchema>;
 export type SessionPresenceState = z.infer<typeof sessionPresenceStateSchema>;
 export type SessionPresenceEvidence = z.infer<typeof sessionPresenceEvidenceSchema>;
 export type SessionAttention = z.infer<typeof sessionAttentionSchema>;
+
+/**
+ * Normal launcher surfaces are Open-only. Explicit Resume remains a separate
+ * Sessions action and never grants an ordinary launcher result or pill.
+ */
+export function sessionHasUsableOriginalAppOpen(
+  session: Pick<SessionSummary, "canOpenOwner">,
+): boolean {
+  return session.canOpenOwner;
+}
+
 export type SessionAttentionPresentation = {
   kind: SessionAttention["kind"];
   evidence: SessionAttention["evidence"];

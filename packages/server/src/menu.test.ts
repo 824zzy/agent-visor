@@ -93,7 +93,7 @@ describe("menu presentation", () => {
   it.each([
     ["Stop", "idle", undefined],
     ["SessionStart", "working", true],
-  ] as const)("keeps an admitted hook-only %s Ready across the repository and menu surfaces", (event, status, isIdle) => {
+  ] as const)("hides a hook-only %s until an original-app route is verified", (event, status, isIdle) => {
     const repository = new SessionRepository([]);
     const snapshot = repository.applyHook({
       sessionId: `claude-hook-only-ready-${event}`,
@@ -117,14 +117,7 @@ describe("menu presentation", () => {
       },
     });
     const presentation = menuPresentation(snapshot, []);
-    expect(presentation.navigatorPills).toEqual([
-      expect.objectContaining({
-        id: `claude-hook-only-ready-${event}`,
-        lifecycleStatus: "ready",
-        inspector: expect.objectContaining({ status: "Ready" }),
-        accessibilityLabel: expect.stringContaining(", Ready,"),
-      }),
-    ]);
+    expect(presentation.navigatorPills).toEqual([]);
   });
 
   it.each([
@@ -158,7 +151,7 @@ describe("menu presentation", () => {
     },
   );
 
-  it("keeps neutral History lifecycle status identical across menu inspector and accessibility", () => {
+  it("hides retained rows without an original-app route from the native navigator", () => {
     const historyRows = [
       ["closed", "Closed", "Closed terminal conversation"],
       ["unavailable", "Status unavailable", "Terminal state unavailable"],
@@ -187,14 +180,7 @@ describe("menu presentation", () => {
     };
 
     const presentation = menuPresentation(catalog, []);
-    expect(presentation.navigatorPills).toEqual(expect.arrayContaining(
-      historyRows.map(([status, label]) => expect.objectContaining({
-        id: `history-${status}`,
-        phase: "history",
-        inspector: expect.objectContaining({ status: label }),
-        accessibilityLabel: expect.stringContaining(`, ${label},`),
-      })),
-    ));
+    expect(presentation.navigatorPills).toEqual([]);
   });
 
   it("uses explicit presence for pill eligibility and unavailable details", () => {
@@ -272,7 +258,80 @@ describe("menu presentation", () => {
     });
   });
 
-  it("presents a successful catalog row as Saved without a failure notice or retry affordance", () => {
+  it("omits unavailable same-title and pending records before native pill allocation", () => {
+    const available = {
+      ...snapshot.sessions[4]!,
+      id: "available-same-title",
+      title: "ccx-thinking-block-sneha",
+      source: "Claude Code",
+      sourceProfile: "default",
+      cwd: "/Users/test/Codes/available",
+      canOpenOwner: true,
+      presence: {
+        state: "open" as const,
+        evidence: "frontend" as const,
+        observedAt: "2026-08-22T21:59:00.000Z",
+      },
+      ambientEligible: true,
+    };
+    const unavailable = {
+      ...available,
+      id: "unavailable-same-title",
+      sourceProfile: "work",
+      cwd: "/Users/test/Codes/unavailable",
+      canOpenOwner: false,
+      canEnterChat: true,
+      section: "ready" as const,
+      presence: {
+        state: "unknown" as const,
+        evidence: "unavailable" as const,
+        observedAt: "2026-08-22T21:59:00.000Z",
+      },
+      sessionState: {
+        conversation: "unknown" as const,
+        turn: "ready" as const,
+        route: "unavailable" as const,
+      },
+    };
+    const pending = {
+      ...unavailable,
+      id: "unavailable-pending",
+      section: "needs_you" as const,
+      attention: {
+        kind: "permission" as const,
+        evidence: "current" as const,
+        generation: 1,
+      },
+      sessionState: {
+        conversation: "unknown" as const,
+        turn: "needs_you" as const,
+        route: "unavailable" as const,
+      },
+    };
+
+    const presentation = menuPresentation({
+      ...snapshot,
+      sessions: [available, unavailable, pending],
+    }, []);
+    for (const rows of [presentation.pills, presentation.navigatorPills]) {
+      expect(rows.map(({ id }) => id)).toEqual(["available-same-title"]);
+    }
+
+    const bothAvailable = menuPresentation({
+      ...snapshot,
+      sessions: [available, {
+        ...available,
+        id: "available-other-title-copy",
+        sourceProfile: "work",
+        cwd: "/Users/test/Codes/other",
+      }],
+    }, []);
+    expect(bothAvailable.navigatorPills.map(({ id }) => id)).toEqual([
+      "available-other-title-copy", "available-same-title",
+    ]);
+  });
+
+  it("presents a successful catalog row as Saved when its original-app route is usable", () => {
     const catalog = {
       ...snapshot.sessions[0]!,
       id: "catalog-only",
@@ -289,7 +348,7 @@ describe("menu presentation", () => {
         turn: "ready" as const,
         route: "unavailable" as const,
       },
-      canOpenOwner: false,
+      canOpenOwner: true,
       canEnterChat: true,
       ambientEligible: false,
     } satisfies SessionSnapshot["sessions"][number];
@@ -332,7 +391,7 @@ describe("menu presentation", () => {
         turn: "unknown" as const,
         route: "unavailable" as const,
       } : undefined,
-      canOpenOwner: false,
+      canOpenOwner: true,
       canEnterChat: true,
       ambientEligible: false,
     } satisfies SessionSnapshot["sessions"][number];
@@ -361,18 +420,7 @@ describe("menu presentation", () => {
       ambientEligible: true,
     } satisfies SessionSnapshot["sessions"][number];
     const presented = menuPresentation({ ...snapshot, sessions: [unknown] }, []);
-    expect(presented.navigatorPills[0]).toMatchObject({
-      lifecycleStatus: "unavailable",
-      inspector: {
-        detailRows: [{
-          label: "Presence",
-          value: "Status unavailable: Agent Visor could not verify whether this conversation is open.",
-        }],
-      },
-      accessibilityLabel: expect.stringContaining(
-        "Status unavailable: Agent Visor could not verify whether this conversation is open.",
-      ),
-    });
+    expect(presented.navigatorPills).toEqual([]);
 
     const focused: string[] = [];
     const dispatched: unknown[] = [];
@@ -982,14 +1030,11 @@ describe("menu presentation", () => {
     ]);
   });
 
-  it("keeps Chat-only history searchable without packing it into the menu", () => {
+  it("hides Chat-only history from the native navigator and menu bar", () => {
     const presentation = menuPresentation(snapshot, []);
 
     expect(presentation.pills.map(({ id }) => id)).not.toContain("history-chat-only");
-    expect(presentation.navigatorPills).toContainEqual(expect.objectContaining({
-      id: "history-chat-only",
-      defaultOverflowEligible: true,
-    }));
+    expect(presentation.navigatorPills.map(({ id }) => id)).not.toContain("history-chat-only");
   });
 
   it("builds the Swift inspector content from authoritative session fields", () => {

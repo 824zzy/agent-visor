@@ -85,6 +85,22 @@ Full-screen detection uses native `AXFullScreen` evidence on the selected displa
 
 ## Session items
 
+### Launcher visibility
+
+Alfred, menu-bar pills, and the native overflow/search catalog are Open-only:
+they include a conversation only when its current snapshot advertises a verified
+original-app action. Chat-only transcripts, explanation-only rows, unavailable
+routes, and pending records without an Open action are retained by the daemon but
+do not consume launcher result slots, shortcut numbers, physical pill space, or
+overflow counts. An explicit cold Resume remains a separate Sessions action and
+does not make a normal launcher result or physical pill.
+
+This rule is evaluated per canonical session identity, so two conversations with
+the same title can have different visibility. A failed route still uses the
+existing exact-target validation and successful-only acknowledgment boundary;
+visibility does not close, acknowledge, or otherwise mutate the underlying
+conversation.
+
 Codex async questions remain yellow Needs you while unanswered in their owning
 in-progress turn, including after delivery acknowledgment and sibling work.
 The owning turn's completion or abortion ends pending status. A replacement turn
@@ -171,7 +187,8 @@ Reasoning, mode, access, model, and context appear only when the daemon has auth
 
 The inspector retains Swift’s layout, typography, native arrow, and shadow. Semantic macOS colors provide a white light-mode card and a dark dark-mode card.
 
-Chat-only transcript history remains navigator-only in Sessions and does not crowd the menu bar.
+Chat-only transcript history remains available to the full Sessions browser and does
+not crowd Alfred, menu-bar pills, or native overflow/search.
 
 Unarchived source-backed Codex history with activity in the last seven days remains a dimmed pill candidate and opens its exact `codex://threads/<id>` source. Archiving removes the conversation from the normal Sessions catalog and pills on the next successful refresh; an already-open Chat keeps its separate read-only archival state. Active headless Codex jobs require a thread-catalog record and rollout before source activation. Hook-only internal tasks stay hidden.
 

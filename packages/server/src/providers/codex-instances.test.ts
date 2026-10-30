@@ -57,6 +57,11 @@ describe("Codex Desktop instances", () => {
       createThread(path.join(root, ".codex"), "Native task");
       createThread(path.join(root, "copilot"), "Copilot task");
       const environment = new TwoDesktopEnvironment(root, { now: () => new Date("2026-09-28T23:05:00Z") });
+      environment.running = [48377, 70220].map((pid) => ({
+        pid, parentPID: 1, command: executable, arguments: executable,
+      }));
+      environment.commands.set(48377, executable);
+      environment.commands.set(70220, `${executable} --user-data-dir=/tmp/copilot CODEX_HOME=${path.join(root, "copilot")}`);
       const source = new SessionRepository([new CodexProvider(environment, () => [
         { path: path.join(root, "copilot"), label: "Codex · Copilot" },
       ])], { now: () => environment.now() });

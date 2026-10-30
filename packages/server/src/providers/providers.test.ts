@@ -133,10 +133,7 @@ describe("Herdr hosted conversations", () => {
       id: "herdr-conversation", title: "codes-6e", owner: "Herdr", section: "ready",
       sessionClass: "terminal", canOpenOwner: false,
     }]);
-    expect(menuPresentation(snapshot, [], now.valueOf()).pills).toMatchObject([{
-      id: "herdr-conversation", phase: "ready",
-      inspector: { runtimeItems: ["Claude Code · Herdr"] },
-    }]);
+    expect(menuPresentation(snapshot, [], now.valueOf()).pills).toEqual([]);
   });
 
   it("keeps idle Claude activity and gray pills stable across bookkeeping-only file touches", async () => {
@@ -151,20 +148,20 @@ describe("Herdr hosted conversations", () => {
     environment.headTails.set(transcript, { head: body, tail: body });
     environment.stamps.set(transcript, { modifiedAt: new Date(activityAt), size: body.length });
     await repository.refresh();
-    const before = menuPresentation(repository.current(), [], now.valueOf()).pills[0];
-    expect(before).toMatchObject({ inactive: true, attentionTier: "history", inspector: { activityAt } });
+    const before = menuPresentation(repository.current(), [], now.valueOf()).pills;
+    expect(before).toEqual([]);
 
     // Cache invalidation is not a new turn: bytes and conversation events are unchanged.
     environment.stamps.set(transcript, { modifiedAt: now, size: body.length });
     await repository.refresh();
-    const after = menuPresentation(repository.current(), [], now.valueOf()).pills[0];
+    const after = menuPresentation(repository.current(), [], now.valueOf()).pills;
     expect(after).toEqual(before);
     expect(repository.current().sessions[0]).toMatchObject({
       lifecycleStatus: "ready", updatedAt: activityAt,
     });
     expect(after?.completionUnseen).not.toBe(true);
     const restarted = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
-    expect(menuPresentation(await restarted.refresh(), [], now.valueOf()).pills[0]).toEqual(before);
+    expect(menuPresentation(await restarted.refresh(), [], now.valueOf()).pills).toEqual(before);
   });
 
   it("keeps fresh busy Claude evidence orange when the transcript still shows the previous completed turn", async () => {
@@ -179,9 +176,7 @@ describe("Herdr hosted conversations", () => {
     expect((await repository.refresh()).sessions[0]).toMatchObject({
       lifecycleStatus: "working", updatedAt: now.toISOString(),
     });
-    expect(menuPresentation(repository.current(), [], now.valueOf()).pills[0]).toMatchObject({
-      phase: "working", attentionTier: "working",
-    });
+    expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toEqual([]);
   });
 
   it("does not use bookkeeping tail timestamps when a bounded transcript read loses the latest lifecycle", async () => {
@@ -197,9 +192,7 @@ describe("Herdr hosted conversations", () => {
     expect((await repository.refresh()).sessions[0]).toMatchObject({
       lifecycleStatus: "ready", updatedAt: activityAt,
     });
-    expect(menuPresentation(repository.current(), [], now.valueOf()).pills[0]).toMatchObject({
-      inactive: true, attentionTier: "history", inspector: { activityAt },
-    });
+    expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toEqual([]);
     expect(repository.current().sessions[0]?.completionUnseen).not.toBe(true);
   });
 
@@ -253,7 +246,7 @@ describe("Herdr hosted conversations", () => {
     expect((await repository.refresh()).sessions[0]).toMatchObject({
       lifecycleStatus: "ready", updatedAt: metadataStart ? sessionStartedAt : processStartedAt,
     });
-    expect(menuPresentation(repository.current(), [], now.valueOf()).pills[0]?.inactive).toBe(true);
+    expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toEqual([]);
     expect(repository.current().sessions[0]?.completionUnseen).not.toBe(true);
   });
 
@@ -942,14 +935,7 @@ describe("live provider adapters", () => {
     });
 
     const presentation = menuPresentation(snapshot, [], now.valueOf());
-    expect(presentation.navigatorPills).toEqual([
-      expect.objectContaining({
-        id: "pi-history",
-        lifecycleStatus: "saved",
-        inspector: expect.objectContaining({ status: "Saved" }),
-        accessibilityLabel: expect.stringContaining(", Saved,"),
-      }),
-    ]);
+    expect(presentation.navigatorPills).toEqual([]);
     expect(presentation.pills.map(({ id }) => id)).not.toContain("pi-history");
   });
 
@@ -1146,14 +1132,10 @@ describe("live provider adapters", () => {
     });
     const presentation = menuPresentation(snapshot, [], now.valueOf());
     const saved = presentation.navigatorPills.filter(({ lifecycleStatus }) => lifecycleStatus === "saved");
-    expect(saved).toHaveLength(67);
-    expect(saved.every(({ inspector }) => !inspector.detailRows.some(({ label }) => label === "Presence"))).toBe(true);
-    expect(saved.every(({ id }) => !presentation.pills.some((pill) => pill.id === id))).toBe(true);
-    expect(presentation.navigatorPills.find(({ id }) => id === "pi-mixed"))
-      .toMatchObject({ lifecycleStatus: "saved", inspector: { status: "Saved" } });
+    expect(saved).toHaveLength(0);
+    expect(presentation.navigatorPills.find(({ id }) => id === "pi-mixed")).toBeUndefined();
     expect(presentation.pills.map(({ id }) => id)).not.toContain("pi-mixed");
-    expect(presentation.navigatorPills.find(({ id }) => id === "codex-modern-49"))
-      .toMatchObject({ lifecycleStatus: "unavailable", inspector: { status: "Status unavailable" } });
+    expect(presentation.navigatorPills.find(({ id }) => id === "codex-modern-49")).toBeUndefined();
   });
 
   it("uses Pi hook identity for a resumed session in its exact terminal", async () => {
@@ -1564,7 +1546,7 @@ describe("live provider adapters", () => {
       });
     } else {
       expect(presentation.pills).toEqual([]);
-      expect(presentation.navigatorPills).toHaveLength(1);
+      expect(presentation.navigatorPills).toHaveLength(0);
       await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: "cursor-history" }, repository, effects);
       expect(effects).toHaveBeenCalledWith({ type: "native_action", action: "open_chat", sessionId: "cursor-history" });
       expect(opened).not.toHaveBeenCalled();
@@ -1615,11 +1597,7 @@ describe("live provider adapters", () => {
     expect(sessionAction(mixedCursor)).toBe("chat");
     const mixedMenu = menuPresentation(mixed, [], now.valueOf());
     expect(mixedMenu.pills.map(({ id }) => id)).not.toContain(mixedCursor.id);
-    expect(mixedMenu.navigatorPills.find(({ id }) => id === mixedCursor.id)).toMatchObject({
-      id: mixedCursor.id,
-      lifecycleStatus: "saved",
-      inspector: { status: "Saved", detailRows: [] },
-    });
+    expect(mixedMenu.navigatorPills.find(({ id }) => id === mixedCursor.id)).toBeUndefined();
 
     const standaloneRepository = new SessionRepository([new CursorProvider(environment)], { now: () => now });
     const standalone = await standaloneRepository.refresh();
@@ -1629,11 +1607,7 @@ describe("live provider adapters", () => {
       presence: { state: "unknown", evidence: "catalog" },
     });
     expect(groupSessions(standalone.sessions).map(({ id }) => id)).toEqual(["history"]);
-    expect(menuPresentation(standalone, [], now.valueOf()).navigatorPills[0]).toMatchObject({
-      id: standaloneCursor.id,
-      lifecycleStatus: "saved",
-      inspector: { status: "Saved" },
-    });
+    expect(menuPresentation(standalone, [], now.valueOf()).navigatorPills).toEqual([]);
   });
 
   it("does not treat an observed Cursor CLI process as exact Current presence", async () => {
@@ -1712,8 +1686,7 @@ describe("live provider adapters", () => {
       presence: { state: "unknown", evidence: "unavailable" },
     });
     expect(groupSessions(failed.sessions).map(({ id }) => id)).toEqual(["unavailable"]);
-    const pill = menuPresentation(failed, [], now.valueOf()).navigatorPills[0]!;
-    expect(pill).toMatchObject({ lifecycleStatus: "unavailable", inspector: { status: "Status unavailable" } });
+    expect(menuPresentation(failed, [], now.valueOf()).navigatorPills).toEqual([]);
     expect(sessionAction(row)).toBe("retry");
   });
 

@@ -260,8 +260,7 @@ describe("Claude agent-view integration", () => {
       subtitle: "Check Claude for current status",
       cwd,
     });
-    const pill = menuPresentation(snapshot, [], nowMs).navigatorPills[0];
-    expect(pill).toMatchObject({ id: blockedID, lifecycleStatus: "saved", subtitle: cwd });
+    expect(menuPresentation(snapshot, [], nowMs).navigatorPills).toEqual([]);
   });
 
   it("keeps a retained unavailable row when real Claude discovery returns empty during an inventory outage", async () => {
@@ -352,7 +351,9 @@ describe("Claude agent-view integration", () => {
         JSON.stringify({ sessionId: ccID, cwd, kind: "interactive", status: "idle", parkedJobId: "64b38993" }));
       if (reason === "unverified-process") f.environment.starts.delete(900);
       const snapshot = await f.source.refresh();
-      expect(alfredResults(snapshot, "ccx-thinking-block-sneha").items.map(item => item.uid)).toContain(blockedID);
+      const visibleIDs = alfredResults(snapshot, "ccx-thinking-block-sneha").items.map(item => item.uid);
+      if (reason === "expired-authority") expect(visibleIDs).not.toContain(blockedID);
+      else expect(visibleIDs).toContain(blockedID);
       if (reason === "parked-overview") expect(menuPresentation(snapshot, [], f.environment.clock.valueOf()).pills).toEqual([]);
     } finally {
       complete(f.success);
@@ -434,8 +435,9 @@ describe("Claude agent-view integration", () => {
     const snapshot = await repository(environment).refresh();
     expect(snapshot.sessions.map(session => session.id)).toContain(blockedID);
     if (!["parked-overview", "missing-process"].includes(reason)) {
-      expect(alfredResults(snapshot, "ccx-thinking-block-sneha").items.map(item => item.uid).sort())
-        .toEqual([ccID, blockedID].sort());
+      const visibleIDs = alfredResults(snapshot, "ccx-thinking-block-sneha").items.map(item => item.uid);
+      if (reason === "stale-inventory") expect(visibleIDs).not.toContain(blockedID);
+      else expect(visibleIDs).toContain(blockedID);
     }
     if (reason === "parked-overview") expect(menuPresentation(snapshot, [], nowMs).pills).toEqual([]);
   });
@@ -791,11 +793,7 @@ describe("Claude agent-view integration", () => {
       presence: { state: "unknown", evidence: "unavailable" },
       lifecycleStatus: "unavailable",
     }]);
-    expect(menuPresentation(source.current(), [], environment.clock.valueOf()).pills).toMatchObject([{
-      id: ccID,
-      lifecycleStatus: "unavailable",
-      inspector: { status: "Status unavailable" },
-    }]);
+    expect(menuPresentation(source.current(), [], environment.clock.valueOf()).pills).toEqual([]);
   });
 
   it.each(["working", "blocked"])("keeps an idle completed %s conversation out of pills when its surface returns to overview", async (state) => {
@@ -1042,11 +1040,7 @@ describe("Claude agent-view integration", () => {
     }
     environment.inventory = inventoryFailure(inventorySuccess(inventory.rows, false));
     const stale = await source.refresh();
-    expect(menuPresentation(stale, [], nowMs).pills).toMatchObject([{
-      id: ccID,
-      lifecycleStatus: "unavailable",
-      inspector: { status: "Status unavailable" },
-    }]);
+    expect(menuPresentation(stale, [], nowMs).pills).toEqual([]);
     expect(stale.sessions[0]?.claudePresence).toBe("inventory_unavailable");
     environment.inventory = inventory;
     environment.ghosttyTerminalViews = undefined;
