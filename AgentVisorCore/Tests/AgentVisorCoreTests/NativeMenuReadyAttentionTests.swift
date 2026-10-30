@@ -245,6 +245,31 @@ final class NativeMenuReadyAttentionTests: XCTestCase {
         XCTAssertFalse(attention.isUnopened(closed))
     }
 
+    func testUnopenedReappearanceKeepsInspectorActivityTiming() {
+        let completedAt = Date(timeIntervalSinceReferenceDate: 1_000)
+        let observedAt = completedAt.addingTimeInterval(60)
+        let later = completedAt.addingTimeInterval(120)
+        let unopened = pill(
+            .ready, attentionTier: .ready, activityAt: completedAt, completionUnseen: true
+        )
+        var attention = NativeMenuReadyAttention()
+
+        attention.present(previousPhases: [:], pills: [unopened], now: observedAt)
+        let beforeHidden = attention.backgroundPulse(for: unopened, now: later)
+        attention.present(previousPhases: ["session": .ready], pills: [], now: later)
+        attention.present(previousPhases: [:], pills: [unopened], now: later)
+
+        XCTAssertTrue(attention.isUnopened(unopened))
+        XCTAssertEqual(attention.backgroundPulse(for: unopened, now: later), beforeHidden, accuracy: 0.001)
+        XCTAssertEqual(
+            attention.opacity(
+                id: "session", phase: .ready, attentionTier: .ready, now: later
+            ),
+            1,
+            accuracy: 0.001
+        )
+    }
+
     func testNewUnopenedCompletionPulsesEvenWhenWorkingWasNotObserved() {
         let changedAt = Date(timeIntervalSinceReferenceDate: 1_000)
         let oldHistory = pill(.ready, attentionTier: .history)

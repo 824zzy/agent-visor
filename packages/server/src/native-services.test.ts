@@ -296,6 +296,172 @@ describe("native services", () => {
     expect(helper.presentedNotifications.map(({ sessionId }) => sessionId)).toEqual([request.id]);
   });
 
+  it("does not replay an old notification when a hidden session recovers", async () => {
+    const { services, helper } = await notificationFixture();
+    const visible = { ...session, id: "recovered-ready", section: "ready" as const };
+    const hidden = { ...visible, canOpenOwner: false };
+
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 1, sessions: [visible],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 2, sessions: [hidden],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 3, sessions: [visible],
+    });
+
+    expect(helper.notificationPresentations.map(({ notifications, presentNew }) => ({
+      ids: notifications.map(({ sessionId }) => sessionId), presentNew,
+    }))).toEqual([
+      { ids: [visible.id], presentNew: false },
+      { ids: [], presentNew: false },
+      { ids: [], presentNew: false },
+    ]);
+  });
+
+  it("notifies a new attention in the same batch without replaying a recovered row", async () => {
+    const { services, helper } = await notificationFixture();
+    const recovered = { ...session, id: "recovered-ready", section: "ready" as const };
+    const hidden = { ...recovered, canOpenOwner: false };
+    const newAttention = {
+      ...session, id: "new-ready", section: "ready" as const,
+    };
+
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 1, sessions: [recovered],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 2, sessions: [hidden],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 3, sessions: [recovered, newAttention],
+    });
+    await Promise.resolve();
+
+    const recoveredID = helper.notificationPresentations[0]?.notifications[0]?.id;
+    const finalPresentation = helper.notificationPresentations.at(-1);
+    const newID = finalPresentation?.notifications
+      .find(({ sessionId }) => sessionId === newAttention.id)?.id;
+    expect(recoveredID).toBeDefined();
+    expect(newID).toBeDefined();
+    expect(helper.newlyPresentedNotificationIDs.at(-1)).toEqual([newID]);
+  });
+
+  it("seeds persisted hidden attention on restart before quietly restoring its route", async () => {
+    const first = await notificationFixture();
+    const hidden = {
+      ...session,
+      id: "persisted-hidden-ready",
+      section: "ready" as const,
+      canOpenOwner: false,
+      completionUnseen: true,
+    };
+    first.services.reconcileSessions({
+      type: "session_snapshot", revision: 1, sessions: [hidden],
+    });
+
+    const restarted = await notificationFixture();
+    const recovered = { ...hidden, canOpenOwner: true };
+    const laterCompletion = {
+      ...session,
+      id: "later-real-completion",
+      section: "ready" as const,
+    };
+    // bin.ts reconciles the repository's revision-0 empty snapshot before
+    // the first provider refresh. That empty observation must not make the
+    // persisted hidden completion look new when discovery restores its route.
+    restarted.services.reconcileSessions({
+      type: "session_snapshot", revision: 0, sessions: [],
+    });
+    restarted.services.reconcileSessions({
+      type: "session_snapshot", revision: 1, sessions: [hidden],
+    });
+    restarted.services.reconcileSessions({
+      type: "session_snapshot", revision: 2, sessions: [recovered],
+    });
+    restarted.services.reconcileSessions({
+      type: "session_snapshot", revision: 3, sessions: [recovered, laterCompletion],
+    });
+
+    const laterID = restarted.helper.presentedNotifications
+      .find(({ sessionId }) => sessionId === laterCompletion.id)?.id;
+    expect(laterID).toBeDefined();
+    expect(restarted.helper.newlyPresentedNotificationIDs).toEqual([[], [], [], [laterID]]);
+    expect(restarted.helper.presentedNotifications.map(({ sessionId }) => sessionId))
+      .toEqual([laterCompletion.id]);
+  });
+
+  it("notifies a genuinely new completion after a recovered row leaves attention", async () => {
+    const { services, helper } = await notificationFixture();
+    const ready = { ...session, id: "future-completion", section: "ready" as const };
+    const working = { ...ready, section: "working" as const };
+
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 1, sessions: [ready],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 2, sessions: [{ ...ready, canOpenOwner: false }],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 3, sessions: [ready],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 4, sessions: [working],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 5, sessions: [{ ...ready, updatedAt: "2026-08-22T11:00:00.000Z" }],
+    });
+
+    const finalID = helper.notificationPresentations.at(-1)?.notifications[0]?.id;
+    expect(finalID).toBeDefined();
+    expect(helper.newlyPresentedNotificationIDs.at(-1)).toEqual([finalID]);
+  });
+
+  it("does not promote last-known request attention into a notification", async () => {
+    const { services, helper } = await notificationFixture();
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 1,
+      sessions: [{
+        ...session,
+        id: "stale-request",
+        section: "needs_you",
+        canOpenOwner: false,
+        attention: {
+          kind: "question",
+          evidence: "last_known",
+          observedAt: "2026-08-22T10:00:00.000Z",
+        },
+      }],
+    });
+
+    expect(helper.presentedNotifications).toEqual([]);
+    expect(helper.newlyPresentedNotificationIDs).toEqual([[]]);
+  });
+
+  it("does not replay a recovered row when another attention resolves in the same update", async () => {
+    const { services, helper } = await notificationFixture();
+    const recovered = { ...session, id: "recovered-ready", section: "ready" as const };
+    const departing = { ...session, id: "departing-ready", section: "ready" as const };
+
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 1, sessions: [recovered, departing],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 2,
+      sessions: [{ ...recovered, canOpenOwner: false }, { ...departing, section: "working" }],
+    });
+    services.reconcileSessions({
+      type: "session_snapshot", revision: 3,
+      sessions: [recovered, { ...departing, section: "working" }],
+    });
+
+    expect(helper.notificationPresentations.at(-1)?.notifications.map(({ sessionId }) => sessionId))
+      .toEqual([]);
+    expect(helper.notificationPresentations.at(-1)?.presentNew).toBe(false);
+    expect(helper.newlyPresentedNotificationIDs.at(-1)).toEqual([]);
+  });
+
   it("replaces stale approvals and removes resolved notices without Dock badges", async () => {
     let toolUseId = "tool-1";
     const { services, effects, helper } = await notificationFixture(() => ({
@@ -321,7 +487,7 @@ describe("native services", () => {
       { ids: [], presentNew: false },
       { ids: [firstId], presentNew: true },
       { ids: [expect.not.stringMatching(firstId ?? "")], presentNew: true },
-      { ids: [], presentNew: true },
+      { ids: [], presentNew: false },
     ]);
     expect(effects).toEqual([]);
   });

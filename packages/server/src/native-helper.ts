@@ -194,6 +194,8 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     notifications: NativeHelperNotification[];
     presentNew: boolean;
   }> = [];
+  /** IDs that the native controller would schedule for each reconciliation. */
+  readonly newlyPresentedNotificationIDs: string[][] = [];
   presentedNavigatorPills: NativeHelperPill[] = [];
   presentedUsageGlances: NativeHelperUsageGlance[] = [];
   shortcutModifierFamily: AppSettings["sessionShortcutModifierFamily"] = "optionCommand";
@@ -242,6 +244,13 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     notifications: NativeHelperNotification[],
     presentNew: boolean,
   ): Promise<void> {
+    const currentIDs = new Set(notifications.map(({ id }) => id));
+    this.newlyPresentedNotificationIDs.push(presentNew
+      ? notifications
+        .filter(({ id }) => !this.knownNotificationIDs.has(id))
+        .map(({ id }) => id)
+      : []);
+    this.knownNotificationIDs = currentIDs;
     this.presentedNotifications = structuredClone(notifications);
     this.presentedNewNotifications = presentNew;
     this.notificationPresentations.push({
@@ -249,6 +258,8 @@ export class FakeNativeHelper implements NativeHelperAdapter {
       presentNew,
     });
   }
+
+  private knownNotificationIDs = new Set<string>();
 
   async reconcilePiRestoration(update: NativeHelperPiRestorationUpdate): Promise<void> {
     this.piRestorationCandidates = structuredClone(update.candidates);

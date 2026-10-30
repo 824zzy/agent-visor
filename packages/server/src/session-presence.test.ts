@@ -460,6 +460,73 @@ describe("SessionRepository presence contract", () => {
       .toContain("downgrade-fixture");
   });
 
+  it("restores one exact conversation across Sessions, Alfred and native navigation without changing attention", async () => {
+    let phase: "open" | "unavailable" = "open";
+    const observedAt = "2026-10-26T10:00:00.000Z";
+    const provider = {
+      id: "claude_code" as const,
+      discover: async () => [{
+        ...discovered("transition-fixture", {
+          state: phase === "open" ? "open" : "unknown",
+          evidence: phase === "open" ? "frontend" : "unavailable",
+          observedAt,
+        }, "ready"),
+        title: "Transition fixture",
+        subtitle: "Unopened completion",
+        canOpenOwner: phase === "open",
+        ambientEligible: phase === "open",
+        conversationState: phase === "open" ? "open" as const : "unknown" as const,
+        completionUnseen: true,
+        updatedAt: observedAt,
+      }],
+      discoveryAuthority: () => "authoritative" as const,
+    };
+    const repository = new SessionRepository([provider], { now: () => new Date(observedAt) });
+
+    const open = await repository.refresh();
+    expect(selectSessions(open.sessions, "transition").orderedSessions.map(({ id }) => id))
+      .toEqual(["transition-fixture"]);
+    expect(alfredResults(open, "transition").items.map(({ arg }) => arg))
+      .toEqual(["transition-fixture"]);
+    expect(menuPresentation(open, [], new Date(observedAt).valueOf()).navigatorPills.map(({ id }) => id))
+      .toContain("transition-fixture");
+
+    phase = "unavailable";
+    const hidden = await repository.refresh();
+    const hiddenRow = hidden.sessions.find(({ id }) => id === "transition-fixture");
+    expect(hiddenRow).toMatchObject({
+      id: "transition-fixture",
+      title: "Transition fixture",
+      canOpenOwner: false,
+      completionUnseen: true,
+      updatedAt: observedAt,
+      presence: { state: "unknown", evidence: "unavailable" },
+    });
+    expect(selectSessions(hidden.sessions, "transition").orderedSessions).toEqual([]);
+    const hiddenAlfred = alfredResults(hidden, "transition").items;
+    expect(hiddenAlfred.some(({ arg }) => arg === "transition-fixture")).toBe(false);
+    expect(hiddenAlfred.every(({ valid }) => !valid)).toBe(true);
+    expect(menuPresentation(hidden, [], new Date(observedAt).valueOf()).navigatorPills.map(({ id }) => id))
+      .not.toContain("transition-fixture");
+
+    phase = "open";
+    const recovered = await repository.refresh();
+    const recoveredRow = recovered.sessions.find(({ id }) => id === "transition-fixture");
+    expect(recoveredRow).toMatchObject({
+      id: "transition-fixture",
+      canOpenOwner: true,
+      completionUnseen: true,
+      updatedAt: observedAt,
+      presence: { state: "open", evidence: "frontend" },
+    });
+    expect(selectSessions(recovered.sessions, "transition").orderedSessions.map(({ id }) => id))
+      .toEqual(["transition-fixture"]);
+    expect(alfredResults(recovered, "transition").items.map(({ arg }) => arg))
+      .toEqual(["transition-fixture"]);
+    expect(menuPresentation(recovered, [], new Date(observedAt).valueOf()).navigatorPills.map(({ id }) => id))
+      .toContain("transition-fixture");
+  });
+
   it("reopens isolated retained state without reviving live proof or completion attention", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "agent-visor-saved-reopen-"));
     const historyPath = path.join(root, "retained-history.json");

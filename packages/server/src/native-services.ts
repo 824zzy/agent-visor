@@ -23,7 +23,15 @@ export class NativeServicesRepository implements NativeServicesSource {
   private revision = 0;
   private state: NativeServicesState;
   private readonly listeners = new Set<(state: NativeServicesState) => void>();
+  /**
+   * Attention observation is canonical session state, not the filtered list
+   * currently eligible for native delivery. Keeping it separate means a row
+   * that disappears because its route is unavailable does not look like a
+   * new attention event when discovery later restores its route.
+   */
   private previousAttentionKeys: Set<string> | undefined;
+  /** IDs most recently sent to the native helper's deliverable projection. */
+  private previousPresentedNotificationIDs: Set<string> | undefined;
 
   constructor(private readonly options: {
     settings: SettingsRepository;
@@ -141,12 +149,12 @@ export class NativeServicesRepository implements NativeServicesSource {
 
   reconcileSessions(snapshot: SessionSnapshot): void {
     this.reconcilePiRestoration();
+    const attentionKeys = new Set<string>();
     const notifications = snapshot.sessions.flatMap((session) => {
       // Headless Codex exec records are machine-owned. Keep them in the
       // session snapshot for search, but never turn their lifecycle into a
       // user-facing notification.
       if (session.sessionClass === "automation"
-        || !sessionHasUsableSessionResult(session)
         || (session.section !== "needs_you" && session.section !== "ready")) return [];
       const pending = this.options.pendingAction?.(session.id);
       const approval = session.section === "needs_you" && pending?.type === "approval"
@@ -155,6 +163,12 @@ export class NativeServicesRepository implements NativeServicesSource {
       const key = approval
         ? `${session.id}|approval|${approval.toolUseId}`
         : `${session.id}|turn`;
+      const currentRequest = session.section === "needs_you"
+        && (session.attention === undefined || session.attention.evidence === "current");
+      if (session.section === "ready" || currentRequest) {
+        attentionKeys.add(key);
+      }
+      if (!sessionHasUsableSessionResult(session)) return [];
       return [{
         id: notificationId(key),
         sessionId: session.id,
@@ -171,13 +185,36 @@ export class NativeServicesRepository implements NativeServicesSource {
         sound: this.state.settings.notificationSound,
       }];
     });
-    const currentKeys = new Set(notifications.map(({ id }) => id));
     const previousKeys = this.previousAttentionKeys;
-    this.previousAttentionKeys = currentKeys;
-    void this.options.helper.reconcileNotifications(notifications, previousKeys !== undefined)
-      .catch((error: unknown) => {
-        console.warn(`Agent Visor notification update failed: ${String(error)}`);
-      });
+    // An empty startup snapshot contains no evidence with which to classify a
+    // later persisted completion. Keep the canonical observation unseeded
+    // until the first non-empty snapshot, while still recording an empty
+    // deliverable set below.
+    if (!(previousKeys === undefined && snapshot.sessions.length === 0)) {
+      this.previousAttentionKeys = attentionKeys;
+    }
+    const previousPresentedIDs = this.previousPresentedNotificationIDs;
+    const newlyObservedNotificationIDs = previousKeys === undefined
+      ? new Set<string>()
+      : new Set([...attentionKeys]
+        .filter((key) => !previousKeys.has(key))
+        .map(notificationId));
+    const deliverableNotifications = previousPresentedIDs === undefined
+      ? notifications
+      : notifications.filter(({ id }) => previousPresentedIDs.has(id)
+        || newlyObservedNotificationIDs.has(id));
+    const newlyDeliverableNotificationIDs = new Set(
+      deliverableNotifications
+        .filter(({ id }) => newlyObservedNotificationIDs.has(id))
+        .map(({ id }) => id),
+    );
+    this.previousPresentedNotificationIDs = new Set(deliverableNotifications.map(({ id }) => id));
+    void this.options.helper.reconcileNotifications(
+      deliverableNotifications,
+      newlyDeliverableNotificationIDs.size > 0,
+    ).catch((error: unknown) => {
+      console.warn(`Agent Visor notification update failed: ${String(error)}`);
+    });
   }
 
   async refresh(): Promise<void> {
