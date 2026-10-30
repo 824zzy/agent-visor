@@ -15,7 +15,11 @@ import type {
   RetainedHistoryOriginLookup,
 } from "../sessions.js";
 import type { ProcessRecord, ProviderEnvironment } from "./environment.js";
-import { CodexTranscriptReader, type CodexTranscriptState } from "./codex-lifecycle.js";
+import {
+  CodexTranscriptReader,
+  type CodexLifecycle,
+  type CodexTranscriptState,
+} from "./codex-lifecycle.js";
 import { type CodexCliObservation } from "./codex-cli-observer.js";
 import type { HerdrSurfaceTarget } from "./herdr.js";
 import type { RetainedHistoryRecord, RetainedHistoryResumeCapability } from "../retained-history.js";
@@ -566,37 +570,22 @@ export class CodexProvider implements ProviderAdapter {
     current: DiscoveredProviderSession,
     transcript: CodexTranscriptState,
   ): DiscoveredProviderSession | undefined {
-    const lifecycle = transcript.lifecycle;
-    if (!lifecycle) return undefined;
-    const asyncQuestionAt = transcript.pendingAsyncQuestions?.reduce<string | undefined>(
-      (latest, question) => !latest || question.observedAt > latest ? question.observedAt : latest,
-      undefined,
+    const projection = projectCodexLifecycle(
+      transcript,
+      current.conversationState,
+      current.updatedAt,
+      this.environment.now(),
     );
-    const phase = asyncQuestionAt || (transcript.pendingQuestionIds?.length && lifecycle.phase === "working")
-      ? "needs_you"
-      : transcriptPhase({
-        marker: lifecycle.phase === "working" ? "started" : "completed",
-        transcriptModifiedAt: lifecycle.phase === "working" ? transcript.activityAt : lifecycle.observedAt,
-        now: this.environment.now(),
-      });
-    const codexLifecycle = phase === "recent" && lifecycle.phase === "working" ? undefined : lifecycle;
-    if (!codexLifecycle) return undefined;
-    const section = current.conversationState === "archived" || phase === "recent" ? "history" : phase;
-    const updatedAt = section === "needs_you"
-      ? [transcript.questionAt, asyncQuestionAt].filter((at): at is string => Boolean(at)).sort().at(-1)
-        ?? current.updatedAt
-      : codexLifecycle.phase === "working"
-        ? transcript.activityAt ?? codexLifecycle.observedAt
-        : codexLifecycle.observedAt;
+    if (!projection.lifecycle || !projection.turnState) return undefined;
     return {
       ...current,
-      section,
-      subtitle: section === "needs_you" ? "Answer required in Codex"
-        : section === "working" ? "Agent is working" : section === "ready" ? "Ready to continue" : current.subtitle,
-      updatedAt,
-      codexLifecycle,
-      turnState: section === "needs_you" ? "needs_you" : codexLifecycle.phase,
-      ...(codexLifecycle.turnId ? { turnId: codexLifecycle.turnId } : {}),
+      section: projection.section,
+      subtitle: projection.section === "needs_you" ? "Answer required in Codex"
+        : projection.section === "working" ? "Agent is working" : projection.section === "ready" ? "Ready to continue" : current.subtitle,
+      updatedAt: projection.updatedAt,
+      codexLifecycle: projection.lifecycle,
+      turnState: projection.turnState,
+      ...(projection.lifecycle.turnId ? { turnId: projection.lifecycle.turnId } : {}),
     };
   }
 
@@ -713,7 +702,6 @@ export class CodexProvider implements ProviderAdapter {
     const sessionClass = thread.source === "exec"
       ? "automation" as const
       : (thread.source === "cli" && !movedToDesktop) || terminalTarget || herdrTarget || cliWithoutBinding ? "terminal" as const : "interactive" as const;
-    const lifecycle = transcript?.lifecycle;
     const managedBy = transcript?.originator === "Agent Room" ? "Agent Room" as const : undefined;
     // Transcript markers are claims, not liveness. A desktop turn whose process
     // died right after `task_started` never writes a completion marker, so the
@@ -724,21 +712,14 @@ export class CodexProvider implements ProviderAdapter {
     // time is not activity: opening an old thread also writes settings records.
     // Catalog membership is a separate policy: a dormant thread stays listed
     // and openable as Recent.
-    const asyncQuestionAt = transcript?.pendingAsyncQuestions?.reduce<string | undefined>(
-      (latest, question) => !latest || question.observedAt > latest ? question.observedAt : latest, undefined,
+    const projection = projectCodexLifecycle(
+      transcript,
+      thread.archived ? "archived" : "open",
+      iso(thread.updatedAt * 1_000),
+      this.environment.now(),
     );
-    const phase = asyncQuestionAt || (transcript?.pendingQuestionIds?.length && lifecycle?.phase === "working") ? "needs_you" : lifecycle
-      ? transcriptPhase({
-        marker: lifecycle.phase === "working" ? "started" : "completed",
-        transcriptModifiedAt: lifecycle.phase === "ready" ? lifecycle.observedAt : transcript?.activityAt,
-        now: this.environment.now(),
-      })
-      : "recent";
-    // A dead start marker is not lifecycle evidence: it must not gate hooks or
-    // report a turn in progress. A dormant completion is still a true "turn
-    // complete" fact, only too old to deserve Ready attention.
-    const codexLifecycle = phase === "recent" && lifecycle?.phase === "working" ? undefined : lifecycle;
-    const section = thread.archived || phase === "recent" ? "history" : phase;
+    const codexLifecycle = projection.lifecycle;
+    const section = projection.section;
     const desktopTarget: DiscoveredProviderSession["controlTarget"] = instance.pid
       ? { kind: "codex_thread", target: {
           pid: instance.pid, home: instance.path, threadId: thread.id,
@@ -762,8 +743,7 @@ export class CodexProvider implements ProviderAdapter {
       owner,
       ...(sourceProfile ? { sourceProfile } : {}),
       section,
-      updatedAt: section === "needs_you" ? [transcript?.questionAt, asyncQuestionAt].filter((at): at is string => Boolean(at)).sort().at(-1)!
-        : codexLifecycle?.observedAt ?? iso(thread.updatedAt * 1_000),
+      updatedAt: projection.updatedAt,
       ...(codexLifecycle ? { codexLifecycle } : {}),
       conversationState: thread.archived ? "archived" : "open",
       presence,
@@ -824,6 +804,55 @@ export class CodexProvider implements ProviderAdapter {
     }
     return value;
   }
+}
+
+type CodexLifecycleProjection = {
+  lifecycle?: CodexLifecycle;
+  section: DiscoveredProviderSession["section"];
+  turnState?: DiscoveredProviderSession["turnState"];
+  updatedAt: string;
+};
+
+/** Keep discovery and direct transcript updates on one lifecycle projection. */
+function projectCodexLifecycle(
+  transcript: CodexTranscriptState | undefined,
+  conversationState: DiscoveredProviderSession["conversationState"] | undefined,
+  fallbackUpdatedAt: string,
+  now: Date,
+): CodexLifecycleProjection {
+  const lifecycle = transcript?.lifecycle;
+  const asyncQuestionAt = transcript?.pendingAsyncQuestions?.reduce<string | undefined>(
+    (latest, question) => !latest || question.observedAt > latest ? question.observedAt : latest,
+    undefined,
+  );
+  const phase = asyncQuestionAt || (transcript?.pendingQuestionIds?.length && lifecycle?.phase === "working")
+    ? "needs_you" as const
+    : lifecycle
+      ? transcriptPhase({
+        marker: lifecycle.phase === "working" ? "started" : "completed",
+        transcriptModifiedAt: lifecycle.phase === "working" ? transcript?.activityAt : lifecycle.observedAt,
+        now,
+      })
+      : "recent" as const;
+  // A dead start marker is not lifecycle evidence: it must not gate hooks or
+  // report a turn in progress. A dormant completion is still a true turn
+  // complete fact, only too old to deserve Ready attention.
+  const projectedLifecycle = phase === "recent" && lifecycle?.phase === "working" ? undefined : lifecycle;
+  const section = conversationState === "archived" || phase === "recent" ? "history" : phase;
+  const updatedAt = section === "needs_you"
+    ? [transcript?.questionAt, asyncQuestionAt].filter((at): at is string => Boolean(at)).sort().at(-1)
+      ?? fallbackUpdatedAt
+    : projectedLifecycle?.phase === "working"
+      ? transcript?.activityAt ?? projectedLifecycle.observedAt
+      : projectedLifecycle?.observedAt ?? fallbackUpdatedAt;
+  return {
+    lifecycle: projectedLifecycle,
+    section,
+    turnState: projectedLifecycle
+      ? section === "needs_you" ? "needs_you" : projectedLifecycle.phase
+      : undefined,
+    updatedAt,
+  };
 }
 
 function sameLifecycleProjection(

@@ -3262,9 +3262,16 @@ export class SessionRepository {
     // authoritative when a hook is stale or belongs to an older turn.
     const merged = applyHooks([resolved], this.hookBySession);
     const record = merged.find((candidate) => candidate.id === sessionId) ?? resolved;
-    let copy = structuredClone(record);
     const previousRoute = this.openedSessionBySession.get(sessionId)
       ?? this.chatBySession.get(sessionId);
+    let copy = structuredClone(record);
+    // Exact resolution refreshes route and identity evidence, but its read
+    // may have started before a fast lifecycle event. Keep the newer Codex
+    // lifecycle fields from the opened cache while accepting the resolver's
+    // newer route/control metadata.
+    if (previousRoute?.provider === "codex" && copy.provider === "codex") {
+      copy = mergeCodexLifecycleEvidence(copy, previousRoute);
+    }
     if (!recoverTentativeRoute
       && previousRoute?.provider === "codex"
       && previousRoute.messageTransport === "codex_app_server"
@@ -4427,15 +4434,29 @@ function mergeCodexLifecycleEvidence(
   const currentAt = currentLifecycle ? Date.parse(currentLifecycle.observedAt) : Number.NEGATIVE_INFINITY;
   if (Number.isFinite(incomingAt) && Number.isFinite(currentAt) && incomingAt < currentAt) return current;
   // Equal lifecycle timestamps can carry a newly observed unanswered
-  // question or newer progress. Permit those semantic updates, but reject
-  // equal duplicate boundaries and any weaker presentation.
-  if (incomingAt === currentAt
-    && incoming.section === current.section
-    && incoming.turnState === current.turnState) {
+  // question or newer progress. Compare the semantic activity timestamp
+  // before considering the presentation phase: a fast question observed at
+  // the turn start must not overwrite a catalog read that has since seen its
+  // reply and carries newer activity.
+  if (incomingAt === currentAt) {
+    const currentTurnId = currentLifecycle?.turnId;
+    const incomingTurnId = incoming.codexLifecycle.turnId;
+    // A terminal boundary is monotonic for one turn. Conversely, a Ready
+    // record from another turn cannot finish the currently observed turn.
+    // Equal timestamps without a shared turn identity are ambiguous; retain
+    // the current terminal state rather than reviving stale work.
+    if (currentLifecycle?.phase === "ready" && incoming.codexLifecycle.phase === "working"
+      && (!currentTurnId || !incomingTurnId || currentTurnId === incomingTurnId)) return current;
+    if (currentLifecycle?.phase === "working" && incoming.codexLifecycle.phase === "ready"
+      && currentTurnId && incomingTurnId && currentTurnId !== incomingTurnId) return current;
     const incomingActivityAt = Date.parse(incoming.updatedAt);
     const currentActivityAt = Date.parse(current.updatedAt);
-    if (!Number.isFinite(incomingActivityAt) || !Number.isFinite(currentActivityAt)
-      || incomingActivityAt <= currentActivityAt) return current;
+    if (Number.isFinite(incomingActivityAt) && Number.isFinite(currentActivityAt)
+      && incomingActivityAt < currentActivityAt) return current;
+    if (incoming.section === current.section
+      && incoming.turnState === current.turnState
+      && (!Number.isFinite(incomingActivityAt) || !Number.isFinite(currentActivityAt)
+        || incomingActivityAt <= currentActivityAt)) return current;
   }
   const updated: DiscoveredProviderSession = {
     ...current,

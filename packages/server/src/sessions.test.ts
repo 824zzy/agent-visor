@@ -3902,7 +3902,9 @@ describe("SessionRepository", () => {
       discover: async () => [structuredClone(ready)],
       subscribeLifecycle: (listener) => { emit = listener; return () => undefined; },
     };
-    const repository = new SessionRepository([provider]);
+    const repository = new SessionRepository([provider], {
+      now: () => new Date("2026-10-30T20:00:02.000Z"),
+    });
     await repository.refresh();
     emit({
       ...ready,
@@ -3919,6 +3921,119 @@ describe("SessionRepository", () => {
 
     expect(repository.current().sessions.find(({ id }) => id === sessionId)).toMatchObject({
       section: "working", sessionState: { turn: "working" },
+    });
+  });
+
+  it("does not let a late exact Codex refresh overwrite a newer opened-chat lifecycle update", async () => {
+    const sessionId = "codex-opened-late-lifecycle";
+    const ready: DiscoveredProviderSession = {
+      ...readyLive,
+      id: sessionId,
+      provider: "codex",
+      owner: "Codex",
+      section: "ready",
+      turnState: "ready",
+      conversationState: "open",
+      codexLifecycle: { phase: "ready", observedAt: "2026-10-30T20:00:00.000Z", turnId: "turn-1" },
+    };
+    let resolveCount = 0;
+    let entered!: () => void;
+    let release!: () => void;
+    const exactEntered = new Promise<void>((resolve) => { entered = resolve; });
+    const exactGate = new Promise<void>((resolve) => { release = resolve; });
+    let emit!: (session: DiscoveredProviderSession) => void;
+    const provider: ProviderAdapter = {
+      id: "codex",
+      discover: async () => [structuredClone(ready)],
+      resolve: async (id) => {
+        if (id !== sessionId) return undefined;
+        resolveCount += 1;
+        if (resolveCount === 2) {
+          entered();
+          await exactGate;
+        }
+        return structuredClone(ready);
+      },
+      subscribeLifecycle: (listener) => { emit = listener; return () => undefined; },
+    };
+    const repository = new SessionRepository([provider], {
+      now: () => new Date("2026-10-30T20:00:02.000Z"),
+    });
+    await repository.refresh();
+    await expect(repository.chatOpened(sessionId, "late-refresh-lease")).resolves.toBeUndefined();
+
+    const refresh = repository.refresh();
+    await exactEntered;
+    emit({
+      ...ready,
+      section: "working",
+      subtitle: "Agent is working",
+      turnState: "working",
+      updatedAt: "2026-10-30T20:00:01.000Z",
+      codexLifecycle: { phase: "working", observedAt: "2026-10-30T20:00:01.000Z", turnId: "turn-2" },
+      turnId: "turn-2",
+    });
+    expect(repository.current().sessions.find(({ id }) => id === sessionId)).toMatchObject({
+      section: "working", sessionState: { turn: "working" },
+    });
+
+    release();
+    await refresh;
+    expect(repository.current().sessions.find(({ id }) => id === sessionId)).toMatchObject({
+      section: "working", sessionState: { turn: "working" },
+    });
+  });
+
+  it.each([
+    {
+      name: "a stale Working event after the same-turn completion",
+      currentSection: "ready" as const, currentPhase: "ready" as const, currentTurn: "turn-2",
+      incomingSection: "working" as const, incomingPhase: "working" as const, incomingTurn: "turn-2",
+      expectedSection: "ready" as const,
+    },
+    {
+      name: "a completion from a different turn",
+      currentSection: "working" as const, currentPhase: "working" as const, currentTurn: "turn-2",
+      incomingSection: "ready" as const, incomingPhase: "ready" as const, incomingTurn: "turn-1",
+      expectedSection: "working" as const,
+    },
+  ])("rejects equal-time Codex lifecycle evidence when $name", async ({
+    currentSection, currentPhase, currentTurn, incomingSection, incomingPhase, incomingTurn, expectedSection,
+  }) => {
+    const sessionId = `codex-equal-time-${currentSection}-${incomingSection}`;
+    const observedAt = "2026-10-30T20:00:00.000Z";
+    const current: DiscoveredProviderSession = {
+      ...readyLive,
+      id: sessionId,
+      provider: "codex",
+      owner: "Codex",
+      section: currentSection,
+      turnState: currentSection,
+      conversationState: "open",
+      updatedAt: observedAt,
+      codexLifecycle: { phase: currentPhase, observedAt, turnId: currentTurn },
+    };
+    let emit!: (session: DiscoveredProviderSession) => void;
+    const provider: ProviderAdapter = {
+      id: "codex",
+      discover: async () => [structuredClone(current)],
+      subscribeLifecycle: (listener) => { emit = listener; return () => undefined; },
+    };
+    const repository = new SessionRepository([provider], {
+      now: () => new Date("2026-10-30T20:00:01.000Z"),
+    });
+    await repository.refresh();
+    emit({
+      ...current,
+      section: incomingSection,
+      subtitle: incomingSection === "working" ? "Agent is working" : "Ready to continue",
+      turnState: incomingSection,
+      codexLifecycle: { phase: incomingPhase, observedAt, turnId: incomingTurn },
+    });
+    await repository.refresh();
+    expect(repository.current().sessions.find(({ id }) => id === sessionId)).toMatchObject({
+      section: expectedSection,
+      sessionState: { turn: expectedSection },
     });
   });
 
@@ -3998,9 +4113,7 @@ describe("SessionRepository", () => {
     const updates: SessionSnapshot[] = [];
     repository.subscribe((snapshot) => updates.push(snapshot));
     await repository.refresh();
-    const close = (repository as SessionRepository & { close?: () => Promise<void> }).close;
-    expect(close).toBeTypeOf("function");
-    await close?.call(repository);
+    await repository.close();
 
     const updateCount = updates.length;
     emit({ ...record, section: "working", subtitle: "Agent is working", turnState: "working",
@@ -4042,7 +4155,9 @@ describe("SessionRepository", () => {
         return () => undefined;
       },
     };
-    const repository = new SessionRepository([provider]);
+    const repository = new SessionRepository([provider], {
+      now: () => new Date("2026-10-30T20:00:02.000Z"),
+    });
     await repository.refresh();
     delayed = true;
     const refresh = repository.refresh();
@@ -4092,7 +4207,9 @@ describe("SessionRepository", () => {
         return () => undefined;
       },
     };
-    const repository = new SessionRepository([provider]);
+    const repository = new SessionRepository([provider], {
+      now: () => new Date("2026-10-30T20:00:02.000Z"),
+    });
     await repository.refresh();
     emit(question);
     delayed = true;

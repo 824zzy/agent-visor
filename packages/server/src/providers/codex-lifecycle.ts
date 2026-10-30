@@ -78,6 +78,7 @@ export class CodexTranscriptReader {
         const question = pendingAsyncQuestions.get(reply.callId);
         if (!question || observedAt < question.observedAt) continue;
         question.remaining = question.remaining.filter((index) => index !== reply.index);
+        if (!activityAt || observedAt > activityAt) activityAt = observedAt;
         if (!question.remaining.length) pendingAsyncQuestions.delete(reply.callId);
       }
     };
