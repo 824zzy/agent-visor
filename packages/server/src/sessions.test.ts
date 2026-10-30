@@ -3997,7 +3997,19 @@ describe("SessionRepository", () => {
       incomingSection: "ready" as const, incomingPhase: "ready" as const, incomingTurn: "turn-1",
       expectedSection: "working" as const,
     },
-  ])("rejects equal-time Codex lifecycle evidence when $name", async ({
+    {
+      name: "a completion with an ambiguous turn identity",
+      currentSection: "working" as const, currentPhase: "working" as const, currentTurn: "turn-2",
+      incomingSection: "ready" as const, incomingPhase: "ready" as const, incomingTurn: undefined,
+      expectedSection: "working" as const,
+    },
+    {
+      name: "an idless completion with no newer activity",
+      currentSection: "working" as const, currentPhase: "working" as const, currentTurn: undefined,
+      incomingSection: "ready" as const, incomingPhase: "ready" as const, incomingTurn: undefined,
+      expectedSection: "working" as const,
+    },
+  ])("handles equal-time Codex lifecycle evidence when $name", async ({
     currentSection, currentPhase, currentTurn, incomingSection, incomingPhase, incomingTurn, expectedSection,
   }) => {
     const sessionId = `codex-equal-time-${currentSection}-${incomingSection}`;
@@ -4034,6 +4046,47 @@ describe("SessionRepository", () => {
     expect(repository.current().sessions.find(({ id }) => id === sessionId)).toMatchObject({
       section: expectedSection,
       sessionState: { turn: expectedSection },
+    });
+  });
+
+  it("keeps an equal-time Working turn replacement for its later completion", async () => {
+    const sessionId = "codex-equal-time-working-replacement";
+    const observedAt = "2026-10-30T20:00:00.000Z";
+    const current: DiscoveredProviderSession = {
+      ...readyLive,
+      id: sessionId,
+      provider: "codex",
+      owner: "Codex",
+      section: "working",
+      turnState: "working",
+      conversationState: "open",
+      updatedAt: observedAt,
+      codexLifecycle: { phase: "working", observedAt, turnId: "turn-1" },
+    };
+    let emit!: (session: DiscoveredProviderSession) => void;
+    const provider: ProviderAdapter = {
+      id: "codex",
+      discover: async () => [structuredClone(current)],
+      subscribeLifecycle: (listener) => { emit = listener; return () => undefined; },
+    };
+    const repository = new SessionRepository([provider], {
+      now: () => new Date("2026-10-30T20:00:01.000Z"),
+    });
+    await repository.refresh();
+    emit({
+      ...current,
+      codexLifecycle: { phase: "working", observedAt, turnId: "turn-2" },
+    });
+    expect(repository.current().sessions[0]?.section).toBe("working");
+    emit({
+      ...current,
+      section: "ready",
+      subtitle: "Ready to continue",
+      turnState: "ready",
+      codexLifecycle: { phase: "ready", observedAt, turnId: "turn-2" },
+    });
+    expect(repository.current().sessions[0]).toMatchObject({
+      section: "ready", sessionState: { turn: "ready" },
     });
   });
 

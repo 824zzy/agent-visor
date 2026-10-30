@@ -77,8 +77,8 @@ export interface ProviderEnvironment {
     visit: (line: string) => void,
     startAt?: number,
   ): Promise<number>;
-  /** Notify a provider when a known Codex rollout receives a filesystem update. */
-  watchCodexTranscript?(file: string, onChange: () => void): () => void;
+  /** Notify a provider of rollout updates; report an exhausted unavailable handle for normal-cadence recovery. */
+  watchCodexTranscript?(file: string, onChange: () => void, onUnavailable?: () => void): () => void;
   sqlite(database: string, sql: string): Promise<unknown[]>;
   /** Optional provider-owned settings catalog used by interactive Codex chat. */
   codexSettingsCatalog?(cwd: string): Promise<CodexSettingsCatalog | undefined>;
@@ -145,17 +145,30 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
     return readCodexCliObservation(pid, home);
   }
 
-  watchCodexTranscript(file: string, onChange: () => void): () => void {
+  watchCodexTranscript(file: string, onChange: () => void, onUnavailable?: () => void): () => void {
     const directory = path.dirname(file);
     const basename = path.basename(file);
     let fileWatcher: ReturnType<typeof watchFile> | undefined;
     let directoryWatcher: ReturnType<typeof watchFile> | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let retryAttempts = 0;
+    let unavailableNotified = false;
     let closed = false;
 
+    const reportUnavailable = () => {
+      if (closed || unavailableNotified) return;
+      unavailableNotified = true;
+      onUnavailable?.();
+    };
     const scheduleRebind = () => {
-      if (closed || retryTimer || retryAttempts >= 3) return;
+      if (closed || retryTimer) return;
+      if (retryAttempts >= 3) {
+        // A directory watcher alone cannot observe rollout contents. Once
+        // file attachment has exhausted its bounded retries, let the owner
+        // discard this handle so normal discovery can reinstall it.
+        if (!fileWatcher) reportUnavailable();
+        return;
+      }
       const delay = 25 * (2 ** retryAttempts);
       retryAttempts += 1;
       retryTimer = setTimeout(() => {
@@ -170,6 +183,7 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
         const watcher = watchFile(file, { persistent: false }, () => onChange());
         fileWatcher = watcher;
         retryAttempts = 0;
+        unavailableNotified = false;
         watcher.on("error", () => {
           if (fileWatcher === watcher) fileWatcher = undefined;
           watcher.close();

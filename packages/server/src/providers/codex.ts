@@ -500,8 +500,18 @@ export class CodexProvider implements ProviderAdapter {
     this.transcriptWatchers.get(session.id)?.();
     this.transcriptWatchers.delete(session.id);
     this.transcriptFiles.set(session.id, { file, rawThreadId });
-    const stop = this.environment.watchCodexTranscript(file, () => {
+    let stop: (() => void) | undefined;
+    stop = this.environment.watchCodexTranscript(file, () => {
       this.queueTranscriptObservation(session.id);
+    }, () => {
+      // An exhausted watcher is no longer a source of lifecycle evidence.
+      // Drop only this exact handle so a later authoritative discovery can
+      // reinstall it without disturbing healthy sessions or replacements.
+      if (this.transcriptFiles.get(session.id)?.file !== file
+        || this.transcriptWatchers.get(session.id) !== stop) return;
+      stop?.();
+      this.transcriptWatchers.delete(session.id);
+      this.transcriptFiles.delete(session.id);
     });
     this.transcriptWatchers.set(session.id, stop);
   }
