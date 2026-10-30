@@ -368,6 +368,10 @@ export interface SessionSnapshotSource {
 export interface ProviderAdapter {
   readonly id: ProviderID;
   discover(): Promise<DiscoveredProviderSession[]>;
+  /** Release provider observers during daemon shutdown. */
+  close?(): Promise<void>;
+  /** Publish lifecycle changes for already discovered sessions without a catalog refresh. */
+  subscribeLifecycle?(listener: (session: DiscoveredProviderSession) => void): () => void;
   /** Whether this discovery can establish provider-scoped absence for History. */
   discoveryAuthority?(): ProviderDiscoveryAuthority;
   /** Supply durable origin facts without restoring any provider control route. */
@@ -688,6 +692,10 @@ export class SessionRepository {
   }>>();
   private readonly codexEventPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private codexRouteEventUnsubscribe: (() => void) | undefined;
+  private readonly lifecycleUnsubscribers: Array<() => void> = [];
+  private closed = false;
+  /** Latest provider lifecycle evidence that must survive an overlapping refresh. */
+  private readonly fastLifecycleBySession = new Map<string, DiscoveredProviderSession>();
   private readonly chatSendRequestIdentity = new Map<string, string>();
   private readonly chatSendDeliveryIdentity = new Map<string, string>();
   private readonly chatSendIdentityOrder: Array<{
@@ -740,7 +748,11 @@ export class SessionRepository {
     const retainedOriginLookup: RetainedHistoryOriginLookup = (provider, sessionId) => {
       return this.retainedHistory?.getOriginForProvider(provider, sessionId);
     };
-    for (const provider of this.providers) provider.setRetainedHistoryOriginLookup?.(retainedOriginLookup);
+    for (const provider of this.providers) {
+      provider.setRetainedHistoryOriginLookup?.(retainedOriginLookup);
+      const unsubscribe = provider.subscribeLifecycle?.((session) => this.applyProviderLifecycle(session));
+      if (unsubscribe) this.lifecycleUnsubscribers.push(unsubscribe);
+    }
     this.chatPageReader = options.chatPageReader ?? readChatPage;
     this.chatUsageGlance = options.chatUsageGlance;
     const bootSessionUUID = canonicalBootSessionUUID(options.bootSessionUUID);
@@ -792,7 +804,22 @@ export class SessionRepository {
     });
   }
 
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.codexRouteEventUnsubscribe?.();
+    this.codexRouteEventUnsubscribe = undefined;
+    for (const timer of this.codexEventPublishTimers.values()) clearTimeout(timer);
+    this.codexEventPublishTimers.clear();
+    this.fastLifecycleBySession.clear();
+    for (const unsubscribe of this.lifecycleUnsubscribers.splice(0)) {
+      try { unsubscribe(); } catch { /* one provider cannot block shutdown */ }
+    }
+    await Promise.allSettled(this.providers.map((provider) => provider.close?.()));
+  }
+
   private handleCodexRouteEvent(event: CodexRouteEvent): void {
+    if (this.closed) return;
     const known = this.chatBySession.has(event.threadId)
       || this.openedSessionBySession.has(event.threadId)
       || this.controlBySession.has(event.threadId);
@@ -819,6 +846,18 @@ export class SessionRepository {
         expiresAt: Date.now() + 5 * 60_000,
       });
       while (identities.size > 64) identities.delete(identities.keys().next().value!);
+    }
+    // Turn boundaries are user-visible lifecycle evidence, not token/content
+    // deltas. Publish them immediately; the 50 ms content coalescer must not
+    // become a strict-latency floor for Working or Ready.
+    if (event.type === "turn_started" || event.type === "turn_completed") {
+      const pending = this.codexEventPublishTimers.get(event.threadId);
+      if (pending) {
+        clearTimeout(pending);
+        this.codexEventPublishTimers.delete(event.threadId);
+      }
+      this.publish([...this.lastByProvider.values()].flat());
+      return;
     }
     // Native events are redacted lifecycle signals. Coalesce a burst of
     // per-token deltas into one revision; the rollout remains the content
@@ -2792,6 +2831,66 @@ export class SessionRepository {
     }
   }
 
+  /**
+   * Apply a provider lifecycle observation to an already admitted row. This
+   * deliberately touches only lifecycle fields: catalog identity, presence,
+   * route ownership, and hidden-session admission remain discovery-owned.
+   */
+  private applyProviderLifecycle(session: DiscoveredProviderSession): void {
+    if (this.closed || session.provider !== "codex" || !session.codexLifecycle
+      || this.isHiddenSession(session.provider, session.id)) return;
+    const bucket = this.lastByProvider.get("codex");
+    const index = bucket?.findIndex(({ id }) => id === session.id) ?? -1;
+    if (!bucket || index < 0) return;
+    const current = bucket[index]!;
+    const updated = mergeCodexLifecycleEvidence(current, session);
+    if (updated === current) return;
+    bucket[index] = structuredClone(updated);
+    this.fastLifecycleBySession.set(session.id, structuredClone(session));
+    const opened = this.openedSessionBySession.get(session.id);
+    if (opened) {
+      this.openedSessionBySession.set(session.id, structuredClone(
+        mergeCodexLifecycleEvidence(opened, session),
+      ));
+    }
+    this.publish([...this.lastByProvider.values()].flat());
+  }
+
+  /** Re-apply an accepted lifecycle event after an overlapping discovery. */
+  private mergeFastLifecycle(
+    provider: ProviderID,
+    discovered: DiscoveredProviderSession[],
+  ): DiscoveredProviderSession[] {
+    const cloned = structuredClone(discovered);
+    if (provider !== "codex") return cloned;
+    const discoveredIDs = new Set(cloned.map(({ id }) => id));
+    // A lifecycle overlay is only a bridge across one overlapping catalog
+    // read. Do not retain entries for rows an authoritative discovery has
+    // removed; they cannot be allowed to revive a hidden or closed session
+    // on a later refresh.
+    for (const sessionId of this.fastLifecycleBySession.keys()) {
+      if (!discoveredIDs.has(sessionId)) this.fastLifecycleBySession.delete(sessionId);
+    }
+    const now = this.now().valueOf();
+    return cloned.map((session) => {
+      const fast = this.fastLifecycleBySession.get(session.id);
+      if (!fast) return session;
+      const fastAt = Date.parse(fast.codexLifecycle?.observedAt ?? "");
+      if (!Number.isFinite(fastAt)
+        || (now >= fastAt && now - fastAt >= TRANSCRIPT_STALE_CEILING_MS)) {
+        this.fastLifecycleBySession.delete(session.id);
+        return session;
+      }
+      const merged = mergeCodexLifecycleEvidence(session, fast);
+      const currentAt = Date.parse(session.codexLifecycle?.observedAt ?? "");
+      if (Number.isFinite(currentAt) && (currentAt > fastAt
+        || (currentAt === fastAt && merged === session))) {
+        this.fastLifecycleBySession.delete(session.id);
+      }
+      return merged;
+    });
+  }
+
   private acceptChatGeneration(sessionId: string, generation: number): string | undefined {
     const current = this.chatGenerationBySession.get(sessionId);
     if (current === undefined) {
@@ -3300,7 +3399,7 @@ export class SessionRepository {
           : sessions;
         const generation = (this.providerDiscoveryGeneration.get(provider.id) ?? 0) + 1;
         this.providerDiscoveryGeneration.set(provider.id, generation);
-        this.lastByProvider.set(provider.id, structuredClone(current));
+        this.lastByProvider.set(provider.id, this.mergeFastLifecycle(provider.id, current));
         this.providerDiscoveryAuthority.set(provider.id, authority);
         if (authority === "unavailable") this.providerInventoryUnavailable.add(provider.id);
         else this.providerInventoryUnavailable.delete(provider.id);
@@ -3311,7 +3410,7 @@ export class SessionRepository {
         this.providerInventoryUnavailable.add(provider.id);
         const current = (this.lastByProvider.get(provider.id) ?? [])
           .map((session) => presenceUnavailable(session, this.now().toISOString()));
-        this.lastByProvider.set(provider.id, structuredClone(current));
+        this.lastByProvider.set(provider.id, this.mergeFastLifecycle(provider.id, current));
         return current;
       }
     }));
@@ -3341,18 +3440,22 @@ export class SessionRepository {
     // current public ID while removing stale route authority and preserving
     // the prior positive admission/attention proof.
     const restored = this.restoreUnavailableRetainedSessions();
-    const allDiscovered = this.overlayUnavailableRetainedSessions(providerDiscovered, restored);
-    const visibleDiscovered = this.filteredDiscoveredSessions(allDiscovered);
     for (const [index, provider] of this.providers.entries()) {
       // Keep the adapter-owned bucket keyed by the adapter, not by the
       // row's normalized provider field. Some adapters intentionally surface
       // another provider's records (for example a Codex row discovered by a
       // Pi/automation observer). Preserve that contract and the clone
       // isolation established above while filtering durable tombstones.
-      this.lastByProvider.set(provider.id, structuredClone(
-        this.filteredDiscoveredSessions(discovered[index] ?? []),
-      ));
+      this.lastByProvider.set(provider.id, this.mergeFastLifecycle(provider.id,
+        this.filteredDiscoveredSessions(discovered[index] ?? [])));
     }
+    // The fast lifecycle overlay may have arrived while the provider catalog
+    // was in flight. Publish the merged buckets, not the pre-overlay catalog,
+    // so a stale refresh cannot erase a prompt start or completion.
+    const fastDiscovered = this.providers.flatMap((provider) =>
+      this.lastByProvider.get(provider.id) ?? []);
+    const allDiscovered = this.overlayUnavailableRetainedSessions(fastDiscovered, restored);
+    const visibleDiscovered = this.filteredDiscoveredSessions(allDiscovered);
     // Exact opened chats are refreshed independently of the provider's
     // bounded ambient catalog. This preserves their generation and delivery
     // ledgers while still allowing a recovered provider to restore authority.
@@ -4310,6 +4413,41 @@ function applyHooks(
     sessions.push({ ...hookSession(hook), subtitle: phase.subtitle });
   }
   return sessions;
+}
+
+function mergeCodexLifecycleEvidence(
+  current: DiscoveredProviderSession,
+  incoming: DiscoveredProviderSession,
+): DiscoveredProviderSession {
+  if (current.provider !== "codex" || incoming.provider !== "codex" || !incoming.codexLifecycle) {
+    return current;
+  }
+  const currentLifecycle = current.codexLifecycle;
+  const incomingAt = Date.parse(incoming.codexLifecycle.observedAt);
+  const currentAt = currentLifecycle ? Date.parse(currentLifecycle.observedAt) : Number.NEGATIVE_INFINITY;
+  if (Number.isFinite(incomingAt) && Number.isFinite(currentAt) && incomingAt < currentAt) return current;
+  // Equal lifecycle timestamps can carry a newly observed unanswered
+  // question or newer progress. Permit those semantic updates, but reject
+  // equal duplicate boundaries and any weaker presentation.
+  if (incomingAt === currentAt
+    && incoming.section === current.section
+    && incoming.turnState === current.turnState) {
+    const incomingActivityAt = Date.parse(incoming.updatedAt);
+    const currentActivityAt = Date.parse(current.updatedAt);
+    if (!Number.isFinite(incomingActivityAt) || !Number.isFinite(currentActivityAt)
+      || incomingActivityAt <= currentActivityAt) return current;
+  }
+  const updated: DiscoveredProviderSession = {
+    ...current,
+    section: incoming.section,
+    subtitle: incoming.subtitle,
+    updatedAt: incoming.updatedAt,
+    turnState: incoming.turnState,
+    codexLifecycle: incoming.codexLifecycle,
+  };
+  if (incoming.turnId) updated.turnId = incoming.turnId;
+  else delete updated.turnId;
+  return updated;
 }
 
 function isClaudeSettledHook(event: HookSessionEvent): boolean {
