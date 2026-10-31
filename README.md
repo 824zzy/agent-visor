@@ -368,6 +368,12 @@ release notes before publication. Public appcast and Homebrew metadata must be
 updated by the release owner in the same release publication; the packaging
 script alone does not publish an update.
 
+Before installing a candidate locally, run
+`scripts/validate-release-candidate.sh "/path/to/Agent Visor.app" Casks/agent-visor.rb`.
+The validator checks the app and native helper's stable signing identity.
+Ad-hoc fixtures require an explicit `--allow-local-adhoc` validation exception
+and must not replace the normal signed installation.
+
 Release maintainers run <code>scripts/build.sh</code> with the configured release
 identity, then run <code>scripts/create-release.sh</code> from the clean reviewed
 release commit. The release script is Electron-aware: it validates the

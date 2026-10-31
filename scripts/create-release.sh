@@ -375,7 +375,13 @@ release_distribution_mode_is_publishable \
     "$BUILD" \
     "$AGENT_VISOR_ADHOC_BRIDGE_VERSION" \
     "$AGENT_VISOR_ADHOC_BRIDGE_BUILD"
-"$SCRIPT_DIR/validate-release-candidate.sh" "$APP_PATH" "${LOCAL_CASKS[@]}"
+VALIDATION_ARGS=()
+if [[ "$RELEASE_DISTRIBUTION_MODE" == "ad-hoc" ]]; then
+    # The publishability check above limits this exception to the explicitly
+    # authorized, pinned migration bridge; ordinary releases stay stable.
+    VALIDATION_ARGS+=(--allow-local-adhoc)
+fi
+"$SCRIPT_DIR/validate-release-candidate.sh" ${VALIDATION_ARGS[@]+"${VALIDATION_ARGS[@]}"} "$APP_PATH" "${LOCAL_CASKS[@]}"
 echo "Public distribution mode: $RELEASE_DISTRIBUTION_MODE"
 echo ""
 

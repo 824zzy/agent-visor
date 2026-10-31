@@ -4,8 +4,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/release-publication.sh"
 
+ALLOW_LOCAL_ADHOC=0
+if [[ "${1:-}" == "--allow-local-adhoc" ]]; then
+    ALLOW_LOCAL_ADHOC=1
+    shift
+fi
+
 if (( $# < 2 )); then
-    echo "Usage: $0 /path/to/Agent\ Visor.app /path/to/cask.rb [...]" >&2
+    echo "Usage: $0 [--allow-local-adhoc] /path/to/Agent\ Visor.app /path/to/cask.rb [...]" >&2
     exit 2
 fi
 
@@ -18,6 +24,11 @@ DISTRIBUTION_MODE="$(release_distribution_mode "$SIGNING_INFO")"
 
 case "$DISTRIBUTION_MODE" in
     ad-hoc)
+        if [[ "$ALLOW_LOCAL_ADHOC" != "1" ]]; then
+            echo "ERROR: ad-hoc candidate cannot preserve installed permissions; use a stable signing identity before installation" >&2
+            echo "       --allow-local-adhoc is for isolated local/CI validation only" >&2
+            exit 1
+        fi
         for cask_path in "$@"; do
             if [[ ! -f "$cask_path" ]]; then
                 echo "ERROR: Homebrew cask not found: $cask_path" >&2
@@ -54,4 +65,8 @@ case "$DISTRIBUTION_MODE" in
         ;;
 esac
 
-echo "Release candidate PASS: $DISTRIBUTION_MODE distribution contract is intact."
+if [[ "$DISTRIBUTION_MODE" == "ad-hoc" ]]; then
+    echo "Local/CI candidate validation PASS: ad-hoc signing provides no installed permission continuity."
+else
+    echo "Release candidate PASS: $DISTRIBUTION_MODE distribution contract is intact."
+fi

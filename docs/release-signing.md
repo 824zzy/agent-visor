@@ -17,6 +17,24 @@ app name, bundle identifier, or enabled-looking row in System Settings. An
 ad-hoc signature is tied to the app's code hash, so an updated build can require
 the user to refresh Accessibility even when the previous row still looks on.
 
+Before replacing a local installation, validate the exact candidate:
+
+```bash
+scripts/validate-release-candidate.sh "/path/to/Agent Visor.app" Casks/agent-visor.rb
+```
+
+This gate requires a stable signature for both the app and its bundled native
+helper. The helper's designated requirement must match the pinned certificate;
+a matching signer name alone is insufficient. Packaging stable builds runs the
+same signature check before creating the archive. Keep the existing bundle
+identifiers and certificate when updating a working installation.
+
+Isolated tests that deliberately use ad-hoc artifacts must pass
+`--allow-local-adhoc` to the candidate validator. This exception validates the
+local/CI artifact format; it does not establish permission continuity for an
+installed app. Do not use that exception when activating a candidate over a
+certificate-signed installation.
+
 ## Supported Distribution Modes
 
 `scripts/create-release.sh` determines the mode from the exported app's actual

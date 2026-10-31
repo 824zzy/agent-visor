@@ -254,6 +254,9 @@ done
 codesign --force --deep --options runtime "${CODESIGN_TIMESTAMP[@]}" \
     --entitlements "$ENTITLEMENTS" --sign "$CODESIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
+if [[ "$BUILD_MODE" == "self-signed" || "$BUILD_MODE" == "developer-id" ]]; then
+    "$SCRIPT_DIR/verify-stable-release-signature.sh" "$APP"
+fi
 
 node "$SCRIPT_DIR/test-packaged-navigation.mjs" "$APP"
 

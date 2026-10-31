@@ -19,12 +19,19 @@ fi
 
 codesign --verify --deep --strict "$APP_PATH"
 
-signing_info="$(codesign -dvvv "$APP_PATH" 2>&1)"
-designated_requirement="$(codesign -d -r- "$APP_PATH" 2>&1)"
+SIGNATURE_TARGETS=("$APP_PATH")
+NATIVE_HELPER="$APP_PATH/Contents/Helpers/Agent Visor Native Helper.app"
+if [[ -d "$NATIVE_HELPER" ]]; then
+    SIGNATURE_TARGETS+=("$NATIVE_HELPER")
+fi
 
-release_signature_is_stable \
-    "$signing_info" \
-    "$designated_requirement" \
-    "$AGENT_VISOR_RELEASE_IDENTITY" \
-    "$AGENT_VISOR_RELEASE_CERT_SHA1"
+for target in "${SIGNATURE_TARGETS[@]}"; do
+    signing_info="$(codesign -dvvv "$target" 2>&1)"
+    designated_requirement="$(codesign -d -r- "$target" 2>&1)"
+    release_signature_is_stable \
+        "$signing_info" \
+        "$designated_requirement" \
+        "$AGENT_VISOR_RELEASE_IDENTITY" \
+        "$AGENT_VISOR_RELEASE_CERT_SHA1"
+done
 echo "Stable release signature PASS"

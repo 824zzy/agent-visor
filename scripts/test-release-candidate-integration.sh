@@ -105,14 +105,78 @@ ditto "$PROJECT_DIR/node_modules/smol-toml" "$APP_PATH/Contents/Resources/app/no
 cp "$PROJECT_DIR/node_modules/smol-toml/LICENSE" "$APP_PATH/Contents/Resources/ThirdPartyLicenses/smol-toml.LICENSE"
 codesign --force --options runtime --entitlements "$ENTITLEMENTS_PATH" --sign - "$APP_PATH"
 
-"$SCRIPT_DIR/validate-release-candidate.sh" "$APP_PATH" "$CASK_PATH" >/dev/null
+# A structurally valid test artifact must not pass the normal activation gate
+# merely because both its app and helper have valid ad-hoc signatures.
+if "$SCRIPT_DIR/validate-release-candidate.sh" "$APP_PATH" "$CASK_PATH" >"$TEMP_ROOT/adhoc-default.log" 2>&1; then
+    echo "ERROR: candidate validation accepted an ad-hoc app/helper without a local-only exception" >&2
+    exit 1
+fi
+
+"$SCRIPT_DIR/validate-release-candidate.sh" --allow-local-adhoc "$APP_PATH" "$CASK_PATH" >/dev/null
 
 set +e
-"$SCRIPT_DIR/validate-release-candidate.sh" "$APP_PATH" "$SAFE_CASK_PATH" >/dev/null 2>&1
+"$SCRIPT_DIR/validate-release-candidate.sh" --allow-local-adhoc "$APP_PATH" "$SAFE_CASK_PATH" >/dev/null 2>&1
 SAFE_CASK_STATUS=$?
 set -e
 if (( SAFE_CASK_STATUS == 0 )); then
     echo "ERROR: ad-hoc publication accepted a cask that cannot recover from quarantine" >&2
+    exit 1
+fi
+
+# Fixture the system signing-metadata boundary so CI needs no private release
+# key. Actual fixture signature/entitlement reads still use Apple's codesign.
+# The final real candidate is verified separately without this fixture PATH.
+mkdir "$TEMP_ROOT/signing-fixture"
+cat > "$TEMP_ROOT/signing-fixture/codesign" <<'SIGNING_FIXTURE'
+#!/bin/bash
+target="${!#}"
+identifier=com.824zzy.AgentVisor
+if [[ "$target" == *"/Agent Visor Native Helper.app" ]]; then
+    identifier=AgentVisorNativeHelper
+fi
+if [[ "$1" == "-dvvv" ]]; then
+    printf '%s\n' "Identifier=$identifier" 'Authority=AgentVisor Release' \
+        'TeamIdentifier=not set' 'CodeDirectory flags=0x10000(runtime)' >&2
+elif [[ "$1" == "-d" && "${2:-}" == "-r-" ]]; then
+    if [[ "$identifier" == "AgentVisorNativeHelper" && "${AV_TEST_HELPER_IDENTITY:-cdhash}" == "cdhash" ]]; then
+        printf '%s\n' 'designated => cdhash H"0123456789abcdef0123456789abcdef01234567"' >&2
+    elif [[ "$identifier" == "AgentVisorNativeHelper" && "${AV_TEST_HELPER_IDENTITY:-cdhash}" == "wrong-certificate" ]]; then
+        printf '%s\n' 'designated => identifier AgentVisorNativeHelper and certificate leaf = H"0123456789abcdef0123456789abcdef01234567"' >&2
+    else
+        printf 'designated => identifier "%s" and certificate leaf = H"8ced2c628c9dd2752eb62b1d6ce48cc1e6426bc7"\n' "$identifier" >&2
+    fi
+else
+    exec /usr/bin/codesign "$@"
+fi
+SIGNING_FIXTURE
+chmod +x "$TEMP_ROOT/signing-fixture/codesign"
+PINNED_CASK_PATH="$TEMP_ROOT/pinned-agent-visor.rb"
+printf 'cask "agent-visor" do\n  app "Agent Visor.app"\n  postflight do\n    system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine"]\n  end\nend\n' > "$PINNED_CASK_PATH"
+
+if PATH="$TEMP_ROOT/signing-fixture:$PATH" \
+    "$SCRIPT_DIR/validate-release-candidate.sh" "$APP_PATH" "$PINNED_CASK_PATH" \
+    >"$TEMP_ROOT/helper-cdhash.log" 2>&1; then
+    echo "ERROR: candidate validation accepted a helper whose permission identity changes with its code hash" >&2
+    exit 1
+fi
+if ! grep -Fq 'designated requirement is tied to an exact code hash' "$TEMP_ROOT/helper-cdhash.log"; then
+    cat "$TEMP_ROOT/helper-cdhash.log" >&2
+    echo "ERROR: helper identity rejection did not exercise the code-hash regression" >&2
+    exit 1
+fi
+
+AV_TEST_HELPER_IDENTITY=stable PATH="$TEMP_ROOT/signing-fixture:$PATH" \
+    "$SCRIPT_DIR/validate-release-candidate.sh" "$APP_PATH" "$PINNED_CASK_PATH" >"$TEMP_ROOT/stable.log" 2>&1
+
+if AV_TEST_HELPER_IDENTITY=wrong-certificate PATH="$TEMP_ROOT/signing-fixture:$PATH" \
+    "$SCRIPT_DIR/validate-release-candidate.sh" "$APP_PATH" "$PINNED_CASK_PATH" \
+    >"$TEMP_ROOT/helper-certificate.log" 2>&1; then
+    echo "ERROR: candidate validation accepted a same-named helper signer with a different certificate" >&2
+    exit 1
+fi
+if ! grep -Fq 'designated requirement does not match the pinned certificate leaf' "$TEMP_ROOT/helper-certificate.log"; then
+    cat "$TEMP_ROOT/helper-certificate.log" >&2
+    echo "ERROR: helper certificate rejection failed for an unrelated reason" >&2
     exit 1
 fi
 
