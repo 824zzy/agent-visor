@@ -12,6 +12,7 @@ export class PaseoClient implements PaseoSource {
   private pending?: Promise<PaseoSnapshot | undefined>;
   private socket?: WebSocket;
   private ownedSubscriptionId?: string;
+  private directoryCursor?: { serverId: string; generation: string; seq: number };
   private revision = 0;
   private closed = false;
   private readonly listeners = new Set<(snapshot: PaseoSnapshot) => void>();
@@ -23,6 +24,7 @@ export class PaseoClient implements PaseoSource {
   close(): void {
     this.closed = true;
     this.disconnect();
+    this.directoryCursor = undefined;
     this.listeners.clear();
   }
   private disconnect(): void {
@@ -112,6 +114,7 @@ export class PaseoClient implements PaseoSource {
               pageHeads.set(update.agentId, Math.max(floor, update.seq));
             }
             result = { ...result, revision: ++this.revision };
+            this.directoryCursor = { serverId: result.serverId, generation: generation!, seq: sequence };
           }
           settled = true;
           clearTimeout(timer);
@@ -161,6 +164,9 @@ export class PaseoClient implements PaseoSource {
                   || !Number.isSafeInteger(sync?.headSeq) || sync.headSeq < 0 || sync.mode !== "snapshot") {
                   fail(); return;
                 }
+                const previous = this.directoryCursor;
+                if (previous && previous.serverId === instance.serverId && previous.generation === sync.generation
+                  && sync.headSeq < previous.seq) { fail(); return; }
                 subscriptionId = message.payload.subscriptionId;
                 this.ownedSubscriptionId = subscriptionId;
                 generation = sync.generation;
@@ -192,7 +198,7 @@ export class PaseoClient implements PaseoSource {
             }
             if (modern && message.type === "agent_update") {
               const update = message.payload;
-              if (update?.subscriptionId !== subscriptionId) return;
+              if (!subscriptionId || !generation || update?.subscriptionId !== subscriptionId) return;
               if (update.generation !== generation || !Number.isSafeInteger(update.seq) || update.seq < 0) {
                 fail(); return;
               }
@@ -207,7 +213,9 @@ export class PaseoClient implements PaseoSource {
                 if (update.seq <= sequence) return;
                 const current = this.cached;
                 if (!current) { fail(); return; }
-                this.publish({ ...applyUpdate(current, accepted, sequence), revision: ++this.revision });
+                const updated = applyUpdate(current, accepted, sequence);
+                this.directoryCursor = { serverId: current.serverId, generation, seq: update.seq };
+                this.publish({ ...updated, revision: ++this.revision });
               }
             }
           } catch { fail(); }

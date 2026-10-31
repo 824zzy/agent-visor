@@ -78,6 +78,7 @@ async function fixture() {
     }
   }));
   return { home, root, instance, requests, releases, setRows(next: typeof rows) { rows = next; },
+    setHeadSeq(value: number) { headSeq = value; },
     setServerId(value: string) { serverId = value; }, useTwoPages() { secondPage = true; },
     enableStream(id = subscriptionId, gen = generation) { modern = true; subscriptionId = id; generation = gen; },
     updateDuringBootstrap(agent: PaseoAgent, seq = 1) { duringBootstrap.push({ agent, seq }); },
@@ -229,6 +230,8 @@ it("rejects stale live completions and recovers exact identity after a stream re
     expect(repository.current().sessions[0]).toMatchObject({ section: "needs_you" });
     expect(phases).not.toContain("ready");
     await f.disconnect();
+    f.enableStream("replacement-subscription", "replacement-generation");
+    f.setHeadSeq(0);
     f.setRows([{ ...base, updatedAt: "2026-10-30T20:00:02.000Z" }]);
     await expect.poll(async () => (await repository.refresh()).sessions[0]?.section,
       { interval: 5, timeout: 200 }).toBe("working");
@@ -236,6 +239,27 @@ it("rejects stale live completions and recovers exact identity after a stream re
       id: "paseo:srv_fixture:agent_one", section: "working", owner: "Paseo", sourceProfile: "claude-copilot",
     }]);
     unsubscribe();
+  } finally { await repository.close(); }
+});
+
+it("does not accept a regressed snapshot head from the same Paseo directory generation", async () => {
+  const f = await fixture(); f.enableStream();
+  const base: PaseoAgent = { id: "agent_one", provider: "claude-copilot", title: "Work",
+    cwd: "/Users/me/Codes", status: "running", updatedAt: "2026-10-30T20:00:00.000Z", pendingPermissions: [] };
+  f.setRows([base]);
+  const repository = new SessionRepository([new PaseoProvider(new PaseoClient(f.home))]);
+  try {
+    await repository.refresh();
+    f.update({ ...base, updatedAt: "2026-10-30T20:00:02.000Z" }, 2);
+    await f.flush();
+    f.setRows([{ ...base, status: "idle", attentionReason: "finished", attentionTimestamp: base.updatedAt }]);
+    f.setHeadSeq(1);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_100);
+    const phases: string[] = [];
+    repository.subscribe(snapshot => phases.push(...snapshot.sessions.map(session => session.section)));
+    await repository.refresh();
+    expect(phases).not.toContain("ready");
+    expect(repository.current().sessions[0]?.presence?.state).toBe("unknown");
   } finally { await repository.close(); }
 });
 
