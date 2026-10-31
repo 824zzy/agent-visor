@@ -10,8 +10,12 @@ do {
     try prepareSocketPath(socketPath)
     let writer = ConnectionWriter()
     NSApplication.shared.setActivationPolicy(.accessory)
+    let fixtureMode = ProcessInfo.processInfo.environment["AGENT_VISOR_TEST_HELPER_FIXTURE"] == "1"
     let menu = MainActor.assumeIsolated {
-        let controller = NativeMenuController()
+        let fixtureFrame = fixtureMode
+            ? CGRect(x: 80, y: 80, width: 320, height: 24)
+            : nil
+        let controller = NativeMenuController(fixtureFrame: fixtureFrame)
         controller.emit = { writer.send(event: $0) }
         return controller
     }
@@ -141,6 +145,7 @@ private func handle(
     var peerGID = gid_t.max
     guard getpeereid(client, &peerUID, &peerGID) == 0, peerUID == getuid() else { return }
 
+    let fixtureMode = ProcessInfo.processInfo.environment["AGENT_VISOR_TEST_HELPER_FIXTURE"] == "1"
     var decoder = NativeHelperFrameDecoder()
     let dataPath = ProcessInfo.processInfo.environment["AGENT_VISOR_DATA_DIR"]
     let dataRoot = dataPath.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
@@ -151,6 +156,18 @@ private func handle(
     let ghostty = NativeGhosttyTerminalController(
         storageURL: dataRoot.appendingPathComponent("ghostty-terminal-evidence.json"),
         readViewText: { NativeGhosttyViewModeReader.readFooter(application: $0, title: $1, report: ghosttyDiagnostics.record) },
+        resolveApplication: fixtureMode
+            ? { .init(pid: getpid(), token: "agent-visor-fixture") }
+            : NativeGhosttyTerminalController.liveApplication,
+        execute: fixtureMode
+            ? { _ in
+                if let rawDelay = ProcessInfo.processInfo.environment["AGENT_VISOR_TEST_GHOSTTY_VIEWS_DELAY_MS"],
+                   let delay = Double(rawDelay), delay > 0, delay < 10_000 {
+                    Thread.sleep(forTimeInterval: delay / 1_000)
+                }
+                return "[]"
+            }
+            : NativeGhosttyTerminalController.liveScript,
         nativeFocus: { target in NativeGhosttyAppleEvents(pid: target.applicationPID).focus(
             terminalID: target.terminalId, expectedTitle: target.title, expectedCWD: target.cwd) }
     )
@@ -158,6 +175,26 @@ private func handle(
     let ghosttyBinding = NativeGhosttyBindingController()
     let preparedGhostty = NativeGhosttyPreparedRoutes()
     var bytes = [UInt8](repeating: 0, count: 16_384)
+
+    let controlQueue = DispatchQueue(label: "com.824zzy.AgentVisor.native-helper.control")
+    let presentationQueue = DispatchQueue(label: "com.824zzy.AgentVisor.native-helper.presentation")
+    let pendingResponses = DispatchGroup()
+    let respond: (NativeHelperRequest) -> Void = { request in
+        let nativeResponse = response(
+            for: request,
+            menu: menu,
+            notifications: notifications,
+            piRestoration: piRestoration,
+            ghostty: ghostty,
+            ghosttyResume: ghosttyResume,
+            ghosttyBinding: ghosttyBinding,
+            preparedGhostty: preparedGhostty
+        )
+        guard let frame = try? NativeHelperFrameCodec.frame(nativeResponse.encoded()) else { return }
+        try? writer.write(frame, to: client)
+    }
+    // Keep the connection alive until all already accepted requests finish.
+    defer { pendingResponses.wait() }
 
     while true {
         let count = Darwin.read(client, &bytes, bytes.count)
@@ -169,17 +206,25 @@ private func handle(
 
         do {
             for payload in try decoder.append(bytes.prefix(count)) {
-                let response = response(
-                    for: payload,
-                    menu: menu,
-                    notifications: notifications,
-                    piRestoration: piRestoration,
-                    ghostty: ghostty,
-                    ghosttyResume: ghosttyResume,
-                    ghosttyBinding: ghosttyBinding,
-                    preparedGhostty: preparedGhostty
-                )
-                try writer.write(try NativeHelperFrameCodec.frame(response.encoded()), to: client)
+                let request: NativeHelperRequest
+                do {
+                    request = try NativeHelperRequest.decode(payload)
+                } catch {
+                    let rejected = NativeHelperResponse.error(
+                        id: requestID(in: payload), code: .invalidRequest,
+                        message: "The helper request is invalid."
+                    )
+                    try writer.write(try NativeHelperFrameCodec.frame(rejected.encoded()), to: client)
+                    continue
+                }
+                let queue: DispatchQueue
+                if case .presentPills = request { queue = presentationQueue }
+                else { queue = controlQueue }
+                pendingResponses.enter()
+                queue.async {
+                    defer { pendingResponses.leave() }
+                    respond(request)
+                }
             }
         } catch {
             let response = NativeHelperResponse.error(
@@ -194,7 +239,7 @@ private func handle(
 }
 
 private func response(
-    for data: Data,
+    for request: NativeHelperRequest,
     menu: NativeMenuController,
     notifications: NativeNotificationController,
     piRestoration: NativePiRestorationController,
@@ -204,7 +249,7 @@ private func response(
     preparedGhostty: NativeGhosttyPreparedRoutes
 ) -> NativeHelperResponse {
     do {
-        switch try NativeHelperRequest.decode(data) {
+        switch request {
         case .screenTopology(let id):
             return .screenTopology(id: id, screens: screenTopology())
         case .ghosttyTerminalViews(let id, let titles):
@@ -375,7 +420,7 @@ private func response(
         }
     } catch {
         return .error(
-            id: requestID(in: data),
+            id: request.id,
             code: .invalidRequest,
             message: "The helper request is invalid."
         )
