@@ -32,6 +32,10 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         try await runLifecycle(frontend: "paseo-copilot")
     }
 
+    func testPiHooksReachExpectedNativeFramesAcrossStartAndFinishCohorts() async throws {
+        try await runLifecycle(frontend: "pi")
+    }
+
     private func runLifecycle(frontend: String) async throws {
         guard CGPreflightScreenCaptureAccess() else {
             throw XCTSkip("Screen capture access is not already authorized; this test never requests it.")

@@ -19,12 +19,15 @@ if (!rootArgument || !path.isAbsolute(rootArgument)) {
 }
 const root = realpathSync(rootArgument);
 const frontend = process.argv[3] ?? "cli";
-if (!new Set(["cli", "desktop", "claude-direct", "paseo-claude", "paseo-copilot"]).has(frontend)) {
+if (!new Set(["cli", "desktop", "claude-direct", "paseo-claude", "paseo-copilot", "pi"]).has(frontend)) {
   throw new Error("unknown fixture source");
 }
 const isDesktop = frontend === "desktop";
 const isClaudeHook = frontend === "claude-direct";
 const isPaseo = frontend.startsWith("paseo-");
+const isPi = frontend === "pi";
+const isHook = isClaudeHook || isPi;
+const isCodex = !isHook && !isPaseo;
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const serverDist = path.join(repositoryRoot, "packages", "server", "dist");
@@ -39,6 +42,7 @@ const [
   { startHookSocket },
   { PaseoClient },
   { PaseoProvider },
+  { PiProvider },
 ] = await Promise.all([
   import(pathToFileURL(path.join(serverDist, "providers", "environment.js")).href),
   import(pathToFileURL(path.join(serverDist, "providers", "codex.js")).href),
@@ -50,6 +54,7 @@ const [
   import(pathToFileURL(path.join(serverDist, "hook-socket.js")).href),
   import(pathToFileURL(path.join(serverDist, "providers", "paseo-client.js")).href),
   import(pathToFileURL(path.join(serverDist, "providers", "paseo.js")).href),
+  import(pathToFileURL(path.join(serverDist, "providers", "pi.js")).href),
 ]);
 
 const threadID = isPaseo ? "paseo:srv_fixture:agent_one" : isClaudeHook ? "33333333-3333-4333-8333-333333333333" : isDesktop
@@ -77,9 +82,9 @@ let activeTurnID;
 
 mkdirSync(path.dirname(database), { recursive: true });
 mkdirSync(path.dirname(rollout), { recursive: true });
-if (!isDesktop && !isClaudeHook && !isPaseo) mkdirSync(path.dirname(observer), { recursive: true });
+if (isCodex && !isDesktop) mkdirSync(path.dirname(observer), { recursive: true });
 mkdirSync(cwd, { recursive: true });
-if (!isClaudeHook && !isPaseo) {
+if (isCodex) {
 execFileSync("/usr/bin/sqlite3", [database, [
   "create table threads (id text primary key, rollout_path text, cwd text, title text, updated_at integer, archived integer, source text)",
   `insert into threads values ('${threadID}', '${rollout}', '${cwd}', 'fixture freshness', ${Math.floor(virtualNowMs / 1000)}, 0, '${isDesktop ? "vscode" : "cli"}')`,
@@ -96,9 +101,17 @@ const appendEvent = (type, payload) => {
 };
 // A completed bootstrap turn makes the initial native request a real source
 // panel. Later source revisions keep the catalog title/index unchanged.
-if (!isClaudeHook && !isPaseo) {
+const piTranscript = path.join(root, ".pi", "agent", "sessions", "fixture", "pi.jsonl");
+if (isCodex) {
   appendEvent("session_meta", { id: threadID, originator: isDesktop ? "Codex Desktop" : "codex-tui" });
   appendEvent("event_msg", { type: "task_complete", turn_id: "bootstrap-turn" });
+} else if (isPi) {
+  mkdirSync(path.dirname(piTranscript), { recursive: true });
+  writeFileSync(piTranscript, [
+    { type: "session", id: threadID, cwd, timestamp: processStartedAt.toISOString() },
+    { type: "session_info", id: "name", parentId: "root", name: "fixture freshness" },
+    { type: "message", id: "message", parentId: "name", role: "user", content: "Fixture" },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
 } else if (isClaudeHook) {
   const metadataRoot = path.join(root, ".claude", "sessions");
   const transcriptRoot = path.join(root, ".claude", "projects", cwd.replaceAll("/", "-"));
@@ -113,7 +126,7 @@ if (!isClaudeHook && !isPaseo) {
   }) + "\n");
 }
 writeFileSync(index, "");
-if (!isDesktop && !isClaudeHook && !isPaseo) {
+if (isCodex && !isDesktop) {
   writeFileSync(observer, JSON.stringify({
     version: 1,
     sessionId: threadID,
@@ -144,8 +157,8 @@ class FixtureEnvironment extends LiveProviderEnvironment {
     }
     return [
       { pid: codexPID, parentPID: ghosttyPID, processStartToken, tty: "ttys001",
-        command: isClaudeHook ? "/usr/local/bin/claude" : "/usr/local/bin/codex",
-        arguments: isClaudeHook ? "claude" : "codex" },
+        command: `/usr/local/bin/${isClaudeHook ? "claude" : isPi ? "pi" : "codex"}`,
+        arguments: isClaudeHook ? "claude" : isPi ? "pi" : "codex" },
       { pid: ghosttyPID, parentPID: 1,
         command: "/Applications/Ghostty.app/Contents/MacOS/ghostty", arguments: "Ghostty" },
     ];
@@ -212,11 +225,25 @@ function updatePaseo(phase) {
   } } }));
 }
 const provider = isPaseo ? new PaseoProvider(new PaseoClient(root))
-  : isClaudeHook ? new ClaudeProvider(environment) : new CodexProvider(environment);
+  : isClaudeHook ? new ClaudeProvider(environment) : isPi ? new PiProvider(environment) : new CodexProvider(environment);
 const repository = new SessionRepository([provider], { now: () => environment.now() });
-const hookRoot = isClaudeHook ? mkdtempSync("/tmp/av-fresh-hook-") : undefined;
+const hookRoot = isHook ? mkdtempSync("/tmp/av-fresh-hook-") : undefined;
 const hookPath = hookRoot && path.join(hookRoot, "hook.sock");
 const hookServer = hookPath ? await startHookSocket({ socketPath: hookPath, repository }) : undefined;
+async function sendHook(event, status) {
+  virtualNowMs = Date.now();
+  await new Promise((resolve, reject) => {
+    const socket = net.createConnection(hookPath);
+    socket.setTimeout(1_000, () => socket.destroy(new Error("fixture hook timeout")));
+    socket.once("error", reject);
+    socket.once("connect", () => socket.end(JSON.stringify({
+      agent: isPi ? "pi" : "claude", session_id: threadID,
+      cwd, pid: codexPID, tty: "/dev/ttys001", event, status,
+      ...(isPi ? { session_file: piTranscript } : {}),
+    })));
+    socket.once("close", resolve);
+  });
+}
 const pending = [];
 let emissionIndex = 0;
 let ready = false;
@@ -285,6 +312,10 @@ const unsubscribe = repository.subscribe((snapshot) => {
   }
 });
 
+if (isPi) {
+  await sendHook("SessionStart", "idle");
+  await sendHook("Stop", "waiting_for_input");
+}
 await repository.refresh();
 if (isPaseo) {
   // Preserve the admitted runtime/route while a genuine completed turn
@@ -325,19 +356,10 @@ try {
         turnId: commandPhase === "ready" ? (activeTurnID ?? turnID) : turnID });
       if (isPaseo) {
         updatePaseo(commandPhase);
-      } else if (isClaudeHook) {
-        const event = commandPhase === "working" ? "UserPromptSubmit"
+      } else if (isHook) {
+        const event = commandPhase === "working" ? isPi ? "AgentStart" : "UserPromptSubmit"
           : commandPhase === "progress" ? "PostToolUse" : "Stop";
-        await new Promise((resolve, reject) => {
-          const socket = net.createConnection(hookPath);
-          socket.setTimeout(1_000, () => socket.destroy(new Error("fixture hook timeout")));
-          socket.once("error", reject);
-          socket.once("connect", () => socket.end(JSON.stringify({
-            agent: "claude", session_id: threadID, cwd, pid: codexPID, tty: "/dev/ttys001",
-            event, status: commandPhase === "ready" ? "waiting_for_input" : "processing",
-          })));
-          socket.once("close", resolve);
-        });
+        await sendHook(event, commandPhase === "ready" ? "waiting_for_input" : "processing");
       } else if (commandPhase === "working") {
         appendEvent("event_msg", { type: "task_started", turn_id: turnID });
       } else if (commandPhase === "progress") {
