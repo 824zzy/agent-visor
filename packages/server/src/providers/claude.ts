@@ -81,12 +81,22 @@ type BackgroundMetadata = {
   sessionID?: string;
   process?: ProcessRecord;
   status?: string;
+  metadataPath?: string;
 };
 
 type FailureLifecycle = {
   state: string;
   alert: boolean;
   acknowledged: boolean;
+};
+
+type LifecycleObservation = {
+  session: DiscoveredProviderSession;
+  metadataPath?: string;
+  jobPath?: string;
+  stop: () => void;
+  reading: boolean;
+  dirty: boolean;
 };
 
 export class ClaudeProvider implements ProviderAdapter {
@@ -105,6 +115,10 @@ export class ClaudeProvider implements ProviderAdapter {
   private interactiveFocus = new Map<string, { session: DiscoveredProviderSession; metadataPath: string }>();
   private lastDiscoveryAuthority: ProviderDiscoveryAuthority = "authoritative";
   private readonly resumeAdapter: ClaudeResumeAdapter;
+  private lifecycleRevision = 0;
+  private closed = false;
+  private readonly observations = new Map<string, LifecycleObservation>();
+  private readonly lifecycleListeners = new Set<(session: DiscoveredProviderSession) => void>();
 
   constructor(
     private readonly environment: ProviderEnvironment,
@@ -158,6 +172,7 @@ export class ClaudeProvider implements ProviderAdapter {
   }
 
   async discover(forceInventory = false, processOverride?: ProcessRecord[]): Promise<DiscoveredProviderSession[]> {
+    const lifecycleRevision = this.lifecycleRevision;
     const directory = path.join(this.environment.home, ".claude", "sessions");
     const processes = processOverride ?? (forceInventory && this.environment.processesFresh
       ? await this.environment.processesFresh()
@@ -251,6 +266,7 @@ export class ClaudeProvider implements ProviderAdapter {
             ...(fullSessionID(sessionID) ? { sessionID: fullSessionID(sessionID) } : {}),
             process,
             status,
+            metadataPath,
           });
           continue;
         }
@@ -341,7 +357,8 @@ export class ClaudeProvider implements ProviderAdapter {
           ? summary.lifecycle?.phase ?? (summary.completed ? "ready" as const : "unknown" as const)
           : "unknown" as const;
       const claudeLifecycle = desktopTranscript && summary.lifecycle?.phase === turnState
-        ? summary.lifecycle : undefined;
+        ? summary.lifecycle : metadataStamp && (turnState === "working" || turnState === "ready")
+          ? { phase: turnState, observedAt: metadataStamp.modifiedAt.toISOString() } : undefined;
       const completionAt = turnState === "ready" && summary.lifecycle?.phase === "ready"
         ? summary.lifecycle.observedAt : undefined;
       const metadataStartedAt = typeof metadata.startedAt === "number" ? new Date(metadata.startedAt) : undefined;
@@ -595,7 +612,153 @@ export class ClaudeProvider implements ProviderAdapter {
         || (target?.kind === "terminal" && target.target.application === "Ghostty"))
         ? [[session.id, { session: structuredClone(session), metadataPath }]] : [];
     }));
+    const observationMetadata = new Map(interactiveMetadata);
+    for (const metadata of backgroundMetadata.values()) {
+      if (metadata.sessionID && metadata.metadataPath) observationMetadata.set(metadata.sessionID, metadata.metadataPath);
+    }
+    this.observeLifecycle(results, observationMetadata, lifecycleRevision, inventoryRows);
     return results;
+  }
+
+  subscribeLifecycle(listener: (session: DiscoveredProviderSession) => void): () => void {
+    this.lifecycleListeners.add(listener);
+    return () => this.lifecycleListeners.delete(listener);
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    for (const observation of this.observations.values()) observation.stop();
+    this.observations.clear();
+    this.lifecycleListeners.clear();
+  }
+
+  private observeLifecycle(sessions: DiscoveredProviderSession[], metadata: Map<string, string>, revision: number,
+    jobs: Map<string, ClaudeAgentInventoryRow>): void {
+    if (this.closed || !this.environment.watchLifecycleFile) return;
+    const retained = new Set<string>();
+    for (const session of sessions) {
+      const metadataPath = metadata.get(session.id);
+      const job = session.claudeInventoryState?.authoritative
+        ? [...jobs.values()].find(row => fullSessionID(row.sessionId) === fullSessionID(session.id) && row.cwd === session.cwd)
+        : undefined;
+      const jobPath = job?.id && /^[a-zA-Z0-9_-]{1,128}$/.test(job.id)
+        ? path.join(this.environment.home, ".claude/jobs", job.id, "state.json") : undefined;
+      if ((!metadataPath && !jobPath) || !session.chatPath || session.presence?.state !== "open") continue;
+      retained.add(session.id);
+      session.claudeRevision = revision;
+      const previous = this.observations.get(session.id);
+      if (previous && previous.metadataPath === metadataPath && previous.jobPath === jobPath && previous.session.chatPath === session.chatPath) {
+        previous.session = { ...session, ...(previous.session.claudeRevision! > revision ? {
+          section: previous.session.section, turnState: previous.session.turnState,
+          updatedAt: previous.session.updatedAt, subtitle: previous.session.subtitle,
+          claudeLifecycle: previous.session.claudeLifecycle, claudeRevision: previous.session.claudeRevision,
+        } : {}) };
+        continue;
+      }
+      previous?.stop();
+      const observation: LifecycleObservation = {
+        session: structuredClone(session), metadataPath, jobPath, stop: () => {}, reading: false, dirty: false,
+      };
+      this.observations.set(session.id, observation);
+      const unavailable = () => {
+        if (this.observations.get(session.id) !== observation) return;
+        observation.stop(); this.observations.delete(session.id);
+      };
+      const stops = [metadataPath, session.chatPath, jobPath].filter((file): file is string => Boolean(file)).map(file =>
+        this.environment.watchLifecycleFile!(file, () => { void this.readLifecycle(observation); }, unavailable));
+      observation.stop = () => { for (const stop of stops) stop(); };
+    }
+    for (const [id, observation] of this.observations) {
+      if (!retained.has(id)) { observation.stop(); this.observations.delete(id); }
+    }
+  }
+
+  private async readLifecycle(observation: LifecycleObservation): Promise<void> {
+    if (observation.reading) { observation.dirty = true; return; }
+    observation.reading = true;
+    try {
+      do {
+        observation.dirty = false;
+        const source = observation.session;
+        const raw = observation.metadataPath ? await this.environment.read(observation.metadataPath, 256 * 1_024) : undefined;
+        const metadata: unknown = raw ? JSON.parse(raw) : undefined;
+        if (metadata !== undefined && (!isRecord(metadata) || metadata.sessionId !== source.id || metadata.cwd !== source.cwd
+          || (metadata.kind !== "interactive" && !(observation.jobPath && metadata.kind === "bg"))
+          || metadata.parkedJobId !== undefined || metadata.spare === true)) continue;
+        if (!metadata && !observation.jobPath) continue;
+        const status = isRecord(metadata) ? string(metadata.status).toLowerCase() : "";
+        let phase = status === "busy" ? "working" as const : readyStatuses.has(status) ? "ready" as const : undefined;
+        let observedAt: string | undefined;
+        const stamp = observation.metadataPath ? await this.environment.stamp(observation.metadataPath) : undefined;
+        if (observation.jobPath) {
+          // Job identity/lifetime is already supplied by the canonical inventory.
+          // Read only its exact local state file, never route probes or the CLI.
+          const jobRaw = await this.environment.read(observation.jobPath, 256 * 1_024);
+          const job: unknown = jobRaw ? JSON.parse(jobRaw) : undefined;
+          if (isRecord(job) && fullSessionID(string(job.sessionId)) === fullSessionID(source.id)
+            && job.cwd === source.cwd && job.state === "done" && typeof job.updatedAt === "string"
+            && Number.isFinite(Date.parse(job.updatedAt))
+            && Date.parse(job.updatedAt) >= (status === "busy" ? stamp?.modifiedAt.valueOf() ?? 0
+              : Date.parse(source.claudeLifecycle?.observedAt ?? "") || source.claudeInventoryState?.observedAt || 0)) {
+            phase = "ready"; observedAt = new Date(job.updatedAt).toISOString();
+          } else if (phase === "ready" || !phase) {
+            const summary = await this.transcriptSummary(source.chatPath!, await this.environment.stamp(source.chatPath!));
+            // A partial assistant response cannot finish a busy background worker.
+            // Idle metadata must corroborate the current completed transcript.
+            phase = phase === "ready" && summary.completed ? "ready"
+              : summary.lifecycle?.phase === "working" ? "working" : undefined;
+            observedAt = summary.lifecycle?.observedAt;
+          }
+        } else if (!status && isRecord(metadata) && string(metadata.entrypoint).startsWith("claude-desktop")) {
+          const summary = await this.transcriptSummary(source.chatPath!, await this.environment.stamp(source.chatPath!));
+          phase = summary.lifecycle?.phase;
+          observedAt = summary.lifecycle?.observedAt;
+        }
+        if (observation.session !== source || observation.dirty) {
+          observation.dirty = true; continue;
+        }
+        if (!phase) continue;
+        if (this.closed || this.observations.get(source.id) !== observation) return;
+        const explicitTimestamp = observedAt !== undefined;
+        observedAt ??= stamp?.modifiedAt.toISOString();
+        if (!observedAt) continue;
+        if ((explicitTimestamp && Date.parse(observedAt) > this.environment.now().valueOf())
+          || (observation.jobPath && Date.parse(observedAt) < (source.claudeInventoryState?.observedAt ?? 0))
+          || (source.claudeLifecycle && observedAt < source.claudeLifecycle.observedAt)) continue;
+        if (phase === source.turnState && (phase === "ready"
+          || observedAt <= (source.claudeLifecycle?.observedAt ?? source.updatedAt))) continue;
+        const completed = phase === "ready"
+          ? await this.transcriptSummary(source.chatPath!, await this.environment.stamp(source.chatPath!)) : undefined;
+        if (observation.session !== source || observation.dirty) { observation.dirty = true; continue; }
+        const activityAt = phase === "ready"
+          ? completed?.activityAt ?? (isRecord(metadata) && typeof metadata.startedAt === "number"
+            ? new Date(metadata.startedAt).toISOString() : source.updatedAt) : observedAt;
+        const updated: DiscoveredProviderSession = { ...observation.session,
+          section: phase, turnState: phase,
+          subtitle: phase === "working" ? "Claude Code is working" : "Ready to continue",
+          updatedAt: activityAt,
+          claudeLifecycle: { phase, observedAt },
+          claudeRevision: ++this.lifecycleRevision,
+        };
+        if (completed?.lifecycle?.phase === "ready") updated.completionAt = completed.lifecycle.observedAt;
+        else delete updated.completionAt;
+        observation.session = updated;
+        const prepared = this.interactiveFocus.get(updated.id);
+        if (prepared && prepared.metadataPath === observation.metadataPath) prepared.session = {
+          ...prepared.session, section: updated.section, turnState: updated.turnState,
+          updatedAt: updated.updatedAt, subtitle: updated.subtitle,
+          claudeLifecycle: updated.claudeLifecycle, claudeRevision: updated.claudeRevision,
+          completionAt: updated.completionAt,
+        };
+        for (const listener of this.lifecycleListeners) listener(structuredClone(updated));
+      } while (observation.dirty);
+    } catch { /* Partial or lost file observations recover through normal discovery. */ }
+    finally {
+      observation.reading = false;
+      if (observation.dirty && !this.closed && this.observations.get(observation.session.id) === observation) {
+        void this.readLifecycle(observation);
+      }
+    }
   }
 
   hiddenSessionIds(): ReadonlySet<string> {
@@ -775,6 +938,8 @@ export class ClaudeProvider implements ProviderAdapter {
       presence,
       conversationState: "open",
       turnState: state === "history" ? "unknown" : state,
+      ...(state === "ready" || state === "working" ? { claudeLifecycle: summary.lifecycle?.phase === state
+        ? summary.lifecycle : { phase: state, observedAt: new Date(observedAt).toISOString() } } : {}),
       chatPath: transcript,
       ...(target ? { controlTarget: { kind: "claude_background" as const, target } } : {}),
       claudeInventoryState: { authoritative, observedAt, checkedAt },

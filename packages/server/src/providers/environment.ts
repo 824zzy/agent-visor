@@ -79,6 +79,8 @@ export interface ProviderEnvironment {
   ): Promise<number>;
   /** Notify a provider of rollout updates; report an exhausted unavailable handle for normal-cadence recovery. */
   watchCodexTranscript?(file: string, onChange: () => void, onUnavailable?: () => void): () => void;
+  /** Read-only observation of an already verified provider lifecycle file. */
+  watchLifecycleFile?(file: string, onChange: () => void, onUnavailable?: () => void): () => void;
   sqlite(database: string, sql: string): Promise<unknown[]>;
   /** Optional provider-owned settings catalog used by interactive Codex chat. */
   codexSettingsCatalog?(cwd: string): Promise<CodexSettingsCatalog | undefined>;
@@ -143,6 +145,10 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
 
   codexCliObservation(pid: number, home: string): Promise<CodexCliObservation | undefined> {
     return readCodexCliObservation(pid, home);
+  }
+
+  watchLifecycleFile(file: string, onChange: () => void, onUnavailable?: () => void): () => void {
+    return this.watchCodexTranscript(file, onChange, onUnavailable);
   }
 
   watchCodexTranscript(file: string, onChange: () => void, onUnavailable?: () => void): () => void {

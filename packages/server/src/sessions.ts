@@ -161,7 +161,9 @@ export type DiscoveredProviderSession = {
   codexLifecycle?: import("./providers/codex-lifecycle.js").CodexLifecycle;
   /** Local revision after Paseo subscription identity/sequence validation. */
   paseoRevision?: number;
-  /** Timestamped main-thread evidence from a live Claude Desktop transcript. */
+  /** Local revision of an identity-validated Claude lifecycle file observation. */
+  claudeRevision?: number;
+  /** Timestamped, identity-validated Claude lifecycle evidence. */
   claudeLifecycle?: { phase: "working" | "ready"; observedAt: string };
   /** Authoritative completed response date, independent of file/metadata writes. */
   completionAt?: string;
@@ -2841,15 +2843,16 @@ export class SessionRepository {
    * route ownership, and hidden-session admission remain discovery-owned.
    */
   private applyProviderLifecycle(session: DiscoveredProviderSession): void {
-    if (this.closed || (session.provider !== "codex" && session.provider !== "paseo")
+    if (this.closed || (session.provider !== "codex" && session.provider !== "paseo" && session.provider !== "claude_code")
       || (session.provider === "codex" && !session.codexLifecycle)
       || (session.provider === "paseo" && session.paseoRevision === undefined)
+      || (session.provider === "claude_code" && session.claudeRevision === undefined)
       || this.isHiddenSession(session.provider, session.id)) return;
     const bucket = this.lastByProvider.get(session.provider);
     const index = bucket?.findIndex(({ id }) => id === session.id) ?? -1;
     if (!bucket || index < 0) return;
     const current = bucket[index]!;
-    const updated = session.provider === "paseo"
+    const updated = session.provider === "claude_code" ? mergeClaudeLifecycleEvidence(current, session) : session.provider === "paseo"
       ? mergePaseoLifecycleEvidence(current, session) : mergeCodexLifecycleEvidence(current, session);
     if (updated === current) return;
     bucket[index] = structuredClone(updated);
@@ -2857,7 +2860,7 @@ export class SessionRepository {
     const opened = this.openedSessionBySession.get(session.id);
     if (opened) {
       this.openedSessionBySession.set(session.id, structuredClone(
-        mergeCodexLifecycleEvidence(opened, session),
+        session.provider === "claude_code" ? mergeClaudeLifecycleEvidence(opened, session) : mergeCodexLifecycleEvidence(opened, session),
       ));
     }
     this.publish([...this.lastByProvider.values()].flat());
@@ -2869,7 +2872,7 @@ export class SessionRepository {
     discovered: DiscoveredProviderSession[],
   ): DiscoveredProviderSession[] {
     const cloned = structuredClone(discovered);
-    if (provider !== "codex" && provider !== "paseo") return cloned;
+    if (provider !== "codex" && provider !== "paseo" && provider !== "claude_code") return cloned;
     const discoveredIDs = new Set(cloned.map(({ id }) => id));
     // A lifecycle overlay is only a bridge across one overlapping catalog
     // read. Do not retain entries for rows an authoritative discovery has
@@ -2882,6 +2885,12 @@ export class SessionRepository {
     return cloned.map((session) => {
       const fast = this.fastLifecycleBySession.get(session.id);
       if (!fast) return session;
+      if (provider === "claude_code") {
+        if (session.claudeRevision === undefined || session.claudeRevision >= (fast.claudeRevision ?? 0)) {
+          this.fastLifecycleBySession.delete(session.id); return session;
+        }
+        return mergeClaudeLifecycleEvidence(session, fast);
+      }
       if (provider === "paseo") {
         if (session.paseoRevision === undefined || (session.paseoRevision >= (fast.paseoRevision ?? 0))) {
           this.fastLifecycleBySession.delete(session.id);
@@ -3285,6 +3294,9 @@ export class SessionRepository {
     // newer route/control metadata.
     if (previousRoute?.provider === "codex" && copy.provider === "codex") {
       copy = mergeCodexLifecycleEvidence(copy, previousRoute);
+    }
+    if (previousRoute?.provider === "claude_code" && copy.provider === "claude_code") {
+      copy = mergeClaudeLifecycleEvidence(copy, previousRoute);
     }
     if (!recoverTentativeRoute
       && previousRoute?.provider === "codex"
@@ -4384,6 +4396,13 @@ function applyHooks(
     const phase = hookPhase(hook);
     const existing = sessions.find((session) => session.id === hook.sessionId);
     if (existing) {
+      // A receipt-only hook has no turn identity. It cannot settle a newer
+      // validated busy file or reopen a completed turn with old tool progress.
+      if (existing.claudeRevision && existing.claudeLifecycle) {
+        if (phase.section === "ready" && existing.turnState === "working" && isClaudeSettledHook(hook)) continue;
+        if (phase.section === "working" && existing.turnState === "ready"
+          && hook.event !== "UserPromptSubmit" && hook.event !== "SessionStart") continue;
+      }
       // Hooks can arrive after inventory discovery and describe the launcher
       // rather than the canonical Claude background job. Preserve the
       // inventory state and updatedAt while its authority is live.
@@ -4436,6 +4455,19 @@ function applyHooks(
     sessions.push({ ...hookSession(hook), subtitle: phase.subtitle });
   }
   return sessions;
+}
+
+function mergeClaudeLifecycleEvidence(
+  current: DiscoveredProviderSession,
+  incoming: DiscoveredProviderSession,
+): DiscoveredProviderSession {
+  if (current.provider !== "claude_code" || incoming.provider !== "claude_code" || current.id !== incoming.id
+    || incoming.claudeRevision === undefined || incoming.claudeRevision <= (current.claudeRevision ?? 0)) return current;
+  const updated = { ...current, section: incoming.section, turnState: incoming.turnState, subtitle: incoming.subtitle,
+    updatedAt: incoming.updatedAt, claudeLifecycle: incoming.claudeLifecycle, claudeRevision: incoming.claudeRevision };
+  if (incoming.completionAt) updated.completionAt = incoming.completionAt;
+  else delete updated.completionAt;
+  return updated;
 }
 
 function mergePaseoLifecycleEvidence(
