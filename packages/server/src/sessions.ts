@@ -159,6 +159,8 @@ export type DiscoveredProviderSession = {
   /** Codex app-server options verified for this session's working directory. */
   chatSettingsCatalog?: Pick<ChatSettings, "models" | "permissionProfiles">;
   codexLifecycle?: import("./providers/codex-lifecycle.js").CodexLifecycle;
+  /** Local revision after Paseo subscription identity/sequence validation. */
+  paseoRevision?: number;
   /** Timestamped main-thread evidence from a live Claude Desktop transcript. */
   claudeLifecycle?: { phase: "working" | "ready"; observedAt: string };
   /** Authoritative completed response date, independent of file/metadata writes. */
@@ -750,7 +752,9 @@ export class SessionRepository {
     };
     for (const provider of this.providers) {
       provider.setRetainedHistoryOriginLookup?.(retainedOriginLookup);
-      const unsubscribe = provider.subscribeLifecycle?.((session) => this.applyProviderLifecycle(session));
+      const unsubscribe = provider.subscribeLifecycle?.((session) => {
+        if (session.provider === provider.id) this.applyProviderLifecycle(session);
+      });
       if (unsubscribe) this.lifecycleUnsubscribers.push(unsubscribe);
     }
     this.chatPageReader = options.chatPageReader ?? readChatPage;
@@ -2837,13 +2841,16 @@ export class SessionRepository {
    * route ownership, and hidden-session admission remain discovery-owned.
    */
   private applyProviderLifecycle(session: DiscoveredProviderSession): void {
-    if (this.closed || session.provider !== "codex" || !session.codexLifecycle
+    if (this.closed || (session.provider !== "codex" && session.provider !== "paseo")
+      || (session.provider === "codex" && !session.codexLifecycle)
+      || (session.provider === "paseo" && session.paseoRevision === undefined)
       || this.isHiddenSession(session.provider, session.id)) return;
-    const bucket = this.lastByProvider.get("codex");
+    const bucket = this.lastByProvider.get(session.provider);
     const index = bucket?.findIndex(({ id }) => id === session.id) ?? -1;
     if (!bucket || index < 0) return;
     const current = bucket[index]!;
-    const updated = mergeCodexLifecycleEvidence(current, session);
+    const updated = session.provider === "paseo"
+      ? mergePaseoLifecycleEvidence(current, session) : mergeCodexLifecycleEvidence(current, session);
     if (updated === current) return;
     bucket[index] = structuredClone(updated);
     this.fastLifecycleBySession.set(session.id, structuredClone(session));
@@ -2862,19 +2869,26 @@ export class SessionRepository {
     discovered: DiscoveredProviderSession[],
   ): DiscoveredProviderSession[] {
     const cloned = structuredClone(discovered);
-    if (provider !== "codex") return cloned;
+    if (provider !== "codex" && provider !== "paseo") return cloned;
     const discoveredIDs = new Set(cloned.map(({ id }) => id));
     // A lifecycle overlay is only a bridge across one overlapping catalog
     // read. Do not retain entries for rows an authoritative discovery has
     // removed; they cannot be allowed to revive a hidden or closed session
     // on a later refresh.
-    for (const sessionId of this.fastLifecycleBySession.keys()) {
-      if (!discoveredIDs.has(sessionId)) this.fastLifecycleBySession.delete(sessionId);
+    for (const [sessionId, fast] of this.fastLifecycleBySession) {
+      if (fast.provider === provider && !discoveredIDs.has(sessionId)) this.fastLifecycleBySession.delete(sessionId);
     }
     const now = this.now().valueOf();
     return cloned.map((session) => {
       const fast = this.fastLifecycleBySession.get(session.id);
       if (!fast) return session;
+      if (provider === "paseo") {
+        if (session.paseoRevision === undefined || (session.paseoRevision >= (fast.paseoRevision ?? 0))) {
+          this.fastLifecycleBySession.delete(session.id);
+          return session;
+        }
+        return mergePaseoLifecycleEvidence(session, fast);
+      }
       const fastAt = Date.parse(fast.codexLifecycle?.observedAt ?? "");
       if (!Number.isFinite(fastAt)
         || (now >= fastAt && now - fastAt >= TRANSCRIPT_STALE_CEILING_MS)) {
@@ -4422,6 +4436,20 @@ function applyHooks(
     sessions.push({ ...hookSession(hook), subtitle: phase.subtitle });
   }
   return sessions;
+}
+
+function mergePaseoLifecycleEvidence(
+  current: DiscoveredProviderSession,
+  incoming: DiscoveredProviderSession,
+): DiscoveredProviderSession {
+  if (current.provider !== "paseo" || incoming.provider !== "paseo"
+    || incoming.id !== current.id || incoming.paseoRevision === undefined
+    || incoming.paseoRevision <= (current.paseoRevision ?? 0)) return current;
+  const updated = { ...current, section: incoming.section, turnState: incoming.turnState,
+    subtitle: incoming.subtitle, updatedAt: incoming.updatedAt, paseoRevision: incoming.paseoRevision };
+  if (incoming.completionAt) updated.completionAt = incoming.completionAt;
+  else delete updated.completionAt;
+  return updated;
 }
 
 function mergeCodexLifecycleEvidence(

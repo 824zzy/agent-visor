@@ -9,6 +9,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFile
 import { createInterface } from "node:readline";
 import { execFileSync } from "node:child_process";
 import net from "node:net";
+import { WebSocketServer } from "ws";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -18,11 +19,12 @@ if (!rootArgument || !path.isAbsolute(rootArgument)) {
 }
 const root = realpathSync(rootArgument);
 const frontend = process.argv[3] ?? "cli";
-if (!new Set(["cli", "desktop", "claude-direct"]).has(frontend)) {
+if (!new Set(["cli", "desktop", "claude-direct", "paseo-claude", "paseo-copilot"]).has(frontend)) {
   throw new Error("unknown fixture source");
 }
 const isDesktop = frontend === "desktop";
 const isClaudeHook = frontend === "claude-direct";
+const isPaseo = frontend.startsWith("paseo-");
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const serverDist = path.join(repositoryRoot, "packages", "server", "dist");
@@ -35,6 +37,8 @@ const [
   { processInstanceToken },
   { ClaudeProvider },
   { startHookSocket },
+  { PaseoClient },
+  { PaseoProvider },
 ] = await Promise.all([
   import(pathToFileURL(path.join(serverDist, "providers", "environment.js")).href),
   import(pathToFileURL(path.join(serverDist, "providers", "codex.js")).href),
@@ -44,9 +48,11 @@ const [
   import(pathToFileURL(path.join(serverDist, "providers", "shared.js")).href),
   import(pathToFileURL(path.join(serverDist, "providers", "claude.js")).href),
   import(pathToFileURL(path.join(serverDist, "hook-socket.js")).href),
+  import(pathToFileURL(path.join(serverDist, "providers", "paseo-client.js")).href),
+  import(pathToFileURL(path.join(serverDist, "providers", "paseo.js")).href),
 ]);
 
-const threadID = isClaudeHook ? "33333333-3333-4333-8333-333333333333" : isDesktop
+const threadID = isPaseo ? "paseo:srv_fixture:agent_one" : isClaudeHook ? "33333333-3333-4333-8333-333333333333" : isDesktop
   ? "22222222-2222-4222-8222-222222222222"
   : "11111111-1111-4111-8111-111111111111";
 const cwd = path.join(root, "project");
@@ -71,9 +77,9 @@ let activeTurnID;
 
 mkdirSync(path.dirname(database), { recursive: true });
 mkdirSync(path.dirname(rollout), { recursive: true });
-if (!isDesktop && !isClaudeHook) mkdirSync(path.dirname(observer), { recursive: true });
+if (!isDesktop && !isClaudeHook && !isPaseo) mkdirSync(path.dirname(observer), { recursive: true });
 mkdirSync(cwd, { recursive: true });
-if (!isClaudeHook) {
+if (!isClaudeHook && !isPaseo) {
 execFileSync("/usr/bin/sqlite3", [database, [
   "create table threads (id text primary key, rollout_path text, cwd text, title text, updated_at integer, archived integer, source text)",
   `insert into threads values ('${threadID}', '${rollout}', '${cwd}', 'fixture freshness', ${Math.floor(virtualNowMs / 1000)}, 0, '${isDesktop ? "vscode" : "cli"}')`,
@@ -90,10 +96,10 @@ const appendEvent = (type, payload) => {
 };
 // A completed bootstrap turn makes the initial native request a real source
 // panel. Later source revisions keep the catalog title/index unchanged.
-if (!isClaudeHook) {
+if (!isClaudeHook && !isPaseo) {
   appendEvent("session_meta", { id: threadID, originator: isDesktop ? "Codex Desktop" : "codex-tui" });
   appendEvent("event_msg", { type: "task_complete", turn_id: "bootstrap-turn" });
-} else {
+} else if (isClaudeHook) {
   const metadataRoot = path.join(root, ".claude", "sessions");
   const transcriptRoot = path.join(root, ".claude", "projects", cwd.replaceAll("/", "-"));
   mkdirSync(metadataRoot, { recursive: true });
@@ -107,7 +113,7 @@ if (!isClaudeHook) {
   }) + "\n");
 }
 writeFileSync(index, "");
-if (!isDesktop && !isClaudeHook) {
+if (!isDesktop && !isClaudeHook && !isPaseo) {
   writeFileSync(observer, JSON.stringify({
     version: 1,
     sessionId: threadID,
@@ -158,7 +164,55 @@ class FixtureEnvironment extends LiveProviderEnvironment {
 }
 
 const environment = new FixtureEnvironment();
-const provider = isClaudeHook ? new ClaudeProvider(environment) : new CodexProvider(environment);
+let paseoServer;
+let paseoPeer;
+let paseoSequence = 0;
+let paseoAgent;
+if (isPaseo) {
+  const directory = path.join(root, ".paseo");
+  mkdirSync(directory, { mode: 0o700 });
+  paseoServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise(resolve => paseoServer.once("listening", resolve));
+  const address = paseoServer.address();
+  writeFileSync(path.join(directory, "paseo.pid"), JSON.stringify({
+    serverId: "srv_fixture", listen: `127.0.0.1:${address.port}`, pid: process.pid,
+  }));
+  writeFileSync(path.join(directory, "local-credential"), "fixture-local-token", { mode: 0o600 });
+  writeFileSync(path.join(directory, "config.json"), JSON.stringify({
+    agents: { providers: { "claude-copilot": { extends: "claude" } } },
+  }));
+  paseoAgent = { id: "agent_one", provider: frontend === "paseo-copilot" ? "claude-copilot" : "claude",
+    cwd, title: "fixture freshness", status: "running", updatedAt: isoNow(),
+    pendingPermissions: [], requiresAttention: false, archivedAt: null };
+  paseoServer.on("connection", socket => {
+    paseoPeer = socket;
+    socket.on("message", data => {
+      const frame = JSON.parse(data.toString());
+      const message = frame.message ?? frame;
+      if (message.type === "hello") socket.send(JSON.stringify({ type: "session", message: {
+        type: "status", payload: { status: "server_info", serverId: "srv_fixture",
+          features: { ownedSubscriptions: true, directorySync: true } },
+      } }));
+      if (message.type === "fetch_agents_request") socket.send(JSON.stringify({ type: "session", message: {
+        type: "fetch_agents_response", payload: { requestId: message.requestId, subscriptionId: "fixture:agents",
+          entries: [{ agent: paseoAgent }], pageInfo: { hasMore: false, nextCursor: null },
+          sync: { generation: "fixture:generation", headSeq: paseoSequence, mode: "snapshot", removals: [] } },
+      } }));
+    });
+  });
+}
+function updatePaseo(phase) {
+  virtualNowMs += 1;
+  paseoAgent = { ...paseoAgent, status: phase === "ready" ? "idle" : "running", updatedAt: isoNow(),
+    requiresAttention: phase === "ready", attentionReason: phase === "ready" ? "finished" : null,
+    attentionTimestamp: phase === "ready" ? isoNow() : null };
+  paseoPeer.send(JSON.stringify({ type: "session", message: { type: "agent_update", payload: {
+    subscriptionId: "fixture:agents", generation: "fixture:generation", seq: ++paseoSequence,
+    kind: "upsert", agent: paseoAgent,
+  } } }));
+}
+const provider = isPaseo ? new PaseoProvider(new PaseoClient(root))
+  : isClaudeHook ? new ClaudeProvider(environment) : new CodexProvider(environment);
 const repository = new SessionRepository([provider], { now: () => environment.now() });
 const hookRoot = isClaudeHook ? mkdtempSync("/tmp/av-fresh-hook-") : undefined;
 const hookPath = hookRoot && path.join(hookRoot, "hook.sock");
@@ -232,6 +286,19 @@ const unsubscribe = repository.subscribe((snapshot) => {
 });
 
 await repository.refresh();
+if (isPaseo) {
+  // Preserve the admitted runtime/route while a genuine completed turn
+  // establishes the already-visible Ready baseline. No inventory shortcut.
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Paseo bootstrap completion missing")), 1_000);
+    const stop = repository.subscribe(snapshot => {
+      if (snapshot.sessions.find(session => session.id === threadID)?.section === "ready") {
+        clearTimeout(timer); stop(); resolve();
+      }
+    });
+    updatePaseo("ready");
+  });
+}
 const initial = present(repository.current(), null, "initial");
 initial.kind = "ready";
 ready = true;
@@ -256,7 +323,9 @@ try {
       pending.push({ correlationId, commandPhase,
         phase: commandPhase === "ready" ? "ready" : "working",
         turnId: commandPhase === "ready" ? (activeTurnID ?? turnID) : turnID });
-      if (isClaudeHook) {
+      if (isPaseo) {
+        updatePaseo(commandPhase);
+      } else if (isClaudeHook) {
         const event = commandPhase === "working" ? "UserPromptSubmit"
           : commandPhase === "progress" ? "PostToolUse" : "Stop";
         await new Promise((resolve, reject) => {
@@ -289,6 +358,7 @@ try {
   unsubscribe();
   await hookServer?.close();
   await repository.close();
+  if (paseoServer) await new Promise(resolve => paseoServer.close(resolve));
   if (hookRoot) rmSync(hookRoot, { recursive: true, force: true });
 }
 

@@ -10,12 +10,49 @@ export class PaseoClient implements PaseoSource {
   private cached?: PaseoSnapshot;
   private expiresAt = 0;
   private pending?: Promise<PaseoSnapshot | undefined>;
+  private socket?: WebSocket;
+  private ownedSubscriptionId?: string;
+  private revision = 0;
+  private closed = false;
+  private readonly listeners = new Set<(snapshot: PaseoSnapshot) => void>();
   constructor(private readonly home: string) {}
+  subscribe(listener: (snapshot: PaseoSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  close(): void {
+    this.closed = true;
+    this.disconnect();
+    this.listeners.clear();
+  }
+  private disconnect(): void {
+    const socket = this.socket;
+    const subscriptionId = this.ownedSubscriptionId;
+    this.socket = undefined;
+    this.ownedSubscriptionId = undefined;
+    this.cached = undefined;
+    this.expiresAt = 0;
+    if (socket?.readyState === WebSocket.OPEN && subscriptionId) {
+      const deadline = setTimeout(() => socket.terminate(), 250);
+      deadline.unref();
+      socket.once("close", () => clearTimeout(deadline));
+      socket.send(JSON.stringify({ type: "session", message: {
+        type: "subscription.release.request", requestId: randomUUID(), subscriptionId,
+      } }));
+      socket.close();
+    } else socket?.terminate();
+  }
+  private publish(snapshot: PaseoSnapshot): void {
+    this.cached = snapshot;
+    for (const listener of this.listeners) listener(structuredClone(snapshot));
+  }
   async read(fresh = false): Promise<PaseoSnapshot | undefined> {
+    if (this.closed) return undefined;
     if (this.pending) return this.pending;
     if (!fresh && Date.now() < this.expiresAt) return this.cached;
     const operation = this.query().then(snapshot => {
-      this.cached = snapshot; this.expiresAt = Date.now() + 3_000; return snapshot;
+      if (!snapshot) this.cached = undefined;
+      this.expiresAt = Date.now() + 3_000; return this.cached;
     });
     this.pending = operation;
     try { return await operation; }
@@ -36,47 +73,112 @@ export class PaseoClient implements PaseoSource {
           providers[name] = "claude";
         }
       }
+      // Reconcile a complete inventory at the existing bounded cadence. An
+      // open socket alone cannot prove that no directory update was missed.
+      // Retire its authority before bootstrapping the replacement subscription.
+      this.disconnect();
       return await new Promise<PaseoSnapshot | undefined>(resolve => {
         const socket = new WebSocket(`ws://${instance.listen}/ws`, { maxPayload: 1_048_576 });
+        this.socket = socket;
         let requestId = randomUUID();
         const agents: PaseoSnapshot["agents"] = [];
         const cursors = new Set<string>();
         let requested = false;
         let settled = false;
-        const finish = (result?: PaseoSnapshot) => {
+        let modern = false;
+        let subscriptionId: string | undefined;
+        let generation: string | undefined;
+        let sequence = -1;
+        let snapshotHead = -1;
+        const pageHeads = new Map<string, number>();
+        const buffered: Array<{ seq: number; agent?: PaseoAgent; agentId: string }> = [];
+        const applyUpdate = (current: PaseoSnapshot, update: typeof buffered[number], floor: number): PaseoSnapshot => {
+          sequence = Math.max(sequence, update.seq);
+          if (update.seq <= floor) return current;
+          const rows = new Map(current.agents.map(agent => [agent.id, agent]));
+          if (update.agent) rows.set(update.agentId, update.agent);
+          else rows.delete(update.agentId);
+          if (rows.size > 2_048) throw new Error("Paseo directory exceeds observation bound");
+          return { ...current, agents: [...rows.values()] };
+        };
+        const finish = (result?: PaseoSnapshot, observe = false) => {
           if (settled) return;
+          if (result && observe) {
+            // Build one coherent inventory before publishing. A page can
+            // already contain newer evidence than a buffered update for it.
+            for (const update of buffered) {
+              const floor = pageHeads.get(update.agentId) ?? snapshotHead;
+              result = applyUpdate(result, update, floor);
+              pageHeads.set(update.agentId, Math.max(floor, update.seq));
+            }
+            result = { ...result, revision: ++this.revision };
+          }
           settled = true;
-          clearTimeout(timer); socket.terminate(); resolve(result);
+          clearTimeout(timer);
+          if (result) this.publish(result);
+          if (!observe) {
+            if (this.socket === socket) this.socket = undefined;
+            socket.terminate();
+          }
+          resolve(result);
+        };
+        const fail = () => {
+          if (this.socket === socket) this.disconnect();
+          finish();
         };
         const timer = setTimeout(() => finish(), 2_000);
         const request = (cursor?: string) => socket.send(JSON.stringify({ type: "session", message: {
           type: "fetch_agents_request", requestId, filter: { includeArchived: true },
           page: { limit: 200, ...(cursor ? { cursor } : {}) },
+          ...(modern ? { sync: {}, ...(!cursor ? { subscribe: {} } : {}) } : {}),
         } }));
-        socket.on("error", () => finish());
-        socket.on("close", () => finish());
+        socket.on("error", fail);
+        socket.on("close", fail);
         socket.on("open", () => socket.send(JSON.stringify({
           type: "hello", clientId: `agent-visor-${randomUUID()}`, clientType: "cli", protocolVersion: 1,
           auth: { kind: "localCredential", token }, capabilities: {
-            all_providers: true, explicit_event_subscriptions: true, selective_agent_timeline: true,
+            all_providers: true, owned_subscriptions: true,
+            explicit_event_subscriptions: true, selective_agent_timeline: true,
             hello_rejection: true,
           },
         })));
         socket.on("message", (data, binary) => {
-          if (binary || settled) return;
+          if (binary || this.socket !== socket) return;
           try {
             const frame = JSON.parse(data.toString()); const message = frame.message ?? frame;
-            if (frame.type === "hello.rejected") { finish(); return; }
+            if (frame.type === "hello.rejected") { fail(); return; }
             if (message.payload?.status === "server_info" && !requested) {
-              if (message.payload.serverId !== instance.serverId) { finish(); return; }
+              if (message.payload.serverId !== instance.serverId) { fail(); return; }
+              modern = message.payload.features?.ownedSubscriptions === true
+                && message.payload.features?.directorySync === true;
               requested = true;
               request();
             }
-            if (message.type === "fetch_agents_response" && message.payload.requestId === requestId) {
+            if (!settled && message.type === "fetch_agents_response" && message.payload.requestId === requestId) {
+              if (modern && !subscriptionId) {
+                const sync = message.payload.sync;
+                if (!opaqueIdentifier(message.payload.subscriptionId) || !opaqueIdentifier(sync?.generation)
+                  || !Number.isSafeInteger(sync?.headSeq) || sync.headSeq < 0 || sync.mode !== "snapshot") {
+                  fail(); return;
+                }
+                subscriptionId = message.payload.subscriptionId;
+                this.ownedSubscriptionId = subscriptionId;
+                generation = sync.generation;
+                sequence = sync.headSeq;
+                snapshotHead = sequence;
+              }
               if (!Array.isArray(message.payload.entries) || message.payload.entries.length > 200) {
                 finish(); return;
               }
-              agents.push(...message.payload.entries.map((entry: { agent: unknown }) => parseAgent(entry.agent)));
+              const pageAgents = message.payload.entries.map((entry: { agent: unknown }) => parseAgent(entry.agent));
+              if (modern) {
+                const sync = message.payload.sync;
+                if (sync?.generation !== generation || !Number.isSafeInteger(sync?.headSeq)
+                  || sync.headSeq < snapshotHead || sync.mode !== "snapshot") { fail(); return; }
+                for (const agent of pageAgents) pageHeads.set(agent.id, sync.headSeq);
+                sequence = Math.max(sequence, sync.headSeq);
+              }
+              agents.push(...pageAgents);
               const page = message.payload.pageInfo;
               if (typeof page?.hasMore !== "boolean") { finish(); return; }
               if (agents.length > 2_048) { finish(); return; }
@@ -86,12 +188,32 @@ export class PaseoClient implements PaseoSource {
                   finish(); return;
                 }
                 cursors.add(page.nextCursor); requestId = randomUUID(); request(page.nextCursor);
-              } else finish({ serverId: instance.serverId, providers, agents });
+              } else finish({ serverId: instance.serverId, providers, agents }, modern);
             }
-          } catch { finish(); }
+            if (modern && message.type === "agent_update") {
+              const update = message.payload;
+              if (update?.subscriptionId !== subscriptionId) return;
+              if (update.generation !== generation || !Number.isSafeInteger(update.seq) || update.seq < 0) {
+                fail(); return;
+              }
+              const agent = update.kind === "upsert" ? parseAgent(update.agent) : undefined;
+              const agentId = agent?.id ?? (update.kind === "remove" && safeId(update.agentId) ? update.agentId : undefined);
+              if (!agentId) { fail(); return; }
+              const accepted = { seq: update.seq as number, agent, agentId };
+              if (!settled) {
+                if (buffered.length >= 2_048) { fail(); return; }
+                buffered.push(accepted);
+              } else {
+                if (update.seq <= sequence) return;
+                const current = this.cached;
+                if (!current) { fail(); return; }
+                this.publish({ ...applyUpdate(current, accepted, sequence), revision: ++this.revision });
+              }
+            }
+          } catch { fail(); }
         });
       });
-    } catch { return undefined; }
+    } catch { this.disconnect(); return undefined; }
   }
 }
 
@@ -121,6 +243,9 @@ function parseAgent(value: unknown): PaseoAgent {
 }
 function safeId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
+}
+function opaqueIdentifier(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 512 && !/[\u0000-\u001f]/.test(value);
 }
 function date(value: unknown): string | undefined {
   return typeof value === "string" && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value))

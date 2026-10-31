@@ -14,18 +14,51 @@ export type PaseoAgent = {
 };
 export type PaseoSnapshot = {
   serverId: string; providers: Record<string, string>; agents: PaseoAgent[];
+  /** Local revision of accepted, generation/sequence-checked directory evidence. */
+  revision?: number;
 };
-export interface PaseoSource { read(fresh?: boolean): Promise<PaseoSnapshot | undefined>; }
+export interface PaseoSource {
+  read(fresh?: boolean): Promise<PaseoSnapshot | undefined>;
+  subscribe?(listener: (snapshot: PaseoSnapshot) => void): () => void;
+  close?(): void;
+}
 
 export class PaseoProvider implements ProviderAdapter {
   readonly id = "paseo" as const;
   private lastDiscoveryAuthority: ProviderDiscoveryAuthority = "authoritative";
   private lastGoodSessions: DiscoveredProviderSession[] = [];
+  private revision = 0;
+  private readonly listeners = new Set<(session: DiscoveredProviderSession) => void>();
+  private readonly unsubscribe?: () => void;
 
   constructor(
     private readonly source: PaseoSource,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.unsubscribe = source.subscribe?.(snapshot => {
+      if (snapshot.revision === undefined || snapshot.revision <= this.revision) return;
+      const previous = new Map(this.lastGoodSessions.map(session => [session.id, session]));
+      const sessions = this.accept(snapshot);
+      for (const session of sessions) {
+        const old = previous.get(session.id);
+        if (old && (old.section !== session.section || old.updatedAt !== session.updatedAt
+          || old.turnState !== session.turnState || old.completionAt !== session.completionAt)) {
+          for (const listener of this.listeners) listener(structuredClone(session));
+        }
+      }
+    });
+  }
+
+  subscribeLifecycle(listener: (session: DiscoveredProviderSession) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async close(): Promise<void> {
+    this.unsubscribe?.();
+    this.listeners.clear();
+    await this.source.close?.();
+  }
 
   discoveryAuthority(): ProviderDiscoveryAuthority {
     return this.lastDiscoveryAuthority;
@@ -43,7 +76,15 @@ export class PaseoProvider implements ProviderAdapter {
       return this.lastGoodSessions.map(session => unavailablePresence(session, this.now().toISOString()));
     }
 
+    if (snapshot.revision !== undefined && snapshot.revision < this.revision) {
+      return structuredClone(this.lastGoodSessions);
+    }
+    return this.accept(snapshot);
+  }
+
+  private accept(snapshot: PaseoSnapshot): DiscoveredProviderSession[] {
     this.lastDiscoveryAuthority = "authoritative";
+    this.revision = snapshot.revision ?? 0;
     const sessions = snapshot.agents.filter(agent => !agent.internal && !agent.parentAgentId)
       .filter(agent => agent.provider === "claude" || snapshot.providers[agent.provider] === "claude")
       .map<DiscoveredProviderSession>(agent => {
@@ -70,6 +111,7 @@ export class PaseoProvider implements ProviderAdapter {
         const nativeId = agent.runtimeInfo?.sessionId ?? agent.persistence?.sessionId;
         return {
           id: `paseo:${snapshot.serverId}:${agent.id}`, provider: this.id,
+          ...(snapshot.revision !== undefined ? { paseoRevision: snapshot.revision } : {}),
           title: agent.title || "Claude Code session", cwd: agent.cwd, owner: "Paseo",
           ...(snapshot.providers[agent.provider] === "claude" ? { sourceProfile: agent.provider } : {}),
           subtitle: waiting ? "Answer or approval required in Paseo" : failed ? "Check the error in Paseo"
