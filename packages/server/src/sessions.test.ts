@@ -1230,6 +1230,49 @@ describe("SessionRepository", () => {
     }
   });
 
+  it("keeps an ambient lifecycle update while another opened chat is resolving", async () => {
+    const observedAt = "2026-10-30T20:00:00.000Z";
+    const ambient: DiscoveredProviderSession = {
+      ...readyLive, id: "codex-ambient-during-exact", provider: "codex", owner: "Codex",
+      codexLifecycle: { phase: "ready", observedAt, turnId: "ambient-1" },
+    };
+    const opened: DiscoveredProviderSession = { ...ambient, id: "codex-unrelated-opened" };
+    let resolves = 0;
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let emit!: (session: DiscoveredProviderSession) => void;
+    const repository = new SessionRepository([{
+      id: "codex",
+      discover: async () => [structuredClone(ambient), structuredClone(opened)],
+      resolve: async id => {
+        if (id !== opened.id) return undefined;
+        if (++resolves === 2) { enter(); await gate; }
+        return structuredClone(opened);
+      },
+      subscribeLifecycle: listener => { emit = listener; return () => undefined; },
+    }], { now: () => new Date("2026-10-30T20:00:02.000Z") });
+    await repository.refresh();
+    await repository.chatOpened(opened.id, "unrelated-exact-lease");
+    const refresh = repository.refresh();
+    await entered;
+    const phases: string[] = [];
+    const unsubscribe = repository.subscribe(snapshot => {
+      phases.push(snapshot.sessions.find(session => session.id === ambient.id)?.section ?? "missing");
+    });
+    emit({ ...ambient, section: "working", turnState: "working",
+      updatedAt: "2026-10-30T20:00:01.000Z",
+      codexLifecycle: { phase: "working", observedAt: "2026-10-30T20:00:01.000Z", turnId: "ambient-2" },
+    });
+    release();
+    await refresh;
+    unsubscribe();
+    await repository.close();
+    expect(phases[0]).toBe("working");
+    expect(phases.every(phase => phase === "working")).toBe(true);
+  });
+
   it.each([
     ["cmux", "cmux", "Automatic resume for cmux isn’t supported yet. Resume this session manually in cmux."],
     ["Herdr", "Herdr", "Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr."],

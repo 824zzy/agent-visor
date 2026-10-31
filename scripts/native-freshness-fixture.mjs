@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 
 // Fixture-only source-to-native bridge for the pill-freshness acceptance test.
-// It uses a real Codex catalog, rollout reader, lifecycle watcher,
-// SessionRepository, menuPresentation, and native-helper serializer. All
+// It uses real provider catalogs, lifecycle observation or hook ingestion,
+// SessionRepository, menuPresentation, and native-helper serialization. All
 // process, database, and terminal identities are synthetic and temporary.
 
-import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { execFileSync } from "node:child_process";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -17,10 +18,11 @@ if (!rootArgument || !path.isAbsolute(rootArgument)) {
 }
 const root = realpathSync(rootArgument);
 const frontend = process.argv[3] ?? "cli";
-if (!new Set(["cli", "desktop"]).has(frontend)) {
-  throw new Error("frontend must be cli or desktop");
+if (!new Set(["cli", "desktop", "claude-direct"]).has(frontend)) {
+  throw new Error("unknown fixture source");
 }
 const isDesktop = frontend === "desktop";
+const isClaudeHook = frontend === "claude-direct";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const serverDist = path.join(repositoryRoot, "packages", "server", "dist");
@@ -31,6 +33,8 @@ const [
   { menuPresentation },
   { serializeNativeHelperRequest },
   { processInstanceToken },
+  { ClaudeProvider },
+  { startHookSocket },
 ] = await Promise.all([
   import(pathToFileURL(path.join(serverDist, "providers", "environment.js")).href),
   import(pathToFileURL(path.join(serverDist, "providers", "codex.js")).href),
@@ -38,9 +42,11 @@ const [
   import(pathToFileURL(path.join(serverDist, "menu.js")).href),
   import(pathToFileURL(path.join(serverDist, "native-helper.js")).href),
   import(pathToFileURL(path.join(serverDist, "providers", "shared.js")).href),
+  import(pathToFileURL(path.join(serverDist, "providers", "claude.js")).href),
+  import(pathToFileURL(path.join(serverDist, "hook-socket.js")).href),
 ]);
 
-const threadID = isDesktop
+const threadID = isClaudeHook ? "33333333-3333-4333-8333-333333333333" : isDesktop
   ? "22222222-2222-4222-8222-222222222222"
   : "11111111-1111-4111-8111-111111111111";
 const cwd = path.join(root, "project");
@@ -65,8 +71,9 @@ let activeTurnID;
 
 mkdirSync(path.dirname(database), { recursive: true });
 mkdirSync(path.dirname(rollout), { recursive: true });
-if (!isDesktop) mkdirSync(path.dirname(observer), { recursive: true });
+if (!isDesktop && !isClaudeHook) mkdirSync(path.dirname(observer), { recursive: true });
 mkdirSync(cwd, { recursive: true });
+if (!isClaudeHook) {
 execFileSync("/usr/bin/sqlite3", [database, [
   "create table threads (id text primary key, rollout_path text, cwd text, title text, updated_at integer, archived integer, source text)",
   `insert into threads values ('${threadID}', '${rollout}', '${cwd}', 'fixture freshness', ${Math.floor(virtualNowMs / 1000)}, 0, '${isDesktop ? "vscode" : "cli"}')`,
@@ -74,6 +81,7 @@ execFileSync("/usr/bin/sqlite3", [database, [
   timeout: 2_000,
   maxBuffer: 256 * 1_024,
 });
+}
 
 const isoNow = () => new Date(virtualNowMs).toISOString();
 const appendEvent = (type, payload) => {
@@ -82,10 +90,24 @@ const appendEvent = (type, payload) => {
 };
 // A completed bootstrap turn makes the initial native request a real source
 // panel. Later source revisions keep the catalog title/index unchanged.
-appendEvent("session_meta", { id: threadID, originator: isDesktop ? "Codex Desktop" : "codex-tui" });
-appendEvent("event_msg", { type: "task_complete", turn_id: "bootstrap-turn" });
+if (!isClaudeHook) {
+  appendEvent("session_meta", { id: threadID, originator: isDesktop ? "Codex Desktop" : "codex-tui" });
+  appendEvent("event_msg", { type: "task_complete", turn_id: "bootstrap-turn" });
+} else {
+  const metadataRoot = path.join(root, ".claude", "sessions");
+  const transcriptRoot = path.join(root, ".claude", "projects", cwd.replaceAll("/", "-"));
+  mkdirSync(metadataRoot, { recursive: true });
+  mkdirSync(transcriptRoot, { recursive: true });
+  writeFileSync(path.join(metadataRoot, "42.json"), JSON.stringify({
+    sessionId: threadID, cwd, kind: "interactive", entrypoint: "cli", status: "idle",
+    name: "fixture freshness", startedAt: processStartedAt.valueOf(),
+  }));
+  writeFileSync(path.join(transcriptRoot, `${threadID}.jsonl`), JSON.stringify({
+    type: "assistant", timestamp: isoNow(), message: { stop_reason: "end_turn", content: [] },
+  }) + "\n");
+}
 writeFileSync(index, "");
-if (!isDesktop) {
+if (!isDesktop && !isClaudeHook) {
   writeFileSync(observer, JSON.stringify({
     version: 1,
     sessionId: threadID,
@@ -116,7 +138,8 @@ class FixtureEnvironment extends LiveProviderEnvironment {
     }
     return [
       { pid: codexPID, parentPID: ghosttyPID, processStartToken, tty: "ttys001",
-        command: "/usr/local/bin/codex", arguments: "codex" },
+        command: isClaudeHook ? "/usr/local/bin/claude" : "/usr/local/bin/codex",
+        arguments: isClaudeHook ? "claude" : "codex" },
       { pid: ghosttyPID, parentPID: 1,
         command: "/Applications/Ghostty.app/Contents/MacOS/ghostty", arguments: "Ghostty" },
     ];
@@ -135,8 +158,11 @@ class FixtureEnvironment extends LiveProviderEnvironment {
 }
 
 const environment = new FixtureEnvironment();
-const provider = new CodexProvider(environment);
+const provider = isClaudeHook ? new ClaudeProvider(environment) : new CodexProvider(environment);
 const repository = new SessionRepository([provider], { now: () => environment.now() });
+const hookRoot = isClaudeHook ? mkdtempSync("/tmp/av-fresh-hook-") : undefined;
+const hookPath = hookRoot && path.join(hookRoot, "hook.sock");
+const hookServer = hookPath ? await startHookSocket({ socketPath: hookPath, repository }) : undefined;
 const pending = [];
 let emissionIndex = 0;
 let ready = false;
@@ -230,7 +256,20 @@ try {
       pending.push({ correlationId, commandPhase,
         phase: commandPhase === "ready" ? "ready" : "working",
         turnId: commandPhase === "ready" ? (activeTurnID ?? turnID) : turnID });
-      if (commandPhase === "working") {
+      if (isClaudeHook) {
+        const event = commandPhase === "working" ? "UserPromptSubmit"
+          : commandPhase === "progress" ? "PostToolUse" : "Stop";
+        await new Promise((resolve, reject) => {
+          const socket = net.createConnection(hookPath);
+          socket.setTimeout(1_000, () => socket.destroy(new Error("fixture hook timeout")));
+          socket.once("error", reject);
+          socket.once("connect", () => socket.end(JSON.stringify({
+            agent: "claude", session_id: threadID, cwd, pid: codexPID, tty: "/dev/ttys001",
+            event, status: commandPhase === "ready" ? "waiting_for_input" : "processing",
+          })));
+          socket.once("close", resolve);
+        });
+      } else if (commandPhase === "working") {
         appendEvent("event_msg", { type: "task_started", turn_id: turnID });
       } else if (commandPhase === "progress") {
         if (!activeTurnID) throw new Error("progress requires an active turn");
@@ -248,7 +287,9 @@ try {
 } finally {
   stopped = true;
   unsubscribe();
+  await hookServer?.close();
   await repository.close();
+  if (hookRoot) rmSync(hookRoot, { recursive: true, force: true });
 }
 
 function boundedString(value, name) {

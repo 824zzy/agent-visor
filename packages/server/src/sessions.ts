@@ -3459,15 +3459,17 @@ export class SessionRepository {
     // The fast lifecycle overlay may have arrived while the provider catalog
     // was in flight. Publish the merged buckets, not the pre-overlay catalog,
     // so a stale refresh cannot erase a prompt start or completion.
-    const fastDiscovered = this.providers.flatMap((provider) =>
-      this.lastByProvider.get(provider.id) ?? []);
-    const allDiscovered = this.overlayUnavailableRetainedSessions(fastDiscovered, restored);
-    const visibleDiscovered = this.filteredDiscoveredSessions(allDiscovered);
     // Exact opened chats are refreshed independently of the provider's
     // bounded ambient catalog. This preserves their generation and delivery
     // ledgers while still allowing a recovered provider to restore authority.
     await Promise.all([...this.openedSessionBySession.keys()]
       .map((sessionId) => this.resolveExactSession(sessionId)));
+    // Exact Chat reconciliation can be slow too. Read the current buckets
+    // after that await so it cannot republish an older ambient lifecycle.
+    const fastDiscovered = this.providers.flatMap((provider) =>
+      this.lastByProvider.get(provider.id) ?? []);
+    const allDiscovered = this.overlayUnavailableRetainedSessions(fastDiscovered, restored);
+    const visibleDiscovered = this.filteredDiscoveredSessions(allDiscovered);
     this.removeConcludedPiRuntimes();
     this.expireStalePiReadyHooks();
     this.dropHiddenSessionHooks();

@@ -20,6 +20,10 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         try await runLifecycle(frontend: "desktop")
     }
 
+    func testClaudeDirectHooksReachExpectedNativeFramesAcrossStartAndFinishCohorts() async throws {
+        try await runLifecycle(frontend: "claude-direct")
+    }
+
     private func runLifecycle(frontend: String) async throws {
         guard CGPreflightScreenCaptureAccess() else {
             throw XCTSkip("Screen capture access is not already authorized; this test never requests it.")
@@ -536,6 +540,10 @@ private final class FixtureNativeSourceBridge {
         output.fileHandleForReading.readabilityHandler = nil
         errorOutput.fileHandleForReading.readabilityHandler = nil
         fail(SourceToFrameTimingError.processExited("fixture bridge stopped"))
+        // EOF lets the fixture close its socket/watchers and remove its own
+        // temporary hook directory before bounded signal fallback is needed.
+        input.fileHandleForWriting.closeFile()
+        await waitForProcessExit()
         if process.isRunning {
             process.terminate()
             await waitForProcessExit()
@@ -544,7 +552,6 @@ private final class FixtureNativeSourceBridge {
             kill(process.processIdentifier, SIGKILL)
             await waitForProcessExit()
         }
-        input.fileHandleForWriting.closeFile()
         output.fileHandleForReading.closeFile()
         errorOutput.fileHandleForReading.closeFile()
     }
