@@ -70,7 +70,10 @@ mkdirSync(cwd, { recursive: true });
 execFileSync("/usr/bin/sqlite3", [database, [
   "create table threads (id text primary key, rollout_path text, cwd text, title text, updated_at integer, archived integer, source text)",
   `insert into threads values ('${threadID}', '${rollout}', '${cwd}', 'fixture freshness', ${Math.floor(virtualNowMs / 1000)}, 0, '${isDesktop ? "vscode" : "cli"}')`,
-].join("; ")]);
+].join("; ")], {
+  timeout: 2_000,
+  maxBuffer: 256 * 1_024,
+});
 
 const isoNow = () => new Date(virtualNowMs).toISOString();
 const appendEvent = (type, payload) => {

@@ -1,6 +1,7 @@
 import AgentVisorCore
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import XCTest
 @testable import AgentVisorNativeHelper
@@ -42,8 +43,8 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             root: fixtureRoot,
             frontend: frontend
         )
-        defer {
-            bridge.stop()
+        addTeardownBlock { @MainActor in
+            await bridge.stop()
             try? FileManager.default.removeItem(at: fixtureRoot)
         }
 
@@ -62,16 +63,29 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         panel.contentView?.displayIfNeeded()
 
         let witness = NativeOnScreenFrameWitness(window: panel)
-        var frameTrace: [(NativeRenderedPhaseMarker?, UInt64)] = []
-        witness.onFrame = { phase, fingerprint in
-            frameTrace.append((phase, fingerprint))
+        var frameTrace: [(NativeRenderedPhaseMarker?, UInt64, UInt64)] = []
+        witness.onFrame = { phase, fingerprint, displayTimeMachTicks in
+            frameTrace.append((phase, fingerprint, displayTimeMachTicks))
         }
-        defer {
-            Task { await witness.stop() }
+        addTeardownBlock { @MainActor in
+            await witness.stop()
             panel.orderOut(nil)
             panel.close()
         }
         try await witness.start()
+        // The initial controller presentation may have been composed before
+        // ScreenCaptureKit became live. Invalidate and display only this
+        // owned fixture panel once after capture starts so warmup observes a
+        // post-capture AppKit paint. This is outside every timed cohort.
+        panel.contentView?.needsLayout = true
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.contentView?.needsDisplay = true
+        for view in panel.contentView?.subviews ?? [] {
+            view.needsDisplay = true
+            view.displayIfNeeded()
+        }
+        panel.contentView?.displayIfNeeded()
+        panel.displayIfNeeded()
         do {
             try await waitUntil(label: "initial ready frame", timeout: 2) {
                 witness.isPrimed
@@ -96,22 +110,50 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
                 startBatch, expectedPhase: .working, controller: controller, witness: witness,
                 predecessor: .ready, bridge: bridge
             )
+            assertVisibleTransition(
+                frameTrace,
+                sourceEvidenceAtMachTicks: startBatch.matched.sourceEvidenceAtMachTicks,
+                receiptDisplayTimeMachTicks: startReceipt.displayTimeMachTicks,
+                expected: .working,
+                label: "\(frontend) cohort \(cohort) start"
+            )
             if let elapsed = startReceipt.elapsedNanoseconds { startLatencies.append(elapsed) }
 
             let progressBatch = try await bridge.send(phase: "progress", revision: "cohort-\(cohort)-progress")
             responses.append(contentsOf: progressBatch.emissions)
             assertEmissionPhases(progressBatch.emissions, expected: .working, label: "progress")
-            _ = try await renderBatch(
+            let progressReceipt = try await renderBatch(
                 progressBatch, expectedPhase: .working, controller: controller, witness: witness,
                 predecessor: .working, bridge: bridge
+            )
+            assertVisibleTransition(
+                frameTrace,
+                sourceEvidenceAtMachTicks: progressBatch.matched.sourceEvidenceAtMachTicks,
+                receiptDisplayTimeMachTicks: progressReceipt.displayTimeMachTicks,
+                expected: .working,
+                label: "\(frontend) cohort \(cohort) progress"
             )
 
             let finishBatch = try await bridge.send(phase: "ready", revision: "cohort-\(cohort)-finish")
             responses.append(contentsOf: finishBatch.emissions)
             assertEmissionPhases(finishBatch.emissions, expected: .ready, label: "finish")
+            assertNoFrame(
+                frameTrace,
+                phase: .ready,
+                afterDisplayTimeMachTicks: startReceipt.displayTimeMachTicks,
+                beforeDisplayTimeMachTicks: finishBatch.matched.sourceEvidenceAtMachTicks,
+                label: "\(frontend) cohort \(cohort) ready gap after start"
+            )
             let finishReceipt = try await renderBatch(
                 finishBatch, expectedPhase: .ready, controller: controller, witness: witness,
                 predecessor: .working, bridge: bridge
+            )
+            assertVisibleTransition(
+                frameTrace,
+                sourceEvidenceAtMachTicks: finishBatch.matched.sourceEvidenceAtMachTicks,
+                receiptDisplayTimeMachTicks: finishReceipt.displayTimeMachTicks,
+                expected: .ready,
+                label: "\(frontend) cohort \(cohort) finish"
             )
             if let elapsed = finishReceipt.elapsedNanoseconds { finishLatencies.append(elapsed) }
         }
@@ -138,8 +180,7 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         assertP95(startLatencies, label: "\(frontend) start")
         assertP95(finishLatencies, label: "\(frontend) finish")
 
-        XCTAssertTrue(frameTrace.contains { $0.0 == .working }, "frame trace: \(frameTrace)")
-        XCTAssertTrue(frameTrace.contains { $0.0 == .ready }, "frame trace: \(frameTrace)")
+        XCTAssertFalse(frameTrace.isEmpty, "native frame trace was empty")
         XCTAssertEqual(Set(bridge.emissions.compactMap(\.correlationID)).count, cohortCount * 3,
             "each source append must receive one watcher-backed matched emission")
         XCTAssertGreaterThanOrEqual(bridge.emissions.count, cohortCount * 3,
@@ -162,6 +203,51 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         XCTAssertTrue(
             emissions.allSatisfy { $0.phase == expected.rawValue },
             "\(label) emission trace contained an unexpected phase: \(emissions.map(\.phase))"
+        )
+    }
+
+    private func assertVisibleTransition(
+        _ frames: [(NativeRenderedPhaseMarker?, UInt64, UInt64)],
+        sourceEvidenceAtMachTicks: UInt64,
+        receiptDisplayTimeMachTicks: UInt64,
+        expected: NativeRenderedPhaseMarker,
+        label: String
+    ) {
+        XCTAssertLessThanOrEqual(
+            sourceEvidenceAtMachTicks, receiptDisplayTimeMachTicks,
+            "\(label) receipt predates its source evidence"
+        )
+        let interval = frames.filter {
+            $0.2 >= sourceEvidenceAtMachTicks && $0.2 <= receiptDisplayTimeMachTicks
+        }
+        let displayTimes = interval.map { $0.2 }
+        XCTAssertEqual(
+            displayTimes, displayTimes.sorted(),
+            "\(label) frame display times were not ordered: \(displayTimes)"
+        )
+        XCTAssertTrue(
+            interval.contains { $0.0 == expected },
+            "\(label) had no expected \(expected.rawValue) frame in interval: \(interval)"
+        )
+    }
+
+    private func assertNoFrame(
+        _ frames: [(NativeRenderedPhaseMarker?, UInt64, UInt64)],
+        phase: NativeRenderedPhaseMarker,
+        afterDisplayTimeMachTicks: UInt64,
+        beforeDisplayTimeMachTicks: UInt64,
+        label: String
+    ) {
+        XCTAssertLessThan(
+            afterDisplayTimeMachTicks, beforeDisplayTimeMachTicks,
+            "\(label) has no positive display-time interval"
+        )
+        let interval = frames.filter {
+            $0.2 > afterDisplayTimeMachTicks && $0.2 < beforeDisplayTimeMachTicks
+        }
+        XCTAssertFalse(
+            interval.contains { $0.0 == phase },
+            "\(label) contained \(phase.rawValue) after the start receipt and before the finish source command: \(interval)"
         )
     }
 
@@ -318,6 +404,7 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
 private enum SourceToFrameTimingError: Error {
     case timedOut(String)
     case processExited(String)
+    case processOutputLimitExceeded(stream: String)
     case malformedResponse
 }
 
@@ -344,10 +431,16 @@ private struct FixtureNativeSourceBatch {
 
 @MainActor
 private final class FixtureNativeSourceBridge {
+    private static let maxStdoutBufferBytes = 1_024 * 1_024
+    private static let maxStderrCaptureBytes = 64 * 1_024
+    private static let processExitGraceNanoseconds: UInt64 = 1_000_000_000
+
     private let process: Process
     private let input: Pipe
     private let output: Pipe
+    private let errorOutput: Pipe
     private var buffer = Data()
+    private var stderr = Data()
     private var pending: [String: CheckedContinuation<FixtureNativeSourceBatch, Error>] = [:]
     private var pendingEmissionStarts: [String: Int] = [:]
     private var sourceEvidence: [String: UInt64] = [:]
@@ -363,11 +456,12 @@ private final class FixtureNativeSourceBridge {
         process = Process()
         input = Pipe()
         output = Pipe()
+        errorOutput = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["node", script.path, root.path, frontend]
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = Pipe()
+        process.standardError = errorOutput
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if data.isEmpty {
@@ -375,6 +469,11 @@ private final class FixtureNativeSourceBridge {
             } else {
                 Task { @MainActor in self?.receive(data) }
             }
+        }
+        errorOutput.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            Task { @MainActor in self?.receiveStderr(data) }
         }
         process.terminationHandler = { [weak self] process in
             guard process.terminationStatus != 0 else { return }
@@ -427,7 +526,7 @@ private final class FixtureNativeSourceBridge {
         return values
     }
 
-    func stop() {
+    func stop() async {
         guard !stopped else { return }
         stopped = true
         readyTimeoutTask?.cancel()
@@ -435,21 +534,51 @@ private final class FixtureNativeSourceBridge {
         timeoutTasks.removeAll()
         pendingEmissionStarts.removeAll()
         output.fileHandleForReading.readabilityHandler = nil
+        errorOutput.fileHandleForReading.readabilityHandler = nil
         fail(SourceToFrameTimingError.processExited("fixture bridge stopped"))
-        if process.isRunning { process.terminate() }
-        process.waitUntilExit()
+        if process.isRunning {
+            process.terminate()
+            await waitForProcessExit()
+        }
+        if process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+            await waitForProcessExit()
+        }
         input.fileHandleForWriting.closeFile()
         output.fileHandleForReading.closeFile()
+        errorOutput.fileHandleForReading.closeFile()
     }
 
     private func receive(_ data: Data) {
         guard !stopped else { return }
         buffer.append(data)
+        guard buffer.count <= Self.maxStdoutBufferBytes else {
+            buffer.removeAll()
+            output.fileHandleForReading.readabilityHandler = nil
+            fail(SourceToFrameTimingError.processOutputLimitExceeded(stream: "stdout"))
+            if process.isRunning { process.terminate() }
+            return
+        }
         while let newline = buffer.firstIndex(of: 0x0a) {
             let line = buffer.prefix(upTo: newline)
             buffer.removeSubrange(...newline)
             do { handle(try decode(Data(line))) }
             catch { fail(error) }
+        }
+    }
+
+    private func receiveStderr(_ data: Data) {
+        guard !stopped else { return }
+        let remaining = max(0, Self.maxStderrCaptureBytes - stderr.count)
+        if remaining > 0 { stderr.append(data.prefix(remaining)) }
+    }
+
+    private func waitForProcessExit() async {
+        let deadline = Date().addingTimeInterval(
+            Double(Self.processExitGraceNanoseconds) / 1_000_000_000
+        )
+        while process.isRunning && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
         }
     }
 

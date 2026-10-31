@@ -13,15 +13,13 @@ final class NativeOnScreenFrameWitnessTests: XCTestCase {
         _ = NSApplication.shared
         let view = FixturePillView(frame: CGRect(x: 0, y: 0, width: 120, height: 24))
         let window = FixtureWindow(contentView: view)
-        defer {
-            window.orderOut(nil)
-            window.close()
-        }
         window.orderFrontRegardless()
 
         let witness = NativeOnScreenFrameWitness(window: window)
-        defer {
-            Task { await witness.stop() }
+        addTeardownBlock { @MainActor in
+            await witness.stop()
+            window.orderOut(nil)
+            window.close()
         }
         var receipt: NativeOnScreenFrameReceipt?
         let changed = XCTestExpectation(description: "owned fixture frame is displayed")

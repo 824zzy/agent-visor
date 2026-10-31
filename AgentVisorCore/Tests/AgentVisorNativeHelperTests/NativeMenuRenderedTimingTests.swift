@@ -44,8 +44,8 @@ final class NativeMenuRenderedTimingTests: XCTestCase {
             receipt = value
             expectedFrame.fulfill()
         }
-        defer {
-            Task { await witness.stop() }
+        addTeardownBlock { @MainActor in
+            await witness.stop()
             panel.orderOut(nil)
             panel.close()
         }
