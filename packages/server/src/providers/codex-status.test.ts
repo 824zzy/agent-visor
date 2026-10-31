@@ -295,6 +295,7 @@ describe("Codex desktop lifecycle status", () => {
     const codex = path.join(directory, ".codex");
     const file = path.join(codex, "rollout.jsonl");
     let clock = Date.parse("2026-10-30T20:00:00.000Z");
+    const observer = { notifications: 0, scans: 0 };
     const record = (type: string, turnId: string) => {
       clock += 1;
       return JSON.stringify({ type: "event_msg", timestamp: new Date(clock).toISOString(),
@@ -303,7 +304,10 @@ describe("Codex desktop lifecycle status", () => {
     const waitForPhase = (phase: "working" | "ready", startedAt: number): Promise<number> => new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         unsubscribe();
-        reject(new Error(`Codex ${phase} publication timed out`));
+        reject(new Error(`Codex ${phase} publication timed out: ${JSON.stringify({
+          ...observer, starts: starts.length, finishes: finishes.length,
+          current: repository.current().sessions.map(({ id, section, updatedAt }) => ({ id, section, updatedAt })),
+        })}`));
       }, 2_000);
       const unsubscribe = repository.subscribe((snapshot) => {
         if (snapshot.sessions[0]?.section !== phase) return;
@@ -316,6 +320,12 @@ describe("Codex desktop lifecycle status", () => {
     writeFileSync(path.join(codex, "state_5.sqlite"), "fixture");
     writeFileSync(file, record("task_complete", "turn-0"));
     const environment = new LiveProviderEnvironment(directory, { now: () => new Date(clock) });
+    const watch = environment.watchCodexTranscript.bind(environment);
+    environment.watchCodexTranscript = (file, changed, unavailable) => watch(file, () => {
+      observer.notifications += 1; changed();
+    }, unavailable);
+    const scan = environment.scanLinePrefixes.bind(environment);
+    environment.scanLinePrefixes = (...args) => { observer.scans += 1; return scan(...args); };
     environment.processes = async () => [];
     environment.sqlite = async () => [{ id: sessionId, cwd, rollout_path: file, title: "Timing",
       updated_at: clock / 1_000, archived: 0, source: "vscode" }];

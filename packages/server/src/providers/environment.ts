@@ -157,6 +157,7 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
     let fileWatcher: ReturnType<typeof watchFile> | undefined;
     let directoryWatcher: ReturnType<typeof watchFile> | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let verificationTimer: ReturnType<typeof setTimeout> | undefined;
     let retryAttempts = 0;
     let unavailableNotified = false;
     let closed = false;
@@ -186,8 +187,25 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
     const attachFile = (): boolean => {
       if (closed || fileWatcher) return false;
       try {
-        const watcher = watchFile(file, { persistent: false }, () => onChange());
+        const watcher = watchFile(file, { persistent: false }, event => {
+          if (closed) return;
+          onChange();
+          if (event === "rename" && fileWatcher === watcher) {
+            fileWatcher = undefined;
+            watcher.close();
+            attach(true);
+          }
+        });
         fileWatcher = watcher;
+        // Darwin can miss the first write while its new watch is arming.
+        // Verify once after attachment; normal updates still publish on the
+        // immediate notification path. This is not a repeating poll/delay.
+        if (verificationTimer) clearTimeout(verificationTimer);
+        verificationTimer = setTimeout(() => {
+          verificationTimer = undefined;
+          if (!closed && fileWatcher === watcher) onChange();
+        }, 25);
+        verificationTimer.unref?.();
         retryAttempts = 0;
         unavailableNotified = false;
         watcher.on("error", () => {
@@ -205,15 +223,18 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
       if (closed || directoryWatcher) return;
       try {
         const watcher = watchFile(directory, { persistent: false }, (event, changed) => {
+          if (closed) return;
           if (changed && changed.toString() !== basename) return;
           if (event !== "rename") return;
           onChange();
           retryAttempts = 0;
           fileWatcher?.close();
           fileWatcher = undefined;
-          watcher.close();
-          directoryWatcher = undefined;
-          scheduleRebind();
+          // An atomic replacement is already available at this notification.
+          // Rebind now; delaying every normal rename by 25 ms consumes the
+          // visible-frame budget and leaves a blind interval between writes.
+          // Missing files still use the bounded exponential recovery below.
+          attach(true);
         });
         directoryWatcher = watcher;
         watcher.on("error", () => {
@@ -227,6 +248,10 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
     };
     function attach(notify: boolean): void {
       const rebound = attachFile();
+      if (notify && rebound) {
+        directoryWatcher?.close();
+        directoryWatcher = undefined;
+      }
       attachDirectory();
       if (notify && rebound) onChange();
     }
@@ -234,6 +259,7 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
     return () => {
       closed = true;
       if (retryTimer) clearTimeout(retryTimer);
+      if (verificationTimer) clearTimeout(verificationTimer);
       retryTimer = undefined;
       fileWatcher?.close();
       directoryWatcher?.close();
