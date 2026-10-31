@@ -50,7 +50,9 @@ private enum HelperFailure: Error {
 
 private func requestedSocketPath() throws -> String {
     let arguments = CommandLine.arguments
-    guard arguments.count == 3, arguments[1] == "--socket" else {
+    let explicitFixture = arguments.count == 4 && arguments[3] == "--fixture"
+        && ProcessInfo.processInfo.environment["AGENT_VISOR_TEST_HELPER_FIXTURE"] == "1"
+    guard (arguments.count == 3 || explicitFixture), arguments[1] == "--socket" else {
         throw HelperFailure.invalidArguments
     }
     return arguments[2]
@@ -327,6 +329,21 @@ private func response(
                     customHotkeyCombo: customHotkeyCombo,
                     menuBarIconEnabled: menuBarIconEnabled
                 )
+                // One-time identity for an owned acceptance window. It is
+                // never a timing receipt and is absent from normal launches.
+                if ProcessInfo.processInfo.environment["AGENT_VISOR_TEST_HELPER_FIXTURE"] == "1",
+                   let root = ProcessInfo.processInfo.environment["AGENT_VISOR_DATA_DIR"], root.hasPrefix("/") {
+                    let file = URL(fileURLWithPath: root).appendingPathComponent("fixture-windows.json")
+                    if !FileManager.default.fileExists(atPath: file.path) {
+                        let windows = pills.compactMap { pill -> [String: Any]? in
+                            guard let window = menu.fixtureWindow(for: pill.id) else { return nil }
+                            return ["id": pill.id, "windowId": window.windowNumber, "pid": getpid()]
+                        }
+                        if !windows.isEmpty, let data = try? JSONSerialization.data(withJSONObject: windows) {
+                            try? data.write(to: file, options: .atomic)
+                        }
+                    }
+                }
             }
             return .accepted(id: id)
         case .focusTerminal(let id, let target, let conversationOnly):

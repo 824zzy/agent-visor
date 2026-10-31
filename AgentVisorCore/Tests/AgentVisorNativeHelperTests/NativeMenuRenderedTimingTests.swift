@@ -115,6 +115,19 @@ final class NativeMenuRenderedTimingTests: XCTestCase {
             witness.latestMarkerDiagnostics ?? "no marker diagnostics"
         )
 
+        let pending = pill(title: "fixture-pending", phase: .needsYou)
+        controller.present(
+            pills: [pending], navigatorPills: [], usageGlances: [],
+            shortcutModifierFamily: options.shortcutModifierFamily,
+            pillScreen: options.pillScreen,
+            fullScreenPolicy: options.fullScreenPolicy,
+            hotkeyTrigger: options.hotkeyTrigger,
+            customHotkeyCombo: options.customHotkeyCombo
+        )
+        try await waitUntil(label: "yellow pending phase repaint", timeout: 2) {
+            witness.latestPhaseMarker == .needsYou
+        }
+
         let sourceEvidenceAt = NativeMachClock.nowTicks()
         witness.beginPresentation(
             revision: "fixture-ready-r17",

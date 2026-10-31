@@ -75,7 +75,8 @@ final class NativeOnScreenFrameWitness {
         let sourceEvidenceAtMachTicks: UInt64?
     }
 
-    private let window: NSWindow
+    private let window: NSWindow?
+    private let ownedExternalWindow: (id: CGWindowID, pid: pid_t)?
     private let frameQueue = DispatchQueue(
         label: "com.824zzy.AgentVisor.fixture-frame-witness",
         qos: .userInitiated
@@ -99,6 +100,14 @@ final class NativeOnScreenFrameWitness {
 
     init(window: NSWindow) {
         self.window = window
+        self.ownedExternalWindow = nil
+    }
+
+    /// The identity must come from the owned helper's private fixture receipt.
+    /// No other window's pixels are captured, retained, or examined.
+    init(fixtureWindowID: CGWindowID, ownerPID: pid_t) {
+        self.window = nil
+        self.ownedExternalWindow = (fixtureWindowID, ownerPID)
     }
 
     func start() async throws {
@@ -108,24 +117,29 @@ final class NativeOnScreenFrameWitness {
         guard CGPreflightScreenCaptureAccess() else {
             throw NativeOnScreenFrameWitnessError.screenCaptureUnavailable
         }
-        guard window.windowNumber > 0, window.isVisible else {
+        guard window.map({ $0.windowNumber > 0 && $0.isVisible }) == true || ownedExternalWindow != nil else {
             throw NativeOnScreenFrameWitnessError.fixtureWindowUnavailable
         }
 
         let content: SCShareableContent
         do {
-            content = try await SCShareableContent.currentProcess
+            if ownedExternalWindow != nil {
+                content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            } else {
+                content = try await SCShareableContent.currentProcess
+            }
         } catch {
             throw NativeOnScreenFrameWitnessError.fixtureWindowUnavailable
         }
-        let windowID = CGWindowID(window.windowNumber)
+        let windowID = ownedExternalWindow?.id ?? CGWindowID(window!.windowNumber)
         // The controller's nonactivating main-menu-level panel can be visible
         // through AppKit while ScreenCaptureKit reports `isOnScreen == false`
         // for the inactive test runner. Exact window identity plus the
         // AppKit visibility guard above remains the safety boundary; the
         // stream itself must still yield a complete displayed frame.
         guard let shareableWindow = content.windows.first(where: {
-            $0.windowID == windowID
+            $0.windowID == windowID && (ownedExternalWindow == nil
+                || $0.owningApplication?.processID == ownedExternalWindow?.pid)
         }) else {
             throw NativeOnScreenFrameWitnessError.fixtureWindowUnavailable
         }
@@ -336,7 +350,7 @@ private final class NativeOnScreenFrameOutput: NSObject, SCStreamOutput {
             .prefix(6)
             .map { "\($0.key)x\($0.value)" }
             .joined(separator: ";")
-        return (hash, marker, diagnostics)
+        return (hash, marker, "\(width)x\(height):\(diagnostics)")
     }
 
     private static func phaseMarker(
@@ -349,11 +363,11 @@ private final class NativeOnScreenFrameOutput: NSObject, SCStreamOutput {
         if green >= red + 8, green >= blue + 8 {
             return .ready
         }
+        if red > 130, green > 100, blue < 100, green >= blue + 80, abs(red - green) < 100 {
+            return .needsYou
+        }
         if red >= green + 20, green >= blue + 5 {
             return .working
-        }
-        if red > 130, green > 100, blue < 100, abs(red - green) < 100 {
-            return .needsYou
         }
         return nil
     }

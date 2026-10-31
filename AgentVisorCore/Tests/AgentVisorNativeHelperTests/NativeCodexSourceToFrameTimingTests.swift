@@ -24,6 +24,18 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         try await runLifecycle(frontend: "claude-direct")
     }
 
+    func testClaudeMetadataReachesExpectedNativeFramesAcrossStartAndFinishCohorts() async throws {
+        try await runLifecycle(frontend: "claude-metadata")
+    }
+
+    func testClaudeDesktopReachesExpectedNativeFramesAcrossStartAndFinishCohorts() async throws {
+        try await runLifecycle(frontend: "claude-gui")
+    }
+
+    func testClaudeBackgroundReachesExpectedNativeFramesAcrossStartAndFinishCohorts() async throws {
+        try await runLifecycle(frontend: "claude-background")
+    }
+
     func testPaseoClaudeReachesExpectedNativeFramesAcrossStartAndFinishCohorts() async throws {
         try await runLifecycle(frontend: "paseo-claude")
     }
@@ -34,6 +46,80 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
 
     func testPiHooksReachExpectedNativeFramesAcrossStartAndFinishCohorts() async throws {
         try await runLifecycle(frontend: "pi")
+    }
+
+    func testPackagedCandidateSourceToVisibleFrames() async throws {
+        guard let app = ProcessInfo.processInfo.environment["AV_FRESHNESS_PACKAGED_APP"], app.hasPrefix("/") else {
+            throw XCTSkip("Set AV_FRESHNESS_PACKAGED_APP to an isolated candidate; the installed app is never used.")
+        }
+        for source in ["cli", "codex-hook", "desktop", "claude-direct", "claude-metadata", "claude-gui", "claude-gui-native", "claude-background",
+                       "paseo-claude", "paseo-copilot", "paseo-legacy-claude", "paseo-legacy-copilot", "pi", "auggie"] {
+            try await runPackagedLifecycle(frontend: source)
+        }
+    }
+
+    private func runPackagedLifecycle(frontend: String) async throws {
+        guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture is not already authorized.") }
+        let repositoryRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("av-packaged-freshness-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let bridge = try FixtureNativeSourceBridge(script: repositoryRoot.appendingPathComponent("scripts/native-freshness-fixture.mjs"),
+            root: root, frontend: frontend)
+        addTeardownBlock { @MainActor in await bridge.stop(); try? FileManager.default.removeItem(at: root) }
+        let initial = try await bridge.waitForReady()
+        let windowID = try XCTUnwrap(initial.fixtureWindowID)
+        let pid = try XCTUnwrap(initial.fixtureOwnerPID)
+        guard let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              info.first?[kCGWindowOwnerPID as String] as? pid_t == pid,
+              info.first?[kCGWindowIsOnscreen as String] as? Bool == true else {
+            throw SourceToFrameTimingError.processExited("owned helper window is not on screen")
+        }
+        let witness = NativeOnScreenFrameWitness(fixtureWindowID: windowID, ownerPID: pid)
+        var frames: [(NativeRenderedPhaseMarker?, UInt64, UInt64)] = []
+        witness.onFrame = { phase, fingerprint, ticks in frames.append((phase, fingerprint, ticks)) }
+        addTeardownBlock { @MainActor in await witness.stop() }
+        try await witness.start()
+        try await waitUntil(label: "packaged \(frontend) Ready baseline", timeout: 3) {
+            witness.isPrimed && witness.latestPhaseMarker == .ready
+        }
+        var starts: [UInt64] = []
+        var finishes: [UInt64] = []
+        for index in 0..<20 {
+            var startReceipt: NativeOnScreenFrameReceipt?
+            witness.onReceipt = { startReceipt = $0 }
+            let start = try await bridge.send(phase: "working", revision: "packaged-\(index)-start", beforeWrite: { ticks in
+                witness.beginPresentation(revision: "\(index)-start", expectedPhaseMarker: .working, sourceEvidenceAtMachTicks: ticks)
+            })
+            try await waitUntil(label: "packaged \(frontend) start frame", timeout: 2) { startReceipt != nil }
+            let started = try XCTUnwrap(startReceipt)
+            XCTAssertTrue(started.provesOnScreenCompositor)
+            XCTAssertEqual(started.windowID, windowID)
+            starts.append(try XCTUnwrap(started.elapsedNanoseconds))
+            assertVisibleTransition(frames, sourceEvidenceAtMachTicks: start.matched.sourceEvidenceAtMachTicks,
+                receiptDisplayTimeMachTicks: started.displayTimeMachTicks, expected: .working, label: "packaged start")
+            let progress = try await bridge.send(phase: "progress", revision: "packaged-\(index)-progress")
+            XCTAssertEqual(progress.matched.phase, "working")
+            var finishReceipt: NativeOnScreenFrameReceipt?
+            witness.onReceipt = { finishReceipt = $0 }
+            let finish = try await bridge.send(phase: "ready", revision: "packaged-\(index)-finish", beforeWrite: { ticks in
+                witness.beginPresentation(revision: "\(index)-finish", expectedPhaseMarker: .ready, sourceEvidenceAtMachTicks: ticks)
+            })
+            try await waitUntil(label: "packaged \(frontend) finish frame", timeout: 2) { finishReceipt != nil }
+            let finished = try XCTUnwrap(finishReceipt)
+            XCTAssertEqual(finished.windowID, windowID)
+            finishes.append(try XCTUnwrap(finished.elapsedNanoseconds))
+            assertNoFrame(frames, phase: .ready, afterDisplayTimeMachTicks: started.displayTimeMachTicks,
+                beforeDisplayTimeMachTicks: finish.matched.sourceEvidenceAtMachTicks, label: "packaged ongoing turn")
+            assertVisibleTransition(frames, sourceEvidenceAtMachTicks: finish.matched.sourceEvidenceAtMachTicks,
+                receiptDisplayTimeMachTicks: finished.displayTimeMachTicks, expected: .ready, label: "packaged finish")
+        }
+        XCTAssertEqual(starts.count, 20); XCTAssertEqual(finishes.count, 20)
+        assertP95(starts, label: "packaged \(frontend) start")
+        assertP95(finishes, label: "packaged \(frontend) finish")
+        await witness.stop()
+        await bridge.stop()
+        try FileManager.default.removeItem(at: root)
     }
 
     private func runLifecycle(frontend: String) async throws {
@@ -104,7 +190,19 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         panel.displayIfNeeded()
         do {
             try await waitUntil(label: "initial ready frame", timeout: 2) {
-                witness.isPrimed
+                if witness.latestPhaseMarker != .ready {
+                    // Capture startup can precede the first composed content.
+                    // Only warmup repaints this owned panel; timed transitions
+                    // still rely entirely on the normal presentation path.
+                    panel.contentView?.needsDisplay = true
+                    for view in panel.contentView?.subviews ?? [] {
+                        view.needsDisplay = true
+                        view.displayIfNeeded()
+                    }
+                    panel.contentView?.displayIfNeeded()
+                    panel.displayIfNeeded()
+                }
+                return witness.isPrimed
                     && witness.latestPhaseMarker == .ready
             }
         } catch {
@@ -437,6 +535,8 @@ private struct FixtureNativeSourceResponse {
     let turnID: String
     let pillTitle: String
     let sourceEvidenceAtMachTicks: UInt64
+    let fixtureWindowID: CGWindowID?
+    let fixtureOwnerPID: pid_t?
 }
 
 private struct FixtureNativeSourceBatch {
@@ -473,8 +573,14 @@ private final class FixtureNativeSourceBridge {
         input = Pipe()
         output = Pipe()
         errorOutput = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["node", script.path, root.path, frontend]
+        if let app = ProcessInfo.processInfo.environment["AV_FRESHNESS_PACKAGED_APP"] {
+            process.executableURL = URL(fileURLWithPath: app).appendingPathComponent("Contents/MacOS/Agent Visor")
+            process.arguments = [script.path, root.path, frontend]
+            process.environment = ProcessInfo.processInfo.environment.merging(["ELECTRON_RUN_AS_NODE": "1"]) { _, new in new }
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["node", script.path, root.path, frontend]
+        }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errorOutput
@@ -503,14 +609,15 @@ private final class FixtureNativeSourceBridge {
         return try await withCheckedThrowingContinuation { continuation in
             readyWaiter = continuation
             readyTimeoutTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                let deadline: UInt64 = ProcessInfo.processInfo.environment["AV_FRESHNESS_PACKAGED_APP"] == nil ? 2_000_000_000 : 10_000_000_000
+                try? await Task.sleep(nanoseconds: deadline)
                 guard !Task.isCancelled else { return }
                 self?.fail(SourceToFrameTimingError.timedOut("fixture ready handshake"))
             }
         }
     }
 
-    func send(phase: String, revision: String) async throws -> FixtureNativeSourceBatch {
+    func send(phase: String, revision: String, beforeWrite: ((UInt64) -> Void)? = nil) async throws -> FixtureNativeSourceBatch {
         let correlationID = "fixture-\(UUID().uuidString)"
         let command = try JSONSerialization.data(withJSONObject: [
             "correlationId": correlationID, "phase": phase, "revision": revision,
@@ -522,6 +629,7 @@ private final class FixtureNativeSourceBridge {
             // than silently skipped.
             pendingEmissionStarts[correlationID] = consumedEmissionCount
             sourceEvidence[correlationID] = NativeMachClock.nowTicks()
+            beforeWrite?(sourceEvidence[correlationID]!)
             timeoutTasks[correlationID] = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard !Task.isCancelled else { return }
@@ -645,7 +753,9 @@ private final class FixtureNativeSourceBridge {
             request: try NativeHelperRequest.decode(payloadData), sessionID: sessionID,
             phase: phase, commandPhase: object["commandPhase"] as? String,
             revision: revision, turnID: turnID, pillTitle: pillTitle,
-            sourceEvidenceAtMachTicks: evidence
+            sourceEvidenceAtMachTicks: evidence,
+            fixtureWindowID: (object["fixtureWindow"] as? [String: Any])?["windowId"] as? CGWindowID,
+            fixtureOwnerPID: (object["fixtureWindow"] as? [String: Any])?["pid"] as? pid_t
         )
     }
 

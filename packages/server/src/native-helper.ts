@@ -425,13 +425,21 @@ export class NativeHelperProcess implements NativeHelperAdapter {
   ): Promise<NativeHelperProcess> {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-native-"));
     const socketPath = path.join(root, "helper.sock");
+    // LaunchServices does not inherit the caller's fixture environment.
+    // Forward only the existing, explicitly enabled test controls so an
+    // isolated acceptance helper cannot create global menu items/hotkeys.
+    const fixtureArguments = process.env.AGENT_VISOR_TEST_HELPER_FIXTURE === "1"
+      ? ["-g", ...["AGENT_VISOR_TEST_HELPER_FIXTURE", "AGENT_VISOR_DATA_DIR", "AGENT_VISOR_TEST_GHOSTTY_VIEWS_DELAY_MS"]
+        .flatMap(key => process.env[key] ? ["--env", `${key}=${process.env[key]}`] : [])] : [];
     const child = spawn("/usr/bin/open", [
       "-n",
       "-W",
+      ...fixtureArguments,
       path.resolve(executable, "../../.."),
       "--args",
       "--socket",
       socketPath,
+      ...(fixtureArguments.length ? ["--fixture"] : []),
     ], { stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     let spawnError: Error | undefined;
