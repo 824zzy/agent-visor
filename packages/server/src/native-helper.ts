@@ -429,7 +429,7 @@ export class NativeHelperProcess implements NativeHelperAdapter {
     // Forward only the existing, explicitly enabled test controls so an
     // isolated acceptance helper cannot create global menu items/hotkeys.
     const fixtureArguments = process.env.AGENT_VISOR_TEST_HELPER_FIXTURE === "1"
-      ? ["-g", ...["AGENT_VISOR_TEST_HELPER_FIXTURE", "AGENT_VISOR_DATA_DIR", "AGENT_VISOR_TEST_GHOSTTY_VIEWS_DELAY_MS"]
+      ? ["-g", ...["AGENT_VISOR_TEST_HELPER_FIXTURE", "AGENT_VISOR_DATA_DIR", "AGENT_VISOR_TEST_GHOSTTY_VIEWS_DELAY_MS", "AGENT_VISOR_TEST_HELPER_HOLD"]
         .flatMap(key => process.env[key] ? ["--env", `${key}=${process.env[key]}`] : [])] : [];
     const child = spawn("/usr/bin/open", [
       "-n",

@@ -93,6 +93,12 @@ async function fixture() {
       await Promise.all([...server.clients].filter(socket => socket.readyState === 1).map(socket =>
         new Promise<void>(resolve => { socket.once("pong", () => resolve()); socket.ping(); })));
     },
+    remove(agentId: string) {
+      rows = rows.filter(row => row.id !== agentId);
+      for (const socket of server.clients) if (socket.readyState === 1) socket.send(JSON.stringify({
+        type: "session", message: { type: "agent_update", payload: { kind: "remove", agentId } },
+      }));
+    },
     update(agent: PaseoAgent, seq = 1, gen = generation) {
       if (gen === generation && seq > headSeq) {
         rows = rows.map(row => row.id === agent.id ? agent : row); headSeq = seq;
@@ -162,6 +168,45 @@ it("keeps a legacy connection-scoped Paseo directory live for a custom-profile q
     // Legacy directory slots belong to this connection and have no release RPC.
     await repository.close(); expect(f.releases).toEqual([]);
   } finally { await repository.close(); }
+});
+
+it("renders the next Paseo turn after reconciliation has observed an idle runtime", async () => {
+  const f = await fixture(); f.enableStream();
+  const base: PaseoAgent = { id: "agent_one", provider: "claude-copilot", title: "Work", cwd: "/Users/me/Codes",
+    status: "running", updatedAt: new Date(Date.now() - 1000).toISOString(), pendingPermissions: [] };
+  f.setRows([base]);
+  const repository = new SessionRepository([new PaseoProvider(new PaseoClient(f.home))]);
+  try {
+    await repository.refresh();
+    const completed = { ...base, status: "idle", updatedAt: new Date(Date.now() - 500).toISOString(),
+      attentionReason: "finished", attentionTimestamp: new Date(Date.now() - 500).toISOString(), requiresAttention: true };
+    f.update(completed, 1); await f.flush();
+    await expect.poll(() => repository.current().sessions[0]?.section).toBe("ready");
+    await repository.refresh();
+    expect(repository.current().sessions[0]?.presence?.state).toBe("unknown");
+    f.update({ ...base, updatedAt: new Date().toISOString() }, 2);
+    await expect.poll(() => menuPresentation(repository.current(), []).pills[0]?.phase,
+      { interval: 5, timeout: 200 }).toBe("working");
+    expect(repository.current().sessions[0]).toMatchObject({ owner: "Paseo", canOpenOwner: true });
+  } finally { await repository.close(); }
+});
+
+it("does not revive a removed legacy agent from a late unversioned upsert", async () => {
+  const f = await fixture(); f.enableLegacyStream();
+  const base: PaseoAgent = { id: "agent_one", provider: "claude", cwd: "/Users/me/Codes",
+    status: "running", updatedAt: "2026-10-30T20:00:00.000Z" };
+  f.setRows([base]);
+  const client = new PaseoClient(f.home);
+  try {
+    expect((await client.read())?.agents).toHaveLength(1);
+    f.remove(base.id); await f.flush();
+    await expect.poll(async () => (await client.read())?.agents).toEqual([]);
+    f.update(base); await f.flush();
+    expect((await client.read())?.agents).toEqual([]);
+    // A new authoritative directory can admit the same identity again.
+    f.setRows([{ ...base, updatedAt: "2026-10-30T20:00:01.000Z" }]);
+    expect((await client.read(true))?.agents).toHaveLength(1);
+  } finally { client.close(); }
 });
 
 it("keeps a streamed question received between directory pages", async () => {

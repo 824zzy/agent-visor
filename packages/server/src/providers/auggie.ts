@@ -32,7 +32,7 @@ export class AuggieProvider implements ProviderAdapter {
         && row.tty?.replace(/^\/dev\//, "") === event.tty?.replace(/^\/dev\//, ""));
       if (!process || await this.environment.cwd(process.pid) !== event.cwd) continue;
       const started = await this.environment.processStartedAt(process.pid);
-      const token = processInstanceToken(process.pid, started);
+      const token = process.processStartToken ?? processInstanceToken(process.pid, started);
       if (!token || !started || started.valueOf() > Date.parse(event.receivedAt)) continue;
       const previous = this.instances.get(event.sessionId);
       if (previous && previous !== token) continue;

@@ -97,6 +97,7 @@ type LifecycleObservation = {
   stop: () => void;
   reading: boolean;
   dirty: boolean;
+  needsRebind?: boolean;
 };
 
 export class ClaudeProvider implements ProviderAdapter {
@@ -647,7 +648,7 @@ export class ClaudeProvider implements ProviderAdapter {
       retained.add(session.id);
       session.claudeRevision = revision;
       const previous = this.observations.get(session.id);
-      if (previous && previous.metadataPath === metadataPath && previous.jobPath === jobPath && previous.session.chatPath === session.chatPath) {
+      if (previous && !previous.needsRebind && previous.metadataPath === metadataPath && previous.jobPath === jobPath && previous.session.chatPath === session.chatPath) {
         previous.session = { ...session, ...(previous.session.claudeRevision! > revision ? {
           section: previous.session.section, turnState: previous.session.turnState,
           updatedAt: previous.session.updatedAt, subtitle: previous.session.subtitle,
@@ -662,7 +663,9 @@ export class ClaudeProvider implements ProviderAdapter {
       this.observations.set(session.id, observation);
       const unavailable = () => {
         if (this.observations.get(session.id) !== observation) return;
-        observation.stop(); this.observations.delete(session.id);
+        // One lost handle must not discard healthy metadata/job observers.
+        // Normal discovery replaces all handles once the source recovers.
+        observation.needsRebind = true;
       };
       const stops = [metadataPath, session.chatPath, jobPath].filter((file): file is string => Boolean(file)).map(file =>
         this.environment.watchLifecycleFile!(file, () => { void this.readLifecycle(observation); }, unavailable));

@@ -6,6 +6,57 @@ import XCTest
 
 @MainActor
 final class NativeMenuRenderedTimingTests: XCTestCase {
+    func testAppearanceUpdatesWithoutMovingHeldFramesOrHitTargets() async throws {
+        guard CGPreflightScreenCaptureAccess(), let screen = NSScreen.main else {
+            throw XCTSkip("An authorized on-screen fixture is required.")
+        }
+        let controller = NativeMenuController(fixtureFrame: CGRect(x: screen.visibleFrame.minX + 80,
+            y: screen.visibleFrame.minY + 80, width: 500, height: 24))
+        func show(_ phase: NativeHelperPillPhase, reversed: Bool = false) {
+            let primary = pill(title: "held fixture", phase: phase)
+            let other = NativeHelperPill(id: "other", title: "second fixture", phase: .working,
+                priority: reversed ? -1 : 1, accessibilityLabel: "other")
+            controller.present(pills: [primary, other], navigatorPills: [],
+                usageGlances: [], shortcutModifierFamily: .off, pillScreen: nil,
+                fullScreenPolicy: .alwaysShow, hotkeyTrigger: .off, customHotkeyCombo: nil)
+        }
+        show(.ready)
+        let panel = try XCTUnwrap(controller.fixtureWindow(for: "fixture-session"))
+        panel.displayIfNeeded()
+        panel.contentView?.displayIfNeeded()
+        let heldFrame = panel.frame
+        let point = CGPoint(x: heldFrame.midX, y: heldFrame.midY)
+        let witness = NativeOnScreenFrameWitness(window: panel)
+        addTeardownBlock { @MainActor in
+            await witness.stop()
+            panel.close()
+            controller.fixtureWindow(for: "other")?.close()
+        }
+        try await witness.start()
+        try await waitUntil(label: "held baseline", timeout: 3) {
+            if witness.latestPhaseMarker != .ready {
+                panel.contentView?.needsDisplay = true
+                panel.contentView?.displayIfNeeded()
+                panel.displayIfNeeded()
+            }
+            return witness.latestPhaseMarker == .ready
+        }
+        for hold in ["hover", "press", "shortcut", "popover"] {
+            show(.ready)
+            controller.setFixtureInteraction(hold)
+            for (phase, marker) in [(NativeHelperPillPhase.working, NativeRenderedPhaseMarker.working),
+                                    (.needsYou, .needsYou), (.ready, .ready)] {
+                show(phase, reversed: true)
+                try await waitUntil(label: "\(hold) appearance \(marker)", timeout: 2) { witness.latestPhaseMarker == marker }
+                // Outlast the normal 120 ms layout settle interval so this
+                // proves an interaction hold, rather than the initial grace.
+                try await Task.sleep(nanoseconds: 180_000_000)
+                XCTAssertEqual(panel.frame, heldFrame, "\(hold) moved the selected pill")
+                XCTAssertEqual(controller.fixtureHitTarget(at: point), .session("fixture-session"))
+            }
+        }
+    }
+
     func testPresentRendersTheExpectedPhaseAndRevisionInTheOwnedPanelFrame() async throws {
         guard CGPreflightScreenCaptureAccess() else {
             throw XCTSkip("Screen capture access is not already authorized; this test never requests it.")

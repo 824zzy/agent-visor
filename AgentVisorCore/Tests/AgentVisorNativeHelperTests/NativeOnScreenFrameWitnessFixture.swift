@@ -146,9 +146,18 @@ final class NativeOnScreenFrameWitness {
         catalogWindowIsOnScreen = shareableWindow.isOnScreen
         let filter = SCContentFilter(desktopIndependentWindow: shareableWindow)
         let scale = max(CGFloat(filter.pointPixelScale), 1)
+        // A newly mapped nonactivating panel can have a transient empty
+        // contentRect. Never latch a 1x1 capture stream for its whole cohort.
+        // The exact owned window's bounds provide the same capture extent;
+        // a complete frame still has to contain the actual rendered pixels.
+        let extent = filter.contentRect.width > 1 && filter.contentRect.height > 1
+            ? filter.contentRect.size : window?.frame.size ?? shareableWindow.frame.size
+        guard extent.width > 1, extent.height > 1 else {
+            throw NativeOnScreenFrameWitnessError.fixtureWindowUnavailable
+        }
         let configuration = SCStreamConfiguration()
-        configuration.width = max(Int(filter.contentRect.width * scale), 1)
-        configuration.height = max(Int(filter.contentRect.height * scale), 1)
+        configuration.width = Int(extent.width * scale)
+        configuration.height = Int(extent.height * scale)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         configuration.queueDepth = 3

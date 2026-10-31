@@ -98,7 +98,16 @@ export class PaseoClient implements PaseoSource {
         const pageHeads = new Map<string, number>();
         const buffered: Array<{ seq: number; agent?: PaseoAgent; agentId: string }> = [];
         const legacyBuffered: Array<{ agent?: PaseoAgent; agentId: string }> = [];
+        const legacyRemoved = new Set<string>();
         const applyLegacy = (current: PaseoSnapshot, update: typeof legacyBuffered[number]): PaseoSnapshot => {
+          // Legacy removals carry no sequence or timestamp. Only a fresh
+          // authoritative directory may re-admit that ID; a late upsert on
+          // this socket cannot prove a new incarnation.
+          if (update.agent && legacyRemoved.has(update.agentId)) return current;
+          if (!update.agent) {
+            if (legacyRemoved.size >= 2_048) throw new Error("Paseo removal observation bound exceeded");
+            legacyRemoved.add(update.agentId);
+          }
           const rows = new Map(current.agents.map(agent => [agent.id, agent]));
           const previous = rows.get(update.agentId);
           if (update.agent && previous && update.agent.updatedAt < previous.updatedAt) return current;

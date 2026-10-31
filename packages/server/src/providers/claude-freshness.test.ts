@@ -128,21 +128,33 @@ it("does not publish an old idle file read after discovery has verified newer bu
   const f = await fixture();
   const repository = new SessionRepository([new ClaudeProvider(f.environment)]);
   const originalRead = f.environment.read.bind(f.environment);
+  // Control only the external notification in this ordering test. Other
+  // tests and the native cohorts exercise the real filesystem watcher.
+  let metadataChanged = () => {};
+  f.environment.watchLifecycleFile = (file, changed) => {
+    if (file === f.metadata) metadataChanged = changed;
+    return () => {};
+  };
   let hold = false;
+  let didEnter = false;
   let entered!: () => void;
   let release!: () => void;
   const started = new Promise<void>(resolve => { entered = resolve; });
   const gate = new Promise<void>(resolve => { release = resolve; });
   f.environment.read = async (file, maxBytes) => {
     const raw = await originalRead(file, maxBytes);
-    if (file === f.metadata && hold) { hold = false; entered(); await gate; }
+    if (file === f.metadata && hold) { hold = false; didEnter = true; entered(); await gate; }
     return raw;
   };
   try {
     await repository.refresh();
     await f.status("busy");
+    metadataChanged();
     await expect.poll(() => repository.current().sessions[0]?.section, { interval: 5, timeout: 300 }).toBe("working");
-    hold = true; await f.status("idle"); await started;
+    hold = true; await f.status("idle");
+    metadataChanged();
+    await expect.poll(() => didEnter, { interval: 5, timeout: 500 }).toBe(true);
+    await started;
     await f.status("busy"); await repository.refresh();
     const phases: string[] = [];
     repository.subscribe(snapshot => phases.push(snapshot.sessions[0]?.section ?? "missing"));
@@ -184,5 +196,39 @@ it("keeps a successfully opened observed Claude completion acknowledged through 
     expect(repository.current().sessions[0]?.completionUnseen).not.toBe(true);
     await repository.refresh();
     expect(repository.current().sessions[0]?.completionUnseen).not.toBe(true);
+    await f.status("busy");
+    await expect.poll(() => repository.current().sessions[0]?.section, { interval: 5, timeout: 300 }).toBe("working");
+    await f.status("idle");
+    await expect.poll(() => repository.current().sessions[0]?.completionUnseen,
+      { interval: 5, timeout: 300 }).toBe(true);
+    await repository.focusSession(id);
+    await repository.refresh();
+    expect(repository.current().sessions[0]?.completionUnseen).not.toBe(true);
+  } finally { await repository.close(); await rm(f.root, { recursive: true, force: true }); }
+});
+
+it("keeps healthy metadata observation when an optional transcript disappears and rebinds on recovery", async () => {
+  const f = await fixture();
+  const watch = f.environment.watchLifecycleFile.bind(f.environment);
+  let loseTranscript!: () => void;
+  f.environment.watchLifecycleFile = (file, changed, unavailable) => {
+    const stop = watch(file, changed, unavailable);
+    if (file === f.transcript) loseTranscript = () => { stop(); unavailable?.(); };
+    return stop;
+  };
+  const repository = new SessionRepository([new ClaudeProvider(f.environment)]);
+  const phase = () => menuPresentation(repository.current(), []).pills[0]?.phase;
+  try {
+    await repository.refresh();
+    loseTranscript();
+    await rm(f.transcript);
+    await new Promise(resolve => setTimeout(resolve, 250));
+    await f.status("busy");
+    await expect.poll(phase, { interval: 5, timeout: 300 }).toBe("working");
+    await writeFile(f.transcript, JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(),
+      message: { stop_reason: "end_turn" } }) + "\n");
+    await repository.refresh();
+    await f.status("idle");
+    await expect.poll(phase, { interval: 5, timeout: 300 }).toBe("ready");
   } finally { await repository.close(); await rm(f.root, { recursive: true, force: true }); }
 });

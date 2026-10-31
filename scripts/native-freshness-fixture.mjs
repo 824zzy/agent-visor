@@ -370,6 +370,12 @@ function present(snapshot, correlationId = null, commandPhase = null) {
   };
 }
 
+function primaryEvidence(snapshot) {
+  const session = snapshot.sessions.find(candidate => candidate.id === threadID);
+  const hook = isHook ? repository.hookRecord(threadID) : undefined;
+  return JSON.stringify([session?.section, session?.updatedAt, hook?.receivedAt, hook?.event]);
+}
+
 function matchPending(snapshot) {
   const session = snapshot.sessions.find((candidate) => candidate.id === threadID);
   if (!session) return undefined;
@@ -379,7 +385,11 @@ function matchPending(snapshot) {
   // IDs. Commands are serialized by the bridge, so FIFO phase matching keeps
   // the opaque source identity inside the provider while preserving every
   // watcher emission.
-  const index = pending.findIndex((candidate) => candidate.phase === phase);
+  // An auxiliary publication cannot acknowledge a primary command merely
+  // because its unchanged phase happens to match. Require new evidence for
+  // this exact source session through the public repository projection.
+  const evidence = primaryEvidence(snapshot);
+  const index = pending.findIndex((candidate) => candidate.phase === phase && candidate.previousEvidence !== evidence);
   if (index < 0) return undefined;
   return pending.splice(index, 1)[0];
 }
@@ -459,6 +469,7 @@ try {
       if (commandPhase === "working") activeTurnID = `turn-${revision}`;
       const turnID = activeTurnID ?? `turn-${revision}`;
       pending.push({ correlationId, commandPhase,
+        previousEvidence: primaryEvidence(repository.current()),
         phase: commandPhase === "ready" ? "ready" : "working",
         turnId: commandPhase === "ready" ? (activeTurnID ?? turnID) : turnID });
       if (isClaudeFile) {

@@ -335,6 +335,9 @@ private func response(
                    let root = ProcessInfo.processInfo.environment["AGENT_VISOR_DATA_DIR"], root.hasPrefix("/") {
                     let file = URL(fileURLWithPath: root).appendingPathComponent("fixture-windows.json")
                     if !FileManager.default.fileExists(atPath: file.path) {
+                        if let hold = ProcessInfo.processInfo.environment["AGENT_VISOR_TEST_HELPER_HOLD"] {
+                            menu.setFixtureInteraction(hold)
+                        }
                         let windows = pills.compactMap { pill -> [String: Any]? in
                             guard let window = menu.fixtureWindow(for: pill.id) else { return nil }
                             return ["id": pill.id, "windowId": window.windowNumber, "pid": getpid()]

@@ -405,6 +405,8 @@ final class NativeMenuController: NSObject {
     /// keeps the existing status-item, menu-owner, and screen-selection path.
     private let fixtureFrame: CGRect?
     private let fixtureScreenID: CGDirectDisplayID?
+    private var fixtureInteraction: String?
+    private var fixtureInteractionSession: String?
     private var menuBarIconEnabled = true
     private var sessionPanels: [String: NativePillPanel] = [:]
     private var sessionPresentations: [String: NativeHelperPill] = [:]
@@ -600,6 +602,20 @@ final class NativeMenuController: NSObject {
             return nil
         }
         return panel
+    }
+
+    func setFixtureInteraction(_ interaction: String) {
+        guard fixtureFrame != nil, ["hover", "press", "shortcut", "popover"].contains(interaction) else { return }
+        fixtureInteractionSession = displayedSessionIDs.first
+        fixtureInteraction = interaction
+    }
+
+    func fixtureHitTarget(at point: CGPoint) -> NativeMenuPanelTarget {
+        guard fixtureFrame != nil, let snapshot = panelHitSnapshot else { return .none }
+        return NativeMenuPanelHitTest.resolve(point: point,
+            orderedSessionIDs: snapshot.orderedSessionIDs, sessionFrames: snapshot.sessionFrames,
+            overflowFrame: snapshot.overflowFrame, orderedUsageIDs: snapshot.orderedUsageIDs,
+            usageFrames: snapshot.usageFrames, frontToBack: layoutFrontToBack)
     }
 
     private func refreshReadyPulse() {
@@ -1431,6 +1447,9 @@ final class NativeMenuController: NSObject {
         var available = Set(sessionPresentations.keys.map(NativeMenuPanelTarget.session))
         available.formUnion(usagePresentations.keys.map(NativeMenuPanelTarget.usage))
         if proposedFrames[.overflow] != nil || currentOverflowCount > 0 { available.insert(.overflow) }
+        let heldFixtureFrame = fixtureInteractionSession.flatMap { sessionPanels[$0]?.frame }
+        let fixturePointer = (fixtureInteraction == "hover" || fixtureInteraction == "press")
+            ? heldFixtureFrame.map { CGPoint(x: $0.midX, y: $0.midY) } : nil
         let presentation = layoutTransition.update(
             proposedFrames: proposedFrames,
             availableTargets: available,
@@ -1440,10 +1459,10 @@ final class NativeMenuController: NSObject {
             // pause the production planner during a timing witness.
             pointer: fixtureFrame == nil
                 ? (presentationIsVisible ? (pointer ?? NSEvent.mouseLocation) : nil)
-                : nil,
-            mouseDown: fixtureFrame == nil && NSEvent.pressedMouseButtons & 1 != 0,
-            shortcutsHeld: fixtureFrame == nil && shortcutsAreArmed(NSEvent.modifierFlags),
-            popoverOpen: sessionPopover?.isShown == true
+                : fixturePointer,
+            mouseDown: fixtureFrame == nil ? NSEvent.pressedMouseButtons & 1 != 0 : fixtureInteraction == "press",
+            shortcutsHeld: fixtureFrame == nil ? shortcutsAreArmed(NSEvent.modifierFlags) : fixtureInteraction == "shortcut",
+            popoverOpen: fixtureInteraction == "popover" || sessionPopover?.isShown == true
                 || overflowPopover?.isShown == true || usagePopover?.isShown == true,
             reduceMotion: fixtureFrame != nil
                 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

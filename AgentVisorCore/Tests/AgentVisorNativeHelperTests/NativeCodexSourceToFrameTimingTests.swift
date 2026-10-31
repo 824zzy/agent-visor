@@ -56,24 +56,27 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
                        "paseo-claude", "paseo-copilot", "paseo-legacy-claude", "paseo-legacy-copilot", "pi", "auggie"] {
             try await runPackagedLifecycle(frontend: source)
         }
+        for hold in ["hover", "press", "shortcut", "popover"] {
+            try await runPackagedLifecycle(frontend: "claude-metadata", interaction: hold)
+        }
     }
 
-    private func runPackagedLifecycle(frontend: String) async throws {
+    private func runPackagedLifecycle(frontend: String, interaction: String? = nil) async throws {
         guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture is not already authorized.") }
         let repositoryRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("av-packaged-freshness-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let bridge = try FixtureNativeSourceBridge(script: repositoryRoot.appendingPathComponent("scripts/native-freshness-fixture.mjs"),
-            root: root, frontend: frontend)
+            root: root, frontend: frontend, interaction: interaction)
         addTeardownBlock { @MainActor in await bridge.stop(); try? FileManager.default.removeItem(at: root) }
         let initial = try await bridge.waitForReady()
         let windowID = try XCTUnwrap(initial.fixtureWindowID)
         let pid = try XCTUnwrap(initial.fixtureOwnerPID)
-        guard let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
-              info.first?[kCGWindowOwnerPID as String] as? pid_t == pid,
-              info.first?[kCGWindowIsOnscreen as String] as? Bool == true else {
-            throw SourceToFrameTimingError.processExited("owned helper window is not on screen")
+        try await waitUntil(label: "owned \(frontend) helper baseline window \(windowID) pid \(pid)", timeout: 3) {
+            guard let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]] else { return false }
+            return info.first?[kCGWindowOwnerPID as String] as? pid_t == pid
+                && info.first?[kCGWindowIsOnscreen as String] as? Bool == true
         }
         let witness = NativeOnScreenFrameWitness(fixtureWindowID: windowID, ownerPID: pid)
         var frames: [(NativeRenderedPhaseMarker?, UInt64, UInt64)] = []
@@ -83,6 +86,7 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         try await waitUntil(label: "packaged \(frontend) Ready baseline", timeout: 3) {
             witness.isPrimed && witness.latestPhaseMarker == .ready
         }
+        let baselineBounds = fixtureWindowBounds(windowID)
         var starts: [UInt64] = []
         var finishes: [UInt64] = []
         for index in 0..<20 {
@@ -113,13 +117,23 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
                 beforeDisplayTimeMachTicks: finish.matched.sourceEvidenceAtMachTicks, label: "packaged ongoing turn")
             assertVisibleTransition(frames, sourceEvidenceAtMachTicks: finish.matched.sourceEvidenceAtMachTicks,
                 receiptDisplayTimeMachTicks: finished.displayTimeMachTicks, expected: .ready, label: "packaged finish")
+            if let interaction {
+                XCTAssertEqual(fixtureWindowBounds(windowID), baselineBounds, "\(interaction) changed the held window frame")
+            }
         }
         XCTAssertEqual(starts.count, 20); XCTAssertEqual(finishes.count, 20)
-        assertP95(starts, label: "packaged \(frontend) start")
-        assertP95(finishes, label: "packaged \(frontend) finish")
+        let label = "packaged \(frontend)" + (interaction.map { " held-\($0)" } ?? "")
+        assertP95(starts, label: "\(label) start")
+        assertP95(finishes, label: "\(label) finish")
         await witness.stop()
         await bridge.stop()
         try FileManager.default.removeItem(at: root)
+    }
+
+    private func fixtureWindowBounds(_ id: CGWindowID) -> CGRect? {
+        guard let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]],
+              let bounds = rows.first?[kCGWindowBounds as String] as? NSDictionary else { return nil }
+        return CGRect(dictionaryRepresentation: bounds)
     }
 
     private func runLifecycle(frontend: String) async throws {
@@ -568,7 +582,7 @@ private final class FixtureNativeSourceBridge {
     private(set) var consumedEmissionCount = 0
     private var stopped = false
 
-    init(script: URL, root: URL, frontend: String) throws {
+    init(script: URL, root: URL, frontend: String, interaction: String? = nil) throws {
         process = Process()
         input = Pipe()
         output = Pipe()
@@ -577,6 +591,7 @@ private final class FixtureNativeSourceBridge {
             process.executableURL = URL(fileURLWithPath: app).appendingPathComponent("Contents/MacOS/Agent Visor")
             process.arguments = [script.path, root.path, frontend]
             process.environment = ProcessInfo.processInfo.environment.merging(["ELECTRON_RUN_AS_NODE": "1"]) { _, new in new }
+            if let interaction { process.environment?["AGENT_VISOR_TEST_HELPER_HOLD"] = interaction }
         } else {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = ["node", script.path, root.path, frontend]
@@ -732,6 +747,10 @@ private final class FixtureNativeSourceBridge {
     }
 
     private func decode(_ data: Data) throws -> FixtureNativeSourceResponse {
+        if let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+           object["ok"] as? Bool == false {
+            throw SourceToFrameTimingError.processExited("fixture source: \(object["error"] as? String ?? "unknown error")")
+        }
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               object["ok"] as? Bool == true,
               let kind = object["kind"] as? String,

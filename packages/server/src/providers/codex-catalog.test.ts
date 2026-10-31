@@ -31,13 +31,17 @@ describe("Codex unarchived catalog", () => {
     }
     try {
       const updated = Date.parse("2026-01-01T00:00:00Z") / 1_000;
+      const seed: string[] = [];
       for (let index = 0; index < 205; index += 1) {
         const id = `direct-${String(index).padStart(3, "0")}`;
         const rollout = path.join(home, `${id}.jsonl`);
         writeFileSync(rollout, JSON.stringify({ type: "event_msg", timestamp: "2026-01-01T00:00:00Z",
           payload: { type: "task_complete", turn_id: "done" } }) + "\n");
-        sql(`insert into threads values ('${id}', '${rollout}', '/project', '${id}', ${updated}, 0, 'vscode')`);
+        seed.push(`insert into threads values ('${id}', '${rollout}', '/project', '${id}', ${updated}, 0, 'vscode')`);
       }
+      // Identical catalog data, one fixture transaction instead of spawning
+      // 205 sqlite processes before the behavior under test can start.
+      sql(`begin;${seed.join(";")};commit`);
       const managed = path.join(home, "managed.jsonl");
       writeFileSync(managed, JSON.stringify({ type: "session_meta", payload: { id: "managed", originator: "Agent Room" } }) + "\n");
       sql(`insert into threads values ('managed', '${managed}', '/project', 'hi', ${updated}, 0, 'vscode')`);

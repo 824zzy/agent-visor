@@ -4479,6 +4479,15 @@ function mergePaseoLifecycleEvidence(
     || incoming.paseoRevision <= (current.paseoRevision ?? 0)) return current;
   const updated = { ...current, section: incoming.section, turnState: incoming.turnState,
     subtitle: incoming.subtitle, updatedAt: incoming.updatedAt, paseoRevision: incoming.paseoRevision };
+  // A validated directory upsert carries explicit live runtime evidence. It
+  // can restore an admitted idle row to Current without waiting for another
+  // catalog. Retain its existing exact route and all discovery exclusions.
+  if (incoming.cwd === current.cwd && incoming.presence?.state === "open"
+    && incoming.presence.evidence === "runtime" && incoming.ambientEligible !== false
+    && current.presence?.state !== "closed") {
+    updated.presence = incoming.presence;
+    delete updated.ambientEligible;
+  }
   if (incoming.completionAt) updated.completionAt = incoming.completionAt;
   else delete updated.completionAt;
   return updated;

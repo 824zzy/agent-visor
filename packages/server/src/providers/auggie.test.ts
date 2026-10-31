@@ -13,9 +13,10 @@ it("verifies the released Auggie hook runtime before showing and focusing its te
   const root = await mkdtemp("/tmp/av-auggie-");
   const startedAt = new Date(Date.now() - 1_000);
   let running = true;
+  let token = `42:${startedAt.valueOf()}`;
   class Environment extends LiveProviderEnvironment {
     override async processes() { return running ? [
-      { pid: 42, parentPID: 43, tty: "ttys001", command: "/fixture/auggie", arguments: "auggie" },
+      { pid: 42, parentPID: 43, tty: "ttys001", processStartToken: token, command: "/fixture/auggie", arguments: "auggie" },
       { pid: 43, parentPID: 1, command: "/Applications/Ghostty.app/Contents/MacOS/ghostty", arguments: "Ghostty" },
     ] : []; }
     override async cwd() { return root; }
@@ -45,6 +46,9 @@ it("verifies the released Auggie hook runtime before showing and focusing its te
     expect(menuPresentation(source.current(), []).pills[0]?.phase).toBe("ready");
     expect(await source.focusSession("auggie-fixture")).toBeUndefined();
     expect(helper.terminalFocusRequests).toMatchObject([{ application: "Ghostty", pid: 42, tty: "ttys001", cwd: root }]);
+    token = "42:replacement-process";
+    await source.refresh();
+    expect(menuPresentation(source.current(), []).pills).toEqual([]);
     running = false; await source.refresh();
     expect(menuPresentation(source.current(), []).pills).toEqual([]);
   } finally { await socket.close(); await source.close(); await rm(root, { recursive: true, force: true }); }
