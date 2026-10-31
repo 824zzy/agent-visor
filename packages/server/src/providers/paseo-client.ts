@@ -13,6 +13,7 @@ export class PaseoClient implements PaseoSource {
   private socket?: WebSocket;
   private ownedSubscriptionId?: string;
   private directoryCursor?: { serverId: string; generation: string; seq: number };
+  private legacyVersions?: { serverId: string; agents: Map<string, string> };
   private revision = 0;
   private closed = false;
   private readonly listeners = new Set<(snapshot: PaseoSnapshot) => void>();
@@ -25,6 +26,7 @@ export class PaseoClient implements PaseoSource {
     this.closed = true;
     this.disconnect();
     this.directoryCursor = undefined;
+    this.legacyVersions = undefined;
     this.listeners.clear();
   }
   private disconnect(): void {
@@ -88,12 +90,22 @@ export class PaseoClient implements PaseoSource {
         let requested = false;
         let settled = false;
         let modern = false;
+        const legacyInterest = `legacy:${randomUUID()}`;
         let subscriptionId: string | undefined;
         let generation: string | undefined;
         let sequence = -1;
         let snapshotHead = -1;
         const pageHeads = new Map<string, number>();
         const buffered: Array<{ seq: number; agent?: PaseoAgent; agentId: string }> = [];
+        const legacyBuffered: Array<{ agent?: PaseoAgent; agentId: string }> = [];
+        const applyLegacy = (current: PaseoSnapshot, update: typeof legacyBuffered[number]): PaseoSnapshot => {
+          const rows = new Map(current.agents.map(agent => [agent.id, agent]));
+          const previous = rows.get(update.agentId);
+          if (update.agent && previous && update.agent.updatedAt < previous.updatedAt) return current;
+          if (update.agent) rows.set(update.agentId, update.agent); else rows.delete(update.agentId);
+          if (rows.size > 2_048) throw new Error("Paseo directory exceeds observation bound");
+          return { ...current, agents: [...rows.values()] };
+        };
         const applyUpdate = (current: PaseoSnapshot, update: typeof buffered[number], floor: number): PaseoSnapshot => {
           sequence = Math.max(sequence, update.seq);
           if (update.seq <= floor) return current;
@@ -105,7 +117,7 @@ export class PaseoClient implements PaseoSource {
         };
         const finish = (result?: PaseoSnapshot, observe = false) => {
           if (settled) return;
-          if (result && observe) {
+          if (result && observe && modern) {
             // Build one coherent inventory before publishing. A page can
             // already contain newer evidence than a buffered update for it.
             for (const update of buffered) {
@@ -115,6 +127,14 @@ export class PaseoClient implements PaseoSource {
             }
             result = { ...result, revision: ++this.revision };
             this.directoryCursor = { serverId: result.serverId, generation: generation!, seq: sequence };
+          } else if (result && observe) {
+            const previous = this.legacyVersions;
+            if (previous?.serverId === result.serverId && result.agents.some(agent =>
+              agent.updatedAt < (previous.agents.get(agent.id) ?? ""))) { fail(); return; }
+            for (const update of legacyBuffered) result = applyLegacy(result, update);
+            result = { ...result, revision: ++this.revision };
+            this.legacyVersions = { serverId: result.serverId,
+              agents: new Map(result.agents.map(agent => [agent.id, agent.updatedAt])) };
           }
           settled = true;
           clearTimeout(timer);
@@ -133,7 +153,8 @@ export class PaseoClient implements PaseoSource {
         const request = (cursor?: string) => socket.send(JSON.stringify({ type: "session", message: {
           type: "fetch_agents_request", requestId, filter: { includeArchived: true },
           page: { limit: 200, ...(cursor ? { cursor } : {}) },
-          ...(modern ? { sync: {}, ...(!cursor ? { subscribe: {} } : {}) } : {}),
+          ...(modern ? { sync: {}, ...(!cursor ? { subscribe: {} } : {}) }
+            : { subscribe: { subscriptionId: legacyInterest } }),
         } }));
         socket.on("error", fail);
         socket.on("close", fail);
@@ -194,9 +215,31 @@ export class PaseoClient implements PaseoSource {
                   finish(); return;
                 }
                 cursors.add(page.nextCursor); requestId = randomUUID(); request(page.nextCursor);
-              } else finish({ serverId: instance.serverId, providers, agents }, modern);
+              } else finish({ serverId: instance.serverId, providers, agents }, true);
             }
-            if (modern && message.type === "agent_update") {
+            if (message.type === "agent_update" && requested && !modern) {
+              // Pre-v0.8 directories are connection-wide, last-query-wins
+              // slots (Paseo SDK LegacySubscriptions). This private socket
+              // has one directory interest, no independent multiplexed IDs.
+              const update = message.payload;
+              const agent = update?.kind === "upsert" ? parseAgent(update.agent) : undefined;
+              const agentId = agent?.id ?? (update?.kind === "remove" && safeId(update.agentId) ? update.agentId : undefined);
+              if (!agentId) { fail(); return; }
+              if (!settled) {
+                // A legacy removal has no version to compare against a
+                // later bootstrap page. Reconcile rather than revive it.
+                if (!agent || legacyBuffered.length >= 2_048) { fail(); return; }
+                legacyBuffered.push({ agent, agentId });
+              } else {
+                const current = this.cached;
+                if (!current) { fail(); return; }
+                const next = applyLegacy(current, { agent, agentId });
+                if (next === current) return;
+                this.legacyVersions = { serverId: next.serverId,
+                  agents: new Map(next.agents.map(row => [row.id, row.updatedAt])) };
+                this.publish({ ...next, revision: ++this.revision });
+              }
+            } else if (modern && message.type === "agent_update") {
               const update = message.payload;
               if (!subscriptionId || !generation || update?.subscriptionId !== subscriptionId) return;
               if (update.generation !== generation || !Number.isSafeInteger(update.seq) || update.seq < 0) {

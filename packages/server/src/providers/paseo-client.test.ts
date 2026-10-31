@@ -41,6 +41,7 @@ async function fixture() {
   let secondPage = false;
   let customProvidersAccepted = false;
   let modern = false;
+  let legacyStream = false;
   let subscriptionId = "fixture-agents";
   let generation = "fixture-generation";
   let headSeq = 0;
@@ -81,6 +82,7 @@ async function fixture() {
     setHeadSeq(value: number) { headSeq = value; },
     setServerId(value: string) { serverId = value; }, useTwoPages() { secondPage = true; },
     enableStream(id = subscriptionId, gen = generation) { modern = true; subscriptionId = id; generation = gen; },
+    enableLegacyStream() { legacyStream = true; },
     updateDuringBootstrap(agent: PaseoAgent, seq = 1) { duringBootstrap.push({ agent, seq }); },
     async disconnect() {
       await Promise.all([...server.clients].map(socket => new Promise<void>(resolve => {
@@ -97,7 +99,7 @@ async function fixture() {
       }
       for (const socket of server.clients) if (socket.readyState === 1) socket.send(JSON.stringify({
         type: "session", message: { type: "agent_update", payload: {
-          subscriptionId, generation: gen, seq, kind: "upsert", agent,
+          ...(legacyStream ? {} : { subscriptionId, generation: gen, seq }), kind: "upsert", agent,
         } },
       }));
     },
@@ -143,6 +145,23 @@ it("publishes a streamed Paseo question while unrelated discovery is stalled", a
   } finally {
     release(); await refresh; await repository.close();
   }
+});
+
+it("keeps a legacy connection-scoped Paseo directory live for a custom-profile question", async () => {
+  const f = await fixture(); f.enableLegacyStream();
+  const base: PaseoAgent = { id: "agent_one", provider: "claude-copilot", title: "Work", cwd: "/Users/me/Codes",
+    status: "running", updatedAt: "2026-10-30T20:00:00.000Z", pendingPermissions: [] };
+  f.setRows([base]);
+  const repository = new SessionRepository([new PaseoProvider(new PaseoClient(f.home))]);
+  try {
+    await repository.refresh();
+    f.update({ ...base, updatedAt: "2026-10-30T20:00:01.000Z", pendingPermissions: [{}], attentionReason: "permission" });
+    await expect.poll(() => menuPresentation(repository.current(), []).pills[0]?.phase,
+      { interval: 5, timeout: 200 }).toBe("needs_you");
+    expect(repository.current().sessions[0]?.sourceProfile).toBe("claude-copilot");
+    // Legacy directory slots belong to this connection and have no release RPC.
+    await repository.close(); expect(f.releases).toEqual([]);
+  } finally { await repository.close(); }
 });
 
 it("keeps a streamed question received between directory pages", async () => {
