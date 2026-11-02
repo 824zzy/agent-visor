@@ -140,7 +140,7 @@ it("does not admit a catalog-only Desktop row into ambient pills", async () => {
     ambientEligible: false,
   });
   expect(menuPresentation(snapshot, [], now.valueOf()).pills)
-    .not.toContainEqual(expect.objectContaining({ id: desktop }));
+    .toContainEqual(expect.objectContaining({ id: desktop, completionUnseen: true, lifecycleStatus: "saved" }));
 });
 
 it("keeps an exact live CLI identity unavailable when its catalog row is omitted", async () => {
@@ -231,7 +231,7 @@ it("closes observed CLI history when the process exits while its catalog row rem
     expect(menuPresentation(snapshot, [], now.valueOf()).pills)
       .not.toContainEqual(expect.objectContaining({ id: first, lifecycleStatus: "saved" }));
     expect(menuPresentation(snapshot, [], now.valueOf()).pills)
-      .not.toContainEqual(expect.objectContaining({ id: desktop }));
+      .toContainEqual(expect.objectContaining({ id: desktop, completionUnseen: true, lifecycleStatus: "saved" }));
     expect(repository.historyPage()).toMatchObject({ total: 0, sessions: [] });
   } finally {
     rmSync(directory, { recursive: true, force: true });

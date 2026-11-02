@@ -42,6 +42,8 @@ import {
 
 type DesktopEvidence = {
   pid: number | undefined; ownerToken: string | undefined; rollouts: Set<string>; observedAt: string;
+  /** Supported unloaded Desktop Open after authoritative terminal reconciliation. */
+  recoveredThreads?: Set<string>;
 };
 
 type ModelCatalogCache = {
@@ -347,7 +349,9 @@ export class CodexProvider implements ProviderAdapter {
       binding?.observed === true, binding?.proven === true, instance.path, binding?.resume,
       desktopEvidence?.rollouts.has(path.resolve(thread.rolloutPath))
         && path.basename(thread.rolloutPath).endsWith(`-${thread.id}.jsonl`)
-        && !candidates.some(value => value.observed || value.runtimeUncertain) ? desktopEvidence.observedAt : undefined);
+        && !candidates.some(value => value.observed || value.runtimeUncertain) ? desktopEvidence.observedAt : undefined,
+      desktopEvidence?.recoveredThreads?.has(thread.id) === true
+        && !candidates.some(value => value.observed || value.runtimeUncertain));
   }
 
   private async desktopRollouts(instance: CodexInstance, processes: ProcessRecord[]): Promise<Set<string>> {
@@ -423,25 +427,51 @@ export class CodexProvider implements ProviderAdapter {
           }
           const bindings = await this.cliBindings(instance, processes);
           const desktopRollouts = await this.desktopRollouts(instance, processes);
+          const historicalThreads = candidates.filter(thread => {
+            const origin = this.retainedHistoryOriginLookup?.("codex", codexSessionID(instance.id, thread.id));
+            const closedAt = Date.parse(origin?.closedAt ?? "");
+            return thread.source === "vscode" && closedAt <= this.environment.now().valueOf()
+              && (!origin?.configHome || origin.configHome === instance.path);
+          });
           // Ambient scans can omit rows. Only an authoritative background scan
           // may prove a remembered CLI instance ended and permit Desktop takeover.
           const uncertain = [...bindings.values()].flat().filter(binding => binding.runtimeUncertain
             && binding.runtime && !processes.some(value => value.pid === binding.runtime!.pid));
-          if (desktopRollouts.size && uncertain.length) {
+          let recoveredThreads: Set<string> | undefined;
+          if ((desktopRollouts.size && uncertain.length) || (instance.pid && historicalThreads.length)) {
             const inventory = await this.environment.processesFreshInventory?.().catch(() => undefined);
-            if (inventory?.state === "authoritative") for (const binding of uncertain) {
-              const runtime = binding.runtime!;
-              const process = inventory.processes.find(value => value.pid === runtime.pid);
-              if (!process || (process.processStartToken && process.processStartToken !== runtime.processStartToken)) {
-                if (this.endedCliInstances.size >= 512) this.endedCliInstances.delete(this.endedCliInstances.values().next().value!);
-                this.endedCliInstances.add(runtime.processStartToken);
-                binding.runtimeUncertain = false;
+            if (inventory?.state === "authoritative") {
+              for (const binding of uncertain) {
+                const runtime = binding.runtime!;
+                const process = inventory.processes.find(value => value.pid === runtime.pid);
+                if (!process || (process.processStartToken && process.processStartToken !== runtime.processStartToken)) {
+                  if (this.endedCliInstances.size >= 512) this.endedCliInstances.delete(this.endedCliInstances.values().next().value!);
+                  this.endedCliInstances.add(runtime.processStartToken);
+                  binding.runtimeUncertain = false;
+                }
+              }
+              const owner = processes.find(value => value.pid === instance.pid);
+              const freshOwner = inventory.processes.find(value => value.pid === instance.pid);
+              const age = this.environment.now().valueOf() - Date.parse(inventory.observedAt);
+              if (owner?.processStartToken && freshOwner?.processStartToken === owner.processStartToken
+                && freshOwner.command === owner.command && age >= 0 && age <= desktopPresenceMaxAgeMs) {
+                let cliResolved = true;
+                for (const process of inventory.processes.filter(value => value.tty
+                  && path.basename(value.command) === "codex" && !/(?:app|mcp|exec)-server/.test(value.arguments))) {
+                  const home = await this.environment.codexProcessHome?.(process.pid).catch(() => undefined);
+                  if (home && home !== instance.path) continue;
+                  const verified = [...bindings.values()].flat().some(binding => binding.observed
+                    && binding.runtime?.pid === process.pid && process.processStartToken
+                    && binding.runtime.processStartToken === process.processStartToken);
+                  if (!verified) { cliResolved = false; break; }
+                }
+                if (cliResolved) recoveredThreads = new Set(historicalThreads.map(thread => thread.id));
               }
             }
           }
           const desktopEvidence: DesktopEvidence = { pid: instance.pid,
             ownerToken: processes.find(value => value.pid === instance.pid)?.processStartToken,
-            rollouts: desktopRollouts, observedAt: this.environment.now().toISOString() };
+            rollouts: desktopRollouts, recoveredThreads, observedAt: this.environment.now().toISOString() };
           this.desktopEvidenceByInstance.set(instance.id, desktopEvidence);
           const candidateIDs = new Set(candidates.map((thread) => thread.id));
           const liveBindingOmitted = [...bindings.entries()].some(([id, values]) =>
@@ -630,7 +660,7 @@ export class CodexProvider implements ProviderAdapter {
       sameDesktop ? desktopEvidence : undefined);
     // Transcript reads can overlap a failed/newer discovery. Do not publish
     // runtime proof that was invalidated while the read was in flight.
-    if (session.presence?.evidence === "runtime" && desktopEvidence
+    if ((session.presence?.evidence === "runtime" || desktopEvidence?.recoveredThreads?.has(thread.id)) && desktopEvidence
       && (this.desktopEvidenceByInstance.get(instance.id) !== desktopEvidence
         || this.environment.now().valueOf() - Date.parse(desktopEvidence.observedAt) > desktopPresenceMaxAgeMs)) {
       return this.boundSession(instance, thread, indexTitles, modelCatalog, bindings);
@@ -673,6 +703,7 @@ export class CodexProvider implements ProviderAdapter {
     configHome?: string,
     resume?: RetainedHistoryResumeCapability,
     desktopObservedAt?: string,
+    recoveredDesktopOpen = false,
   ): Promise<DiscoveredProviderSession> {
     const sessionID = codexSessionID(instance.id, thread.id);
     const desktopObserved = desktopObservedAt !== undefined;
@@ -688,7 +719,7 @@ export class CodexProvider implements ProviderAdapter {
     const retainedOrigin = this.retainedHistoryOriginLookup?.("codex", sessionID);
     const durableCliOrigin = retainedOrigin?.provider === "codex";
     const provenCli = !desktopObserved && (cliProven || durableCliOrigin);
-    if (desktopObserved) owner = instance.label;
+    if (desktopObserved || recoveredDesktopOpen) owner = instance.label;
     const storedTitle = indexTitles.get(thread.id) || thread.title;
     const title = storedTitle || await codexRolloutTitle(this.environment, thread.rolloutPath);
     const rolloutStamp = await this.environment.stamp(thread.rolloutPath);
@@ -704,7 +735,7 @@ export class CodexProvider implements ProviderAdapter {
     const transcript = verifiedCli || thread.source !== "cli" || movedToDesktop ? latestTranscript : undefined;
     // The latest client metadata is provenance, not a process binding. It may
     // forbid a wrong Desktop fallback, but never identifies a terminal by cwd.
-    const cliWithoutBinding = !desktopObserved && !terminalTarget && !herdrTarget
+    const cliWithoutBinding = !desktopObserved && !(recoveredDesktopOpen && movedToDesktop) && !terminalTarget && !herdrTarget
       && ((thread.source === "cli" && !movedToDesktop) || owner === "Codex CLI"
         || ["codex-tui", "codex_cli_rs"].includes(transcript?.originator ?? "")
         || durableCliOrigin);

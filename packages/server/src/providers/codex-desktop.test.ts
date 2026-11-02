@@ -1,4 +1,6 @@
 import path from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { menuPresentation } from "../menu.js";
 import { SessionRepository } from "../sessions.js";
@@ -6,6 +8,9 @@ import { CodexProvider } from "./codex.js";
 import { readCodexDesktopRollouts } from "./codex-desktop.js";
 import { LiveProviderEnvironment, type ProcessRecord } from "./environment.js";
 import { processInstanceToken } from "./shared.js";
+import { RetainedHistoryStore } from "../retained-history.js";
+import { NativeSessionControls } from "../session-controls.js";
+import { FakeNativeHelper } from "../native-helper.js";
 
 const current = "01a18016-2d8e-7040-8f7d-7b2439671b7c";
 const saved = "01a18017-da3f-7302-89dc-a8d325846c66";
@@ -62,14 +67,74 @@ class DesktopEnvironment extends LiveProviderEnvironment {
 }
 
 describe("Codex Desktop live presence", () => {
-  it("shows the exact live Desktop conversation as a pill while catalog-only conversations stay Saved", async () => {
+  it.each(["recovered", "failed-inventory", "unresolved-cli", "live-cli", "changed-desktop",
+    "wrong-home", "latest-cli", "not-closed"] as const)(
+    "recovers an unloaded Desktop completion only with safe ownership evidence: %s", async scenario => {
+    const root = mkdtempSync(path.join(tmpdir(), "av-ended-herdr-"));
+    const environment = new DesktopEnvironment();
+    environment.writableRollouts = [];
+    environment.processesFreshInventory = async () => ({ state: "authoritative",
+      observedAt: environment.now().toISOString(), processes: await environment.processes() });
+    const historyPath = path.join(root, "history.json");
+    const history = new RetainedHistoryStore({ path: historyPath, now: () => environment.now() });
+    history.observe({ provider: "codex", id: current, canonicalId: `codex:native:${current}`,
+      title: "ic-digital-twin-improve", owner: "Herdr", host: "Herdr", cwd: "/project",
+      configHome: scenario === "wrong-home" ? "/fixture/other-home" : "/fixture/.codex",
+      updatedAt: "2026-10-21T02:44:30Z", observedAt: "2026-10-21T02:44:30Z" });
+    if (scenario !== "not-closed") history.closeMissing(new Set(), "codex");
+    if (scenario === "failed-inventory") environment.processesFreshInventory = async () => ({ state: "unknown",
+      observedAt: environment.now().toISOString(), reason: "timeout" });
+    if (scenario === "changed-desktop") environment.processesFreshInventory = async () => ({ state: "authoritative",
+      observedAt: environment.now().toISOString(), processes: (await environment.processes()).map(p => ({ ...p, processStartToken: "replacement" })) });
+    if (scenario === "latest-cli") environment.originator = "codex-tui";
+    if (scenario === "unresolved-cli" || scenario === "live-cli") {
+      const desktopProcesses = await environment.processes();
+      const cli = { pid: 42, parentPID: 1, command: "/usr/local/bin/codex", arguments: "codex", tty: "ttys001",
+        processStartToken: processInstanceToken(42, new Date("2026-10-28T06:00:00Z")) };
+      environment.processesFreshInventory = async () => ({ state: "authoritative",
+        observedAt: environment.now().toISOString(), processes: [...desktopProcesses, cli] });
+      if (scenario === "live-cli") {
+        environment.processes = async () => [...desktopProcesses, cli];
+        environment.cwd = async () => "/project";
+        environment.processStartedAt = async () => new Date("2026-10-28T06:00:00Z");
+        Object.defineProperty(environment, "readCodexTuiBinding", { value: async () => ({ sessionIds: [current],
+          inventory: { loaded: [current], roots: [{ id: current, path: rollout(current) }] } }) });
+      }
+    }
+    const provider = new CodexProvider(environment);
+    try {
+      const repository = new SessionRepository([provider], { now: () => environment.now(), retainedHistoryPath: historyPath });
+      const helper = new FakeNativeHelper();
+      repository.setControls(new NativeSessionControls(helper));
+      const snapshot = await repository.refresh();
+      if (scenario !== "recovered") {
+        expect(repository.chatRecord(current)?.controlTarget?.kind).not.toBe("codex_thread");
+        expect(snapshot.sessions.find(row => row.id === current)?.owner).not.toBe("Codex");
+        return;
+      }
+      expect(snapshot.sessions.find(row => row.id === current)).toMatchObject({ owner: "Codex", canOpenOwner: true,
+        lifecycleStatus: "saved", presence: { state: "unknown", evidence: "catalog" }, completionUnseen: true });
+      expect(menuPresentation(snapshot, [], environment.clock).pills.map(pill => pill.id)).toContain(current);
+      expect(await repository.focusSession(current)).toBeUndefined();
+      expect(helper.codexThreadRequests).toEqual([{ pid: 9000, home: "/fixture/.codex", threadId: current }]);
+      expect(repository.current().sessions.find(row => row.id === current)?.completionUnseen).not.toBe(true);
+      expect(repository.current().sessions.find(row => row.id === saved)?.completionUnseen).toBe(true);
+      expect(new RetainedHistoryStore({ path: historyPath }).getForProvider("codex", current)).toMatchObject({
+        host: "Herdr", closedAt: expect.any(String),
+      });
+    } finally { await provider.close(); rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("keeps unopened catalog completions visible without changing their Saved presence", async () => {
     const environment = new DesktopEnvironment();
     const repository = new SessionRepository([new CodexProvider(environment)], { now: () => environment.now() });
     const snapshot = await repository.refresh();
     expect(snapshot.sessions.find(row => row.id === current)?.presence).toMatchObject({ state: "open", evidence: "runtime" });
     expect(snapshot.sessions.find(row => row.id === saved)?.presence).toMatchObject({ state: "unknown", evidence: "catalog" });
     expect(menuPresentation(snapshot, [], environment.now().valueOf()).pills.map(pill => pill.id)).toContain(current);
-    expect(menuPresentation(snapshot, [], environment.now().valueOf()).pills.map(pill => pill.id)).not.toContain(saved);
+    expect(menuPresentation(snapshot, [], environment.now().valueOf()).pills.map(pill => pill.id)).toContain(saved);
+    repository.acknowledgeReady(saved);
+    expect(menuPresentation(repository.current(), [], environment.clock).pills.map(pill => pill.id)).not.toContain(saved);
     expect(repository.chatRecord(current)?.controlTarget).toEqual({ kind: "codex_thread",
       target: { pid: 9000, home: path.join(environment.home, ".codex"), threadId: current } });
   });
@@ -92,7 +157,10 @@ describe("Codex Desktop live presence", () => {
     environment.writableRollouts = [];
     const snapshot = await repository.refresh();
     expect(snapshot.sessions.find(row => row.id === current)?.presence).toMatchObject({ state: "unknown", evidence: "catalog" });
-    expect(menuPresentation(snapshot, [], environment.now().valueOf()).pills).toEqual([]);
+    expect(menuPresentation(snapshot, [], environment.clock).pills).toHaveLength(2);
+    repository.acknowledgeReady(current);
+    repository.acknowledgeReady(saved);
+    expect(menuPresentation(repository.current(), [], environment.clock).pills).toEqual([]);
   });
 
   it("preserves a verified live CLI route even when Desktop also holds the same transcript", async () => {

@@ -99,6 +99,8 @@ export type RetainedHistoryOrigin = {
   nativeSessionAlias?: string;
   host?: RetainedHistoryHost;
   configHome?: string;
+  /** Historical closure is provenance, never current runtime proof. */
+  closedAt?: string;
 };
 export type RetainedHistoryOriginLookup = (
   provider: RetainedHistoryProvider,

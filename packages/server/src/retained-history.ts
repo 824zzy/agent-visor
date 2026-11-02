@@ -449,6 +449,7 @@ export class RetainedHistoryStore {
     nativeSessionAlias?: string;
     host?: RetainedHistoryHost;
     configHome?: string;
+    closedAt?: string;
   } | undefined {
     const record = this.getForProvider(provider, id);
     if (record) return originFromRecord(record);
@@ -719,6 +720,7 @@ function originFromRecord(record: RetainedHistoryRecord): {
   nativeSessionAlias?: string;
   host?: RetainedHistoryHost;
   configHome?: string;
+  closedAt?: string;
 } {
   return {
     provider: record.provider,
@@ -728,6 +730,7 @@ function originFromRecord(record: RetainedHistoryRecord): {
     ...(record.nativeSessionAlias ? { nativeSessionAlias: record.nativeSessionAlias } : {}),
     ...(record.host ? { host: record.host } : {}),
     ...(record.configHome ? { configHome: record.configHome } : {}),
+    ...(record.closedAt ? { closedAt: record.closedAt } : {}),
   };
 }
 
