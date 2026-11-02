@@ -99,7 +99,10 @@ This rule is evaluated per canonical session identity, so two conversations with
 the same title can have different visibility. A failed route still uses the
 existing exact-target validation and successful-only acknowledgment boundary;
 visibility does not close, acknowledge, or otherwise mutate the underlying
-conversation.
+conversation. An unopened completion with an existing safe Open action is a
+physical candidate even when its presence remains Saved or unloaded. Its dot
+stays green and its existing green background/outline pulse repeats until
+review, with steady green under Reduce Motion. A failed route never clears it.
 
 Sessions and Saved results use the same underlying availability evidence while
 also preserving existing explicit Resume and verified current-request rules.
@@ -136,15 +139,28 @@ verified Open or existing supported Resume action, until archived. Discovery
 pages through the unarchived catalog and requires an existing rollout; age never
 reclassifies a retained conversation as closed. Cursor, Zed, and Codex
 automation still use the configured observed-agent window, which defaults to 42
-hours. Native pill and More Sessions packing may retain bounded seven-day
-visibility for responsiveness, but that bound never reclassifies a conversation
-as closed or changes its lifecycle status. A minute timer rechecks the
-visibility cutoff even when the catalog is unchanged.
+hours. Native pill and More Sessions packing retain seven-day visibility for
+reviewed shortcuts. Verified unopened completions with a safe Open action are
+exempt from this age cutoff and survive restarts. Their metadata store retains
+one latest completion per conversation; reviewed entries retain age-based
+compaction. Native rendering remains bounded to 64 physical candidates and 512
+navigator rows, prioritizing unopened results over reviewed shortcuts. A minute
+timer rechecks reviewed visibility without acknowledging unopened results.
 
 Needs you, Ready, and Working rows with ambient presence and a verified Open
 route are active pill candidates. A Saved row with an available Open action is a
-recent-shortcut candidate. Rows with only Chat, explanations, or unavailable
-routes stay hidden from normal navigator results and native pills.
+recent-shortcut candidate unless it carries a verified unopened completion; that
+completion retains green flashing attention without becoming Current. Rows with
+only Chat, explanations, or unavailable routes stay hidden from normal navigator
+results and native pills. Ghostty overview exclusions remain authoritative.
+
+Retained CLI provenance is not current ownership. Background reconciliation can
+restore an unloaded Desktop Open route after recorded terminal closure only
+with an authoritative relevant CLI inventory, the same verified Desktop process
+and configuration home, and exact provider thread availability. A live CLI or
+unresolved relevant runtime blocks takeover. Failed/partial inventory, title or
+directory matches, unread state, and old Desktop metadata alone do not authorize
+it. Activation retains exact-target checks; no terminal is implicitly resumed.
 
 The daemon sends active candidates first and recent shortcuts second. The helper renders recent Saved shortcuts with the muted gray treatment and packs the complete ordered physical list into the available menu-bar space.
 

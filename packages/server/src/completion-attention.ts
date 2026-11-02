@@ -4,7 +4,6 @@ import path from "node:path";
 
 type Completion = { identity: string; activityAt: string; seen: boolean };
 const retentionMs = 7 * 24 * 60 * 60_000;
-const maxEntries = 2_048;
 
 /** IDs and completion dates only; no transcript, title, or navigation recency. */
 export class CompletionAttention {
@@ -15,15 +14,15 @@ export class CompletionAttention {
     if (!file) return;
     try {
       const stat = lstatSync(file);
-      if (!stat.isFile() || stat.size > 1_048_576) return;
+      if (!stat.isFile()) return;
       const value = JSON.parse(readFileSync(file, "utf8"));
-      if (value?.version !== 1 || !Array.isArray(value.entries) || value.entries.length > maxEntries) return;
+      if (value?.version !== 1 || !Array.isArray(value.entries)) return;
       for (const [key, entry] of value.entries) {
         if (typeof key !== "string" || key.length > 1_024
           || typeof entry?.identity !== "string" || entry.identity.length > 1_024
           || typeof entry.seen !== "boolean" || typeof entry.activityAt !== "string") continue;
         const age = this.now().valueOf() - Date.parse(entry.activityAt);
-        if (Number.isFinite(age) && age >= 0 && age <= retentionMs) this.entries.set(key, entry);
+        if (Number.isFinite(age) && age >= 0 && (!entry.seen || age <= retentionMs)) this.entries.set(key, entry);
       }
       this.fingerprint = this.serialize();
     } catch { /* Missing or invalid state never marks a completion seen. */ }
@@ -31,7 +30,7 @@ export class CompletionAttention {
 
   get(key: string, identity: string): Completion | undefined {
     const entry = this.entries.get(key);
-    return entry?.identity === identity && Date.parse(entry.activityAt) >= this.now().valueOf() - retentionMs
+    return entry?.identity === identity && (!entry.seen || Date.parse(entry.activityAt) >= this.now().valueOf() - retentionMs)
       ? entry : undefined;
   }
 
@@ -48,9 +47,10 @@ export class CompletionAttention {
   save(): void {
     const cutoff = this.now().valueOf() - retentionMs;
     for (const [key, entry] of this.entries) {
-      if (Date.parse(entry.activityAt) < cutoff) this.entries.delete(key);
+      if (entry.seen && Date.parse(entry.activityAt) < cutoff) this.entries.delete(key);
     }
-    while (this.entries.size > maxEntries) this.entries.delete(this.entries.keys().next().value!);
+    // One latest completion per conversation. Rendering limits must not evict
+    // unreviewed results (or fresh acknowledgments that would then rearm).
     const value = this.serialize();
     if (!this.file || value === this.fingerprint) return;
     const draft = `${this.file}.${randomUUID()}.tmp`;

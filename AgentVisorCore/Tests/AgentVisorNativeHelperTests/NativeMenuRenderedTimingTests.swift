@@ -6,6 +6,39 @@ import XCTest
 
 @MainActor
 final class NativeMenuRenderedTimingTests: XCTestCase {
+    func testSavedUnopenedCompletionPaintsGreenThenNeutralAfterReviewInItsOwnedPanel() async throws {
+        guard CGPreflightScreenCaptureAccess(), let screen = NSScreen.main else {
+            throw XCTSkip("An already authorized owned-window fixture is required.")
+        }
+        let controller = NativeMenuController(fixtureFrame: CGRect(x: screen.visibleFrame.minX + 80,
+            y: screen.visibleFrame.minY + 80, width: 240, height: 24))
+        func show(_ unseen: Bool) {
+            let saved = NativeHelperPill(id: "saved-fixture", title: "Saved result", owner: "Codex",
+                phase: .history, lifecycleStatus: .saved, attentionTier: unseen ? .ready : .history,
+                completionUnseen: unseen, priority: 0, accessibilityLabel: "Saved result, Saved")
+            controller.present(pills: [saved], navigatorPills: [], usageGlances: [],
+                shortcutModifierFamily: .off, pillScreen: nil, fullScreenPolicy: .alwaysShow,
+                hotkeyTrigger: .off, customHotkeyCombo: nil)
+        }
+        show(true)
+        let panel = try XCTUnwrap(controller.fixtureWindow(for: "saved-fixture"))
+        let frame = panel.frame
+        let witness = NativeOnScreenFrameWitness(window: panel)
+        addTeardownBlock { @MainActor in await witness.stop(); panel.close() }
+        try await witness.start()
+        try await waitUntil(label: "Saved unopened green", timeout: 3) { witness.latestPhaseMarker == .ready }
+        let greenFrame = try XCTUnwrap(witness.latestFingerprint)
+        show(false)
+        // The frame witness classifies chromatic status pixels only; neutral
+        // gray has no marker. Require an actual changed frame, not no capture.
+        try await waitUntil(label: "Saved reviewed neutral", timeout: 3) {
+            witness.latestFingerprint != nil && witness.latestFingerprint != greenFrame
+                && witness.latestPhaseMarker == nil
+        }
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertEqual(controller.fixtureHitTarget(at: CGPoint(x: frame.midX, y: frame.midY)), .session("saved-fixture"))
+    }
+
     func testAppearanceUpdatesWithoutMovingHeldFramesOrHitTargets() async throws {
         guard CGPreflightScreenCaptureAccess(), let screen = NSScreen.main else {
             throw XCTSkip("An authorized on-screen fixture is required.")

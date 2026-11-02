@@ -119,7 +119,7 @@ export function menuPresentation(
   const { sessions: presentedSessions } = sessionPresenceProjection(snapshot.sessions);
   const ordered = presentedSessions
     .map((session) => menuSession(session, now))
-    .filter((session) => Date.parse(session.updatedAt) >= cutoff)
+    .filter((session) => Date.parse(session.updatedAt) >= cutoff || hasUnopenedCompletion(session))
     .filter(sessionHasUsableOriginalAppOpen)
     .sort((left, right) => {
       // Reviewed Saved rows remain recent shortcuts. Explicit unopened

@@ -74,7 +74,7 @@ The browser merges:
 - verified retained Saved metadata with an existing Open or Resume action, including bounded closed rows that no longer have a current provider catalog entry;
 - no fabricated provider source rows from an unverified title, path, transcript guess, or other metadata.
 
-Codex archival is the normal visibility boundary, not elapsed time. A successful empty catalog clears previous rows; a failed database read retains the last successful snapshot until recovery. The native menu shows only conversations with activity in the last seven days, including popover search, and keeps its existing bounds (64 physical candidates and 512 navigator rows); the full Sessions browser is not limited to those native batches.
+Codex archival is the normal visibility boundary, not elapsed time. A successful empty catalog clears previous rows; a failed database read retains the last successful snapshot until recovery. The native menu limits reviewed shortcuts to activity in the last seven days. A verified unopened completion with a safe existing-app Open route is exempt and retains green flashing attention even while its presence remains Saved. The native menu keeps its existing bounds (64 physical candidates and 512 navigator rows); the full Sessions browser is not limited to those native batches. Capacity never acknowledges or discards a known unopened result.
 
 ### Retained Saved records and Ghostty Resume
 

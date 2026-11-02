@@ -16,6 +16,62 @@ const completed: DiscoveredProviderSession = {
   controlTarget: { kind: "application", target: { pid: 42 } },
 };
 
+it("preserves a known unopened completion beyond seven days and a repository restart", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "visor-durable-unopened-"));
+  let now = new Date("2026-10-05T15:01:00.000Z");
+  let row = { ...completed, ambientEligible: false,
+    presence: { state: "unknown" as const, evidence: "catalog" as const, observedAt: now.toISOString() } };
+  const provider = { id: "codex" as const, discover: async () => [row] };
+  const options = { now: () => now, completionAttentionPath: path.join(root, "attention.json") };
+  try {
+    let repository = new SessionRepository([provider], options);
+    expect((await repository.refresh()).sessions[0]?.completionUnseen).toBe(true);
+    await repository.close();
+    now = new Date("2026-10-20T15:01:00.000Z");
+    repository = new SessionRepository([provider], options);
+    const snapshot = await repository.refresh();
+    expect(snapshot.sessions[0]).toMatchObject({ completionUnseen: true, updatedAt: completedAt, lifecycleStatus: "saved" });
+    expect(menuPresentation(snapshot, [], now.valueOf()).pills.map(p => p.id)).toEqual([row.id]);
+    row = { ...row, canOpenOwner: false };
+    expect(menuPresentation(await repository.refresh(), [], now.valueOf()).pills).toEqual([]);
+    expect(repository.current().sessions[0]?.completionUnseen).toBe(true);
+    row = { ...row, canOpenOwner: true };
+    expect(menuPresentation(await repository.refresh(), [], now.valueOf()).pills.map(p => p.id)).toEqual([row.id]);
+    repository.setControls({ focus: async () => undefined, send: async () => undefined });
+    expect(await repository.focusSession(row.id)).toBeUndefined();
+    await repository.close();
+    repository = new SessionRepository([provider], options);
+    expect((await repository.refresh()).sessions[0]?.completionUnseen).not.toBe(true);
+    expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toEqual([]);
+    await repository.close();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("preserves unopened state under catalog pressure while native batches stay bounded", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "visor-unopened-pressure-"));
+  const now = new Date("2026-10-05T15:01:00.000Z");
+  const rows: DiscoveredProviderSession[] = Array.from({ length: 2_050 }, (_, i) => ({
+    ...completed, id: `unopened-${i}`, ambientEligible: false,
+    presence: { state: "unknown", evidence: "catalog", observedAt: now.toISOString() },
+  }));
+  rows.push({ ...completed, id: "reviewed", completionAcknowledged: true });
+  const provider = { id: "codex" as const, discover: async () => rows };
+  const options = { now: () => now, completionAttentionPath: path.join(root, "attention.json") };
+  try {
+    let repository = new SessionRepository([provider], options);
+    await repository.refresh();
+    await repository.close();
+    repository = new SessionRepository([provider], { ...options, now: () => new Date("2026-10-20T15:01:00Z") });
+    const snapshot = await repository.refresh();
+    expect(snapshot.sessions.filter(s => s.completionUnseen)).toHaveLength(2_050);
+    const menu = menuPresentation(snapshot, [], Date.parse("2026-10-20T15:01:00Z"));
+    expect(menu.pills).toHaveLength(64);
+    expect(menu.navigatorPills).toHaveLength(512);
+    expect(menu.pills.every(p => p.completionUnseen && p.defaultOverflowEligible)).toBe(true);
+    await repository.close();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 it("keeps a safely openable unloaded completion in pills without claiming live presence", async () => {
   const now = new Date("2026-10-05T15:01:00.000Z");
   const row = { ...completed, ambientEligible: false,
