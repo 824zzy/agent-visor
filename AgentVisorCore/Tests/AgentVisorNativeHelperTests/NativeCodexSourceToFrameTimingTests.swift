@@ -52,6 +52,13 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         guard let app = ProcessInfo.processInfo.environment["AV_FRESHNESS_PACKAGED_APP"], app.hasPrefix("/") else {
             throw XCTSkip("Set AV_FRESHNESS_PACKAGED_APP to an isolated candidate; the installed app is never used.")
         }
+        if let hold = ProcessInfo.processInfo.environment["AV_FRESHNESS_PACKAGED_HOLD"] {
+            guard ["hover", "press", "shortcut", "popover"].contains(hold) else {
+                return XCTFail("Unknown diagnostic interaction hold")
+            }
+            try await runPackagedLifecycle(frontend: "claude-metadata", interaction: hold)
+            return
+        }
         for source in ["cli", "codex-hook", "desktop", "claude-direct", "claude-metadata", "claude-gui", "claude-gui-native", "claude-background",
                        "paseo-claude", "paseo-copilot", "paseo-legacy-claude", "paseo-legacy-copilot", "pi", "auggie"] {
             try await runPackagedLifecycle(frontend: source)
@@ -89,7 +96,10 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         let baselineBounds = fixtureWindowBounds(windowID)
         var starts: [UInt64] = []
         var finishes: [UInt64] = []
-        for index in 0..<20 {
+        // A short scheduling disturbance can dominate a 20-sample cohort.
+        // Keep every sample and the same strict 95%/50ms acceptance boundary.
+        let sampleCount = 100
+        for index in 0..<sampleCount {
             var startReceipt: NativeOnScreenFrameReceipt?
             witness.onReceipt = { startReceipt = $0 }
             let start = try await bridge.send(phase: "working", revision: "packaged-\(index)-start", beforeWrite: { ticks in
@@ -121,7 +131,7 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
                 XCTAssertEqual(fixtureWindowBounds(windowID), baselineBounds, "\(interaction) changed the held window frame")
             }
         }
-        XCTAssertEqual(starts.count, 20); XCTAssertEqual(finishes.count, 20)
+        XCTAssertEqual(starts.count, sampleCount); XCTAssertEqual(finishes.count, sampleCount)
         let label = "packaged \(frontend)" + (interaction.map { " held-\($0)" } ?? "")
         assertP95(starts, label: "\(label) start")
         assertP95(finishes, label: "\(label) finish")
