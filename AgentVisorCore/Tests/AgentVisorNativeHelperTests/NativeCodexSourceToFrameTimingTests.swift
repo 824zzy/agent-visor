@@ -68,7 +68,7 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("av-packaged-freshness-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let bridge = try FixtureNativeSourceBridge(script: repositoryRoot.appendingPathComponent("scripts/native-freshness-fixture.mjs"),
-            root: root, frontend: frontend, interaction: interaction)
+            root: root, frontend: frontend, interaction: interaction, packaged: true)
         addTeardownBlock { @MainActor in await bridge.stop(); try? FileManager.default.removeItem(at: root) }
         let initial = try await bridge.waitForReady()
         let windowID = try XCTUnwrap(initial.fixtureWindowID)
@@ -486,8 +486,8 @@ final class NativeCodexSourceToFrameTimingTests: XCTestCase {
             throw SourceToFrameTimingError.malformedResponse
         }
         XCTAssertEqual(requestID, response.requestID)
-        XCTAssertEqual(pills.first?.id, response.sessionID)
-        XCTAssertEqual(pills.first?.phase.rawValue, response.phase)
+        let target = try XCTUnwrap(pills.first(where: { $0.id == response.sessionID }))
+        XCTAssertEqual(target.phase.rawValue, response.phase)
         controller.present(
             pills: pills, navigatorPills: navigatorPills, usageGlances: usageGlances,
             shortcutModifierFamily: shortcutModifierFamily ?? .off, pillScreen: pillScreen,
@@ -581,13 +581,15 @@ private final class FixtureNativeSourceBridge {
     private(set) var emissions: [FixtureNativeSourceResponse] = []
     private(set) var consumedEmissionCount = 0
     private var stopped = false
+    private let packaged: Bool
 
-    init(script: URL, root: URL, frontend: String, interaction: String? = nil) throws {
+    init(script: URL, root: URL, frontend: String, interaction: String? = nil, packaged: Bool = false) throws {
+        self.packaged = packaged
         process = Process()
         input = Pipe()
         output = Pipe()
         errorOutput = Pipe()
-        if let app = ProcessInfo.processInfo.environment["AV_FRESHNESS_PACKAGED_APP"] {
+        if packaged, let app = ProcessInfo.processInfo.environment["AV_FRESHNESS_PACKAGED_APP"] {
             process.executableURL = URL(fileURLWithPath: app).appendingPathComponent("Contents/MacOS/Agent Visor")
             process.arguments = [script.path, root.path, frontend]
             process.environment = ProcessInfo.processInfo.environment.merging(["ELECTRON_RUN_AS_NODE": "1"]) { _, new in new }
@@ -595,6 +597,10 @@ private final class FixtureNativeSourceBridge {
         } else {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = ["node", script.path, root.path, frontend]
+            // A full suite may also enable packaged acceptance. Ordinary
+            // tests render in their own controller and must not spawn a
+            // second helper/auxiliary publisher through that environment.
+            process.environment = ProcessInfo.processInfo.environment.filter { $0.key != "AV_FRESHNESS_PACKAGED_APP" }
         }
         process.standardInput = input
         process.standardOutput = output
@@ -624,7 +630,7 @@ private final class FixtureNativeSourceBridge {
         return try await withCheckedThrowingContinuation { continuation in
             readyWaiter = continuation
             readyTimeoutTask = Task { @MainActor [weak self] in
-                let deadline: UInt64 = ProcessInfo.processInfo.environment["AV_FRESHNESS_PACKAGED_APP"] == nil ? 2_000_000_000 : 10_000_000_000
+                let deadline: UInt64 = self?.packaged == true ? 10_000_000_000 : 2_000_000_000
                 try? await Task.sleep(nanoseconds: deadline)
                 guard !Task.isCancelled else { return }
                 self?.fail(SourceToFrameTimingError.timedOut("fixture ready handshake"))
