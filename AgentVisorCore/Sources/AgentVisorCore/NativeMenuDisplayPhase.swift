@@ -30,6 +30,12 @@ public enum NativeMenuStatusPresentation {
 
     public static func tone(for pill: NativeHelperPill) -> NativeHelperPillPhase {
         if let lifecycleStatus = pill.lifecycleStatus {
+            // Green is completion attention here, not a claim of live presence.
+            // The daemon includes an owner only for a supported Open action.
+            if (lifecycleStatus == .saved || lifecycleStatus == .closed),
+               pill.owner != nil, pill.attentionTier == .ready, pill.completionUnseen == true {
+                return .ready
+            }
             if lifecycleStatus == .ready && pill.inactive == true && pill.completionUnseen != true {
                 return .history
             }

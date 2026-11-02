@@ -122,10 +122,9 @@ export function menuPresentation(
     .filter((session) => Date.parse(session.updatedAt) >= cutoff)
     .filter(sessionHasUsableOriginalAppOpen)
     .sort((left, right) => {
-      // Saved presentation rows never enter the physical bar. Normalize their
-      // stale attention tier only for this shared ordering so known Unopened
-      // rows can lead reviewed rows, including confirmed-closed records,
-      // without changing Current/unavailable attention or bar packing.
+      // Reviewed Saved rows remain recent shortcuts. Explicit unopened
+      // completions retain their shared attention priority without changing
+      // Saved presence into a live-runtime claim.
       const leftTier = isSavedNavigatorSession(left)
         ? "history" : left.attentionTier ?? left.section;
       const rightTier = isSavedNavigatorSession(right)
@@ -168,6 +167,7 @@ function menuSession(
   if (currentAttention && session.attentionTier !== "needs_you") {
     return { ...session, attentionTier: "needs_you" };
   }
+  if (hasUnopenedCompletion(session)) return { ...session, attentionTier: "ready" };
   if (session.completionUnseen || (lifecycle.status !== "ready" && !retainedReady)) return session;
   if (!sessionIsInactive(session, now)) return session;
   return {
@@ -189,13 +189,26 @@ function historyLifecycleOrder(
 }
 
 function isSavedNavigatorSession(session: MenuSession): boolean {
+  if (hasUnopenedCompletion(session)) return false;
   const presence = sessionPresencePresentation(session);
   if (presence.group !== "history") return false;
   const status = sessionLifecyclePresentation(session).status;
   return status === "saved" || status === "closed" || status === "historical";
 }
 
+function hasUnopenedCompletion(session: MenuSession): boolean {
+  return session.completionUnseen === true
+    && (session.sessionState?.turn ?? session.section) === "ready"
+    && session.attention?.evidence !== "current";
+}
+
 function isAmbientSession(session: SessionSnapshot["sessions"][number]): boolean {
+  // An existing safe Open route can carry completion attention without
+  // claiming that a Saved/unloaded conversation has a live runtime.
+  if (hasUnopenedCompletion(session) && session.sessionClass !== "automation" && !session.managedBy
+    && session.sessionState?.conversation !== "archived"
+    && (session.claudePresence === undefined
+      || session.claudePresence === "interactive" || session.claudePresence === "conversation")) return true;
   // Saved is a shared presentation of retained evidence, not ambient proof.
   // Ignore stale explicit eligibility when a catalog/inventory row is now
   // presented as Saved; genuine unavailable observations retain their prior

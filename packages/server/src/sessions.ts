@@ -2221,7 +2221,8 @@ export class SessionRepository {
 
   private readyCompletionIdentity(sessionId: string): string | undefined {
     const session = this.snapshotValue.sessions.find(({ id }) => id === sessionId);
-    if (session?.section !== "ready") return undefined;
+    if (!session || (session.section !== "ready"
+      && !(session.completionUnseen === true && session.sessionState?.turn === "ready"))) return undefined;
     return completionIdentity(this.controlBySession.get(sessionId) ?? session);
   }
 
@@ -4105,6 +4106,7 @@ export class SessionRepository {
         this.completionAttention.acknowledge(key, completion, session.updatedAt);
       }
       const attention = this.completionAttention.get(key, completion);
+      if (attention?.seen || durableCompletionUnseen === false) delete session.completionUnseen;
       if (durableCompletionUnseen === true || (attention && !attention.seen)) session.completionUnseen = true;
       if (source && attention) {
         this.persistRetainedCompletionState(source, completion, !attention.seen);

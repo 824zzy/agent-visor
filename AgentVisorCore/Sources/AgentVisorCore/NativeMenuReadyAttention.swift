@@ -17,7 +17,7 @@ public struct NativeMenuReadyAttention {
         acknowledgedReadyIDs = Set(acknowledgedReadyIDs.filter { readyIDs.contains($0) })
         // An unavailable row can retain an explicit completion cue even while
         // its placement phase is History. Keep that cue's timing alongside
-        // Ready rows; confirmed closed rows are excluded by the predicate.
+        // Ready rows; closed history without an Open action is excluded.
         phaseChangedAtByID = phaseChangedAtByID.filter {
             readyIDs.contains($0.key) || presentedUnopenedIDs.contains($0.key)
         }
@@ -137,11 +137,11 @@ public struct NativeMenuReadyAttention {
     }
 
     /// Completion attention is an explicit modern signal, independent of
-    /// placement. A confirmed closed row keeps its History mark but cannot
-    /// produce a live unopened cue.
+    /// placement. Closed history needs an explicit existing-app Open action
+    /// to carry completion attention; this does not establish live presence.
     private func isUnopenedCompletion(_ pill: NativeHelperPill) -> Bool {
         pill.attentionTier == .ready
             && pill.completionUnseen == true
-            && pill.lifecycleStatus != .closed
+            && (pill.lifecycleStatus != .closed || pill.owner != nil)
     }
 }

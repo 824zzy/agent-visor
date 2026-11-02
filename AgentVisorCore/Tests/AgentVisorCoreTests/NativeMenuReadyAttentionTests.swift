@@ -2,6 +2,32 @@ import XCTest
 @testable import AgentVisorCore
 
 final class NativeMenuReadyAttentionTests: XCTestCase {
+    func testOpenableSavedCompletionKeepsGreenPulseWithoutChangingSavedStatus() {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000)
+        let saved = pill(.history, attentionTier: .ready, activityAt: now,
+                         completionUnseen: true, lifecycleStatus: .saved, owner: "Codex")
+        var attention = NativeMenuReadyAttention()
+        attention.present(previousPhases: [:], pills: [saved], now: now)
+        XCTAssertEqual(NativeMenuStatusPresentation.status(for: saved), "Saved")
+        XCTAssertEqual(NativeMenuStatusPresentation.tone(for: saved), .ready)
+        XCTAssertTrue(attention.hasActivePulse(pills: [saved], now: now.addingTimeInterval(86_400)))
+        XCTAssertEqual(attention.backgroundPulse(for: saved, now: now), 0.30, accuracy: 0.001)
+        XCTAssertEqual(attention.backgroundPulse(for: saved, now: now.addingTimeInterval(1.5)), 0.12, accuracy: 0.001)
+    }
+
+    func testOpenableClosedCompletionFlashesButClosedHistoryWithoutOpenDoesNot() {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000)
+        let closed = pill(.history, attentionTier: .ready, activityAt: now,
+                          completionUnseen: true, lifecycleStatus: .closed, owner: "Codex")
+        var attention = NativeMenuReadyAttention()
+        attention.present(previousPhases: [:], pills: [closed], now: now)
+        XCTAssertEqual(NativeMenuStatusPresentation.status(for: closed), "Closed")
+        XCTAssertEqual(NativeMenuStatusPresentation.tone(for: closed), .ready)
+        XCTAssertTrue(attention.isUnopened(closed))
+        XCTAssertTrue(attention.hasActivePulse(pills: [closed], now: now))
+        XCTAssertEqual(attention.backgroundPulse(for: closed, now: now), 0.30, accuracy: 0.001)
+    }
+
     func testReduceMotionKeepsUnopenedAttentionGreenWithoutAnimatingOrAcknowledging() {
         let now = Date(timeIntervalSinceReferenceDate: 1_000)
         let unopened = pill(.ready, attentionTier: .ready, activityAt: now, completionUnseen: true)
@@ -330,11 +356,13 @@ final class NativeMenuReadyAttentionTests: XCTestCase {
         attentionTier: NativeHelperSessionAttentionTier? = nil,
         activityAt: Date? = nil,
         completionUnseen: Bool? = nil,
-        lifecycleStatus: NativeHelperLifecycleStatus? = nil
+        lifecycleStatus: NativeHelperLifecycleStatus? = nil,
+        owner: String? = nil
     ) -> NativeHelperPill {
         NativeHelperPill(
             id: "session",
             title: "Session",
+            owner: owner,
             inspector: activityAt.map {
                 NativeHelperSessionInspector(
                     status: "Ready",

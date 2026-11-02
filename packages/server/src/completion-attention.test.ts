@@ -16,6 +16,40 @@ const completed: DiscoveredProviderSession = {
   controlTarget: { kind: "application", target: { pid: 42 } },
 };
 
+it("keeps a safely openable unloaded completion in pills without claiming live presence", async () => {
+  const now = new Date("2026-10-05T15:01:00.000Z");
+  const row = { ...completed, ambientEligible: false,
+    presence: { state: "unknown" as const, evidence: "catalog" as const, observedAt: now.toISOString() } };
+  const repository = new SessionRepository([{ id: "codex", discover: async () => [row] }], { now: () => now });
+  const snapshot = await repository.refresh();
+  expect(snapshot.sessions[0]).toMatchObject({ completionUnseen: true, lifecycleStatus: "saved",
+    presence: { state: "unknown", evidence: "catalog" } });
+  const presentation = menuPresentation(snapshot, [], now.valueOf());
+  expect(presentation.pills).toMatchObject([{ id: "finished", completionUnseen: true,
+    attentionTier: "ready", lifecycleStatus: "saved", defaultOverflowEligible: true,
+    inspector: { status: "Saved", detailRows: [{ label: "Review", value: "Unopened" }] } }]);
+  repository.setControls({ focus: async () => undefined, send: async () => undefined });
+  expect(await repository.focusSession(row.id)).toBeUndefined();
+  expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toEqual([]);
+});
+
+it("acknowledges an openable closed completion only after its exact navigation succeeds", async () => {
+  const now = new Date("2026-10-05T15:01:00.000Z");
+  const row = { ...completed, section: "history" as const, completionUnseen: true, ambientEligible: false,
+    presence: { state: "closed" as const, evidence: "authoritative_inventory" as const, observedAt: now.toISOString() } };
+  const repository = new SessionRepository([{ id: "codex", discover: async () => [row] }], { now: () => now });
+  await repository.refresh();
+  repository.setControls({ focus: async () => { throw new Error("fixture focus failed"); }, send: async () => undefined });
+  expect(await repository.focusSession(row.id)).toBe("fixture focus failed");
+  expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toMatchObject([
+    { id: row.id, lifecycleStatus: "closed", completionUnseen: true, attentionTier: "ready" },
+  ]);
+  repository.setControls({ focus: async () => undefined, send: async () => undefined });
+  expect(await repository.focusSession(row.id)).toBeUndefined();
+  expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toEqual([]);
+  expect(repository.current().sessions[0]?.completionUnseen).not.toBe(true);
+});
+
 it("keeps an unopened completion ahead of working across age and restart, then keeps it seen", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "visor-completion-"));
   const options = { completionAttentionPath: path.join(root, "attention.json"),

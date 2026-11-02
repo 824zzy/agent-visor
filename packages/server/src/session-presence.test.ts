@@ -672,7 +672,7 @@ describe("SessionRepository presence contract", () => {
       group: "history", status: "closed", tone: "neutral",
     });
 
-    const menu = menuPresentation(snapshot, []);
+    const menu = menuPresentation(snapshot, [], Date.parse(rows[0]!.updatedAt));
     expect(menu.pills.map(({ id }) => id)).toContain("open");
     expect(menu.pills.map(({ id }) => id)).not.toContain("closed");
     expect(menu.navigatorPills.find(({ id }) => id === "unknown")).toMatchObject({
@@ -738,7 +738,7 @@ describe("SessionRepository presence contract", () => {
       presence: { state: "unknown", evidence: "unavailable" },
       sessionState: { conversation: "open", turn: "ready" },
     });
-    expect(menuPresentation(failed, []).navigatorPills[0]).toMatchObject({
+    expect(menuPresentation(failed, [], Date.parse(row.updatedAt)).navigatorPills[0]).toMatchObject({
       lifecycleStatus: "unavailable",
       inspector: { status: "Status unavailable" },
     });
@@ -792,7 +792,7 @@ describe("SessionRepository presence contract", () => {
         ambientEligible: true,
         presence: { state: "open" },
       });
-      expect(menuPresentation(open, []).pills.some(({ id }) => id === "claude-excluded")).toBe(true);
+      expect(menuPresentation(open, [], Date.parse(row.updatedAt)).pills.some(({ id }) => id === "claude-excluded")).toBe(true);
 
       phase = "excluded";
       const excluded = await repository.refresh();
@@ -802,7 +802,7 @@ describe("SessionRepository presence contract", () => {
         ambientEligible: false,
         presence: { state: "unknown", evidence: "unavailable" },
       });
-      expect(menuPresentation(excluded, []).pills.some(({ id }) => id === "claude-excluded")).toBe(false);
+      expect(menuPresentation(excluded, [], Date.parse(row.updatedAt)).pills.some(({ id }) => id === "claude-excluded")).toBe(false);
     },
   );
 
