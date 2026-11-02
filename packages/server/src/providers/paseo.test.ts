@@ -335,7 +335,9 @@ describe("Paseo session pills", () => {
       presence: { state: "unknown", evidence: "unavailable" },
       completionUnseen: true,
     }]);
-    expect(menuPresentation(failed, [], now.valueOf()).pills).toEqual([]);
+    expect(menuPresentation(failed, [], now.valueOf()).pills).toMatchObject([{
+      id: `paseo:srv_local:${agentId}`, lifecycleStatus: "unavailable", completionUnseen: true,
+    }]);
     expect(menuPresentation(failed, [], now.valueOf()).navigatorPills).toMatchObject([{
       id: `paseo:srv_local:${agentId}`,
       lifecycleStatus: "unavailable",

@@ -12,6 +12,8 @@ const dist = path.join(path.resolve(process.argv[2]), "Contents/Resources/app/pa
 const load = file => import(pathToFileURL(path.join(dist, file)).href);
 const { SessionRepository } = await load("sessions.js");
 const { ClaudeProvider } = await load("providers/claude.js");
+const { CodexProvider } = await load("providers/codex.js");
+const { RetainedHistoryStore } = await load("retained-history.js");
 const { HerdrClient } = await load("providers/herdr.js");
 const { FakeNativeHelper } = await load("native-helper.js");
 const { NativeSessionControls } = await load("session-controls.js");
@@ -150,4 +152,57 @@ for (const host of ["Ghostty", "Herdr"]) {
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   }
+}
+
+// The artifact must recover this exact historical terminal identity without
+// needing a loaded Desktop rollout or creating a terminal/attachment.
+{
+  const root = await mkdtemp(path.join(os.tmpdir(), "av-artifact-codex-"));
+  const id = "01a06eb9-75aa-71b0-a629-ad5bd8693ec4";
+  const completedAt = "2026-10-20T02:59:00Z";
+  const app = "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT";
+  const desktop = { pid: 9000, parentPID: 1, command: app, arguments: app,
+    processStartToken: processInstanceToken(9000, now) };
+  const rollout = `/fixture/.codex/sessions/rollout-2026-10-20T02-00-00-${id}.jsonl`;
+  let inventoryAvailable = true;
+  const environment = {
+    home: "/fixture", observedWindowMs: 42 * 60 * 60 * 1000, now: () => now,
+    processes: async () => [desktop], codexDesktopCommand: async () => app,
+    processesFreshInventory: async () => inventoryAvailable
+      ? { state: "authoritative", observedAt: now.toISOString(), processes: [desktop] }
+      : { state: "unknown", observedAt: now.toISOString(), reason: "timeout" },
+    codexDesktopRollouts: async () => [], directory: async () => [], read: async () => undefined,
+    stamp: async file => file.endsWith("state_5.sqlite") || file === rollout ? { modifiedAt: now, size: 100 } : undefined,
+    sqlite: async () => [{ id, cwd: "/fixture/project", rollout_path: rollout, title: "ic-digital-twin-improve",
+      source: "vscode", updated_at: now.valueOf() / 1000, archived: 0 }],
+    scanLinePrefixes: async (_file, _bytes, visit) => {
+      visit(JSON.stringify({ type: "session_meta", payload: { id, originator: "Codex Desktop" } }));
+      visit(JSON.stringify({ type: "event_msg", timestamp: completedAt,
+        payload: { type: "task_complete", turn_id: "artifact-turn" } }));
+      return 100;
+    },
+  };
+  const historyPath = path.join(root, "history.json");
+  const history = new RetainedHistoryStore({ path: historyPath, now: () => now });
+  history.observe({ provider: "codex", id, canonicalId: `codex:native:${id}`, owner: "Herdr", host: "Herdr",
+    configHome: "/fixture/.codex", cwd: "/fixture/project", updatedAt: completedAt, observedAt: completedAt });
+  history.closeMissing(new Set(), "codex");
+  const provider = new CodexProvider(environment);
+  const repository = new SessionRepository([provider], { now: () => now, retainedHistoryPath: historyPath });
+  const helper = new FakeNativeHelper();
+  repository.setControls(new NativeSessionControls(helper));
+  try {
+    let snapshot = await repository.refresh();
+    assert.equal(snapshot.sessions[0]?.lifecycleStatus, "saved");
+    assert.equal(menuPresentation(snapshot, [], now.valueOf()).pills[0]?.id, id, "Unloaded unopened Desktop pill missing");
+    assert.equal(await repository.focusSession(id), undefined);
+    assert.deepEqual(helper.codexThreadRequests, [{ pid: 9000, home: "/fixture/.codex", threadId: id }]);
+    assert.notEqual(repository.current().sessions[0]?.completionUnseen, true);
+    inventoryAvailable = false;
+    snapshot = await repository.refresh();
+    assert.equal(snapshot.sessions[0]?.canOpenOwner, false, "Unavailable inventory retained Desktop takeover authority");
+    assert.deepEqual(helper.terminalSendRequests, []);
+    assert.deepEqual(helper.claudeAttachRequests, []);
+    console.log("Packaged navigation PASS: unloaded Codex Desktop recovery, exact focus, successful-only review, and failed-inventory rejection.");
+  } finally { await repository.close(); await rm(root, { recursive: true, force: true }); }
 }

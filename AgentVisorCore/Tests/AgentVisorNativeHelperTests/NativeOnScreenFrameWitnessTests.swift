@@ -41,6 +41,11 @@ final class NativeOnScreenFrameWitnessTests: XCTestCase {
         try await waitUntil(label: "orange fixture repaint", witness: witness, timeout: 2) {
             witness.latestPhaseMarker == .working
         }
+        view.fillColor = .systemYellow
+        view.needsDisplay = true
+        try await waitUntil(label: "yellow fixture repaint", witness: witness, timeout: 2) {
+            witness.latestPhaseMarker == .needsYou
+        }
         let readySourceEvidenceAt = NativeMachClock.nowTicks()
         witness.beginPresentation(
             revision: "fixture-ready",

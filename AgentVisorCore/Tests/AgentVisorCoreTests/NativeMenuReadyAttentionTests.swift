@@ -253,7 +253,7 @@ final class NativeMenuReadyAttentionTests: XCTestCase {
         let now = Date(timeIntervalSinceReferenceDate: 1_000)
         let unavailable = pill(
             .history, attentionTier: .ready, activityAt: now,
-            completionUnseen: true, lifecycleStatus: .unavailable
+            completionUnseen: true, lifecycleStatus: .unavailable, owner: "Paseo"
         )
         let closed = pill(
             .history, attentionTier: .ready, activityAt: now,
@@ -262,6 +262,7 @@ final class NativeMenuReadyAttentionTests: XCTestCase {
         var attention = NativeMenuReadyAttention()
 
         attention.present(previousPhases: [:], pills: [unavailable], now: now)
+        XCTAssertEqual(NativeMenuStatusPresentation.tone(for: unavailable), .ready)
         XCTAssertTrue(attention.isUnopened(unavailable))
         XCTAssertEqual(attention.statusStaleness(pill: unavailable, now: now), 0)
         XCTAssertTrue(attention.hasActivePulse(pills: [unavailable], now: now))

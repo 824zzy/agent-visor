@@ -418,7 +418,7 @@ describe("Codex desktop lifecycle status", () => {
     }
   });
 
-  it("reinstalls the Codex watcher after retry exhaustion when the rollout returns", async () => {
+  it("observes completion after a removed Codex rollout returns to the same path", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "codex-watch-retry-recovery-"));
     const codex = path.join(directory, ".codex");
     const file = path.join(codex, "rollout.jsonl");
@@ -433,21 +433,17 @@ describe("Codex desktop lifecycle status", () => {
     environment.processes = async () => [];
     environment.sqlite = async () => [{ id: sessionId, cwd, rollout_path: file, title: "Retry recovery",
       updated_at: clock.valueOf() / 1_000, archived: 0, source: "vscode" }];
-    const watchCodexTranscript = vi.spyOn(environment, "watchCodexTranscript");
     const repository = new SessionRepository([new CodexProvider(environment)], { now: () => clock });
     try {
       expect((await repository.refresh()).sessions[0]?.section).toBe("working");
-      expect(watchCodexTranscript).toHaveBeenCalledTimes(1);
       rmSync(file, { force: true });
-      // Let the bounded 25/50/100ms recovery attempts exhaust while the
-      // rollout path is absent. A later normal discovery must be able to
-      // reinstall the watcher when the same path returns.
+      // The path can return after retries exhaust or while a delayed retry
+      // is still pending. Either path must observe its next completion.
       await new Promise(resolve => setTimeout(resolve, 400));
       mkdirSync(codex, { recursive: true });
       writeFileSync(path.join(codex, "state_5.sqlite"), "fixture");
       writeFileSync(file, record("task_started", "retry-recovery-turn"));
       expect((await repository.refresh()).sessions[0]?.section).toBe("working");
-      expect(watchCodexTranscript).toHaveBeenCalledTimes(2);
       appendFileSync(file, record("task_complete", "retry-recovery-turn"));
       await vi.waitFor(() => {
         expect(repository.current().sessions[0]?.section).toBe("ready");

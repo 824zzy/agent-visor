@@ -372,7 +372,7 @@ private final class NativeOnScreenFrameOutput: NSObject, SCStreamOutput {
         if green >= red + 8, green >= blue + 8 {
             return .ready
         }
-        if red > 130, green > 100, blue < 100, green >= blue + 80, abs(red - green) < 100 {
+        if red > 130, green > 100, blue < 100, green >= blue + 80, green * 4 >= red * 3 {
             return .needsYou
         }
         if red >= green + 20, green >= blue + 5 {

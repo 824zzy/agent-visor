@@ -270,8 +270,16 @@ final class NativeMenuOverflowTests: XCTestCase {
         )
         root.frame = window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 560, height: 420)
         window.contentView = root
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
         root.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let deadline = Date().addingTimeInterval(1)
+        while !allSubviews(of: root).contains(where: {
+            $0.accessibilityLabel() == "Hidden review, in progress"
+        }) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            root.layoutSubtreeIfNeeded()
+        }
         root.layoutSubtreeIfNeeded()
 
         let views = allSubviews(of: root)

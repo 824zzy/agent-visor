@@ -206,6 +206,9 @@ function isAmbientSession(session: SessionSnapshot["sessions"][number]): boolean
   // An existing safe Open route can carry completion attention without
   // claiming that a Saved/unloaded conversation has a live runtime.
   if (hasUnopenedCompletion(session) && session.sessionClass !== "automation" && !session.managedBy
+    // A parked terminal/background worker may offer an attach action, not
+    // an existing displayed surface. Preserve that explicit ambient exclusion.
+    && (session.sessionClass !== "terminal" || session.ambientEligible !== false)
     && session.sessionState?.conversation !== "archived"
     && (session.claudePresence === undefined
       || session.claudePresence === "interactive" || session.claudePresence === "conversation")) return true;
