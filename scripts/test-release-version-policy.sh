@@ -7,24 +7,24 @@ source "$SCRIPT_DIR/lib/release-version.sh"
 
 EXPECTED_VERSION="$(release_product_version "$PROJECT_DIR")"
 EXPECTED_BUILD="$(release_product_build "$PROJECT_DIR")"
-if [[ "$EXPECTED_VERSION" != "2.9.3" ]]; then
+if [[ "$EXPECTED_VERSION" != "2.9.4" ]]; then
     echo "ERROR: canonical release version drifted: $EXPECTED_VERSION" >&2
     exit 1
 fi
-if [[ "$EXPECTED_BUILD" != "60" ]]; then
+if [[ "$EXPECTED_BUILD" != "61" ]]; then
     echo "ERROR: canonical release build drifted: $EXPECTED_BUILD" >&2
     exit 1
 fi
 
-if [[ "$(release_assert_coordinates "$PROJECT_DIR" 2.9.3 60)" != $'2.9.3\t60' ]]; then
+if [[ "$(release_assert_coordinates "$PROJECT_DIR" 2.9.4 61)" != $'2.9.4\t61' ]]; then
     echo "ERROR: canonical release coordinates were not resolved" >&2
     exit 1
 fi
-if release_assert_coordinates "$PROJECT_DIR" 2.9.4 60 >/dev/null 2>&1; then
+if release_assert_coordinates "$PROJECT_DIR" 2.9.5 61 >/dev/null 2>&1; then
     echo "ERROR: a mismatched release version was accepted" >&2
     exit 1
 fi
-if release_assert_coordinates "$PROJECT_DIR" 2.9.3 61 >/dev/null 2>&1; then
+if release_assert_coordinates "$PROJECT_DIR" 2.9.4 62 >/dev/null 2>&1; then
     echo "ERROR: a mismatched release build was accepted" >&2
     exit 1
 fi
@@ -51,13 +51,13 @@ if PATH="$FALLBACK_PATH" release_product_version "$INVALID_PROJECT" >/dev/null 2
     exit 1
 fi
 
-if ! grep -Fq '"version": "2.9.3"' "$PROJECT_DIR/package.json"; then
+if ! grep -Fq '"version": "2.9.4"' "$PROJECT_DIR/package.json"; then
     echo "ERROR: package.json does not declare the canonical release version" >&2
     exit 1
 fi
-if ! grep -Fq '"version": "2.9.3"' "$PROJECT_DIR/package-lock.json"; then
+if ! grep -Fq '"version": "2.9.4"' "$PROJECT_DIR/package-lock.json"; then
     echo "ERROR: package-lock.json does not declare the canonical release version" >&2
     exit 1
 fi
 
-echo "Release version policy PASS: 2.9.3/build 60"
+echo "Release version policy PASS: 2.9.4/build 61"

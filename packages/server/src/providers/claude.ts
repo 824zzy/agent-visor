@@ -12,6 +12,8 @@ import type {
   ProviderAdapter,
   DiscoveredProviderSession,
   ProviderDiscoveryAuthority,
+  RetainedHistoryOriginLookup,
+  PreviouslyObservedSessionLookup,
 } from "../sessions.js";
 import type {
   RetainedHistoryRecord,
@@ -107,6 +109,10 @@ export class ClaudeProvider implements ProviderAdapter {
     summary: TranscriptSummary;
   }>();
   private readonly desktopSessions: ClaudeDesktopSessions;
+  private readonly knownDesktop = new Map<string, DiscoveredProviderSession>();
+  private retainedHistoryOriginLookup?: RetainedHistoryOriginLookup;
+  private previouslyObservedSessionLookup?: PreviouslyObservedSessionLookup;
+  private desktopApplication?: { pid: number; profile: "Claude" | "Claude-3p"; processStartToken?: string };
   private hiddenSessionIdsForPublication: ReadonlySet<string> = new Set();
   /** In-memory lifecycle evidence keeps startup failures quiet and watched failures actionable. */
   private readonly failureLifecycleBySession = new Map<string, FailureLifecycle>();
@@ -131,6 +137,14 @@ export class ClaudeProvider implements ProviderAdapter {
       () => this.discoverFreshForResume(),
       () => this.discoveryAuthority(),
     );
+  }
+
+  setRetainedHistoryOriginLookup(lookup: RetainedHistoryOriginLookup): void {
+    this.retainedHistoryOriginLookup = lookup;
+  }
+
+  setPreviouslyObservedSessionLookup(lookup: PreviouslyObservedSessionLookup): void {
+    this.previouslyObservedSessionLookup = lookup;
   }
 
   /** Explicit cold resume gets a bounded authoritative process snapshot.
@@ -422,7 +436,10 @@ export class ClaudeProvider implements ProviderAdapter {
         chatPath: transcript,
         ...(controlTarget ? { controlTarget } : {}),
         ...(terminalTarget ? { messageTransport: "terminal" as const } : {}),
-        ...(resumeEvidence ? {
+        ...(desktopSession && desktopProfile ? { historyIdentity: {
+          verified: true, current: true, canonicalId: sessionID,
+          desktop: { profile: desktopProfile, localSessionId: desktopSession.localSessionId },
+        } } : resumeEvidence ? {
           historyIdentity: {
             verified: true,
             current: true,
@@ -595,6 +612,109 @@ export class ClaudeProvider implements ProviderAdapter {
       }
       this.inventoryBackgroundIds = currentBackgroundIDs;
       this.removedConversationIds = removedConversationIds;
+    }
+    for (const session of results) {
+      if (session.controlTarget?.kind === "url" && session.presence?.state === "open"
+        && session.historyIdentity?.desktop) {
+        this.knownDesktop.set(session.id, structuredClone(session));
+      } else if (session.controlTarget?.kind !== "url") {
+        // Current terminal ownership supersedes an older Desktop destination.
+        this.knownDesktop.delete(session.id);
+      }
+    }
+    const desktopApplications = processes.filter(process => {
+      const target = applicationTargetForProcess(process.pid, processes);
+      return target?.pid === process.pid && target.bundleIdentifier === "com.anthropic.claudefordesktop";
+    });
+    const application = desktopApplications.length === 1 ? desktopApplications[0] : undefined;
+    const desktopRunning = application !== undefined;
+    const liveDesktopProfiles = new Set<"Claude" | "Claude-3p">();
+    for (const session of results) if (session.owner === "Claude" && session.controlTarget?.kind === "url"
+      && session.historyIdentity?.desktop) {
+      liveDesktopProfiles.add(session.historyIdentity.desktop.profile);
+    }
+    const applicationToken = application ? application.processStartToken
+      ?? processInstanceToken(application.pid, await this.environment.processStartedAt(application.pid)) : undefined;
+    const previousApplication = this.desktopApplication;
+    const previousProfile = application && previousApplication?.pid === application.pid
+      && previousApplication.processStartToken === applicationToken ? previousApplication.profile : undefined;
+    const activeProfile = liveDesktopProfiles.size === 1 ? [...liveDesktopProfiles][0]
+      : application && liveDesktopProfiles.size === 0
+        ? (await this.environment.claudeDesktopProfile?.(application.pid)) ?? previousProfile : undefined;
+    this.desktopApplication = application && activeProfile ? {
+      pid: application.pid, profile: activeProfile, processStartToken: applicationToken,
+    } : undefined;
+    if (desktopRunning) for (const profile of ["Claude", "Claude-3p"] as const) {
+      if (!desktopProfiles.has(profile)) desktopProfiles.set(profile, this.desktopSessions.read(profile));
+    }
+    if (desktopRunning) for (const profile of ["Claude", "Claude-3p"] as const) {
+      if (profile !== activeProfile) continue;
+      for (const [id, desktop] of await desktopProfiles.get(profile) ?? []) {
+        if (this.knownDesktop.has(id) || results.some(session => session.id === id)) continue;
+        const origin = this.retainedHistoryOriginLookup?.("claude_code", id);
+        const previous = this.previouslyObservedSessionLookup?.(id);
+        const otherProfile = profile === "Claude" ? "Claude-3p" : "Claude";
+        // Existing terminal provenance always wins. Legacy completion evidence
+        // admits only exact, unambiguous Desktop records, never a whole catalog.
+        const legacy = !origin && previous && desktop.cwd
+          && !(await desktopProfiles.get(otherProfile))?.has(id)
+          ? { profile, localSessionId: desktop.localSessionId, cwd: desktop.cwd,
+            updatedAt: previous.updatedAt, completionIdentity: previous.completionIdentity,
+            completionUnseen: previous.completionUnseen,
+            transcriptPath: claudeTranscriptPath(this.environment.home, id, desktop.cwd) } : undefined;
+        const retained = origin?.desktop ?? legacy;
+        if (!retained || origin?.host || retained.profile !== profile || retained.localSessionId !== desktop.localSessionId) continue;
+        const summary = await this.transcriptSummary(retained.transcriptPath ?? claudeTranscriptPath(this.environment.home, id, retained.cwd),
+          retained.transcriptPath ? await this.environment.stamp(retained.transcriptPath) : undefined);
+        const completedAt = summary.lifecycle?.phase === "ready" ? summary.lifecycle.observedAt : undefined;
+        const completed = summary.completed && (completedAt
+          ? Date.parse(completedAt) >= Date.parse(retained.updatedAt)
+          : retained.completionIdentity !== undefined);
+        this.knownDesktop.set(id, {
+          id, provider: "claude_code", cwd: retained.cwd, owner: "Claude",
+          title: desktop.title, section: "history", updatedAt: retained.updatedAt,
+          canOpenOwner: true, canEnterChat: Boolean(retained.transcriptPath), sessionClass: "interactive",
+          conversationState: "open", turnState: completed ? "ready" : "unknown",
+          ...(completed && completedAt ? { completionAt: completedAt } : {}),
+          ...(retained.completionIdentity ? { retainedCompletionIdentity: retained.completionIdentity } : {}),
+          ...(retained.completionUnseen !== undefined ? { completionUnseen: retained.completionUnseen } : {}),
+          ...(retained.transcriptPath ? { chatPath: retained.transcriptPath } : {}),
+          controlTarget: { kind: "url", url: desktop.url },
+          historyIdentity: { verified: true, current: false, canonicalId: id,
+            desktop: { profile, localSessionId: desktop.localSessionId } },
+        });
+      }
+    }
+    if (desktopRunning) for (const [id, known] of this.knownDesktop) {
+      if (results.some(session => session.id.toLowerCase() === id.toLowerCase())) continue;
+      const profile = known.historyIdentity?.desktop?.profile;
+      if (profile !== "Claude" && profile !== "Claude-3p") continue;
+      if (profile !== activeProfile) continue;
+      if (!desktopProfiles.has(profile)) desktopProfiles.set(profile, this.desktopSessions.read(profile));
+      const desktop = (await desktopProfiles.get(profile))?.get(id);
+      if (!desktop || known.controlTarget?.kind !== "url" || desktop.url !== known.controlTarget.url) continue;
+      const summary = known.chatPath
+        ? await this.transcriptSummary(known.chatPath, await this.environment.stamp(known.chatPath)) : emptySummary;
+      const newerInput = !summary.completed && summary.activityAt !== undefined
+        && Date.parse(summary.activityAt) > Date.parse(known.updatedAt);
+      const completedAt = summary.completed && summary.lifecycle?.phase === "ready"
+        ? summary.lifecycle.observedAt : undefined;
+      const newerCompletion = completedAt !== undefined && Date.parse(completedAt) > Date.parse(known.updatedAt)
+        && Date.parse(completedAt) <= this.environment.now().valueOf();
+      const recovered: DiscoveredProviderSession = {
+        ...structuredClone(known), title: desktop.title || known.title,
+        section: newerCompletion ? "ready" : "history", lifecycleStatus: "saved", subtitle: "Saved conversation in Claude",
+        presence: { state: "unknown", evidence: "catalog", observedAt: this.environment.now().toISOString() },
+        turnState: newerCompletion || (!newerInput && known.turnState === "ready") ? "ready" : "unknown", claudeLifecycle: undefined,
+        ...(newerInput ? { updatedAt: summary.activityAt!, completionAt: undefined,
+          retainedCompletionIdentity: undefined, completionUnseen: undefined } : {}),
+        ...(newerCompletion ? { updatedAt: completedAt!, completionAt: completedAt,
+          retainedCompletionIdentity: undefined, completionUnseen: undefined } : {}),
+        retainedShortcut: true, ambientEligible: true,
+        ...(known.historyIdentity ? { historyIdentity: { ...known.historyIdentity, current: false } } : {}),
+      };
+      results.push(recovered);
+      this.knownDesktop.set(id, recovered);
     }
     this.hiddenSessionIdsForPublication = new Set([
       ...spares,
@@ -780,6 +900,40 @@ export class ClaudeProvider implements ProviderAdapter {
   }
 
   async resolveForFocus(sessionId: string): Promise<DiscoveredProviderSession | undefined> {
+    const desktop = this.knownDesktop.get(sessionId);
+    const profile = desktop?.historyIdentity?.desktop?.profile;
+    if (desktop?.controlTarget?.kind === "url" && (profile === "Claude" || profile === "Claude-3p")) {
+      // Recheck only the existing exact Desktop destination and current process
+      // ownership. Do not run background-agent inventory or create/attach a worker.
+      const processes = this.environment.processesFresh
+        ? await this.environment.processesFresh() : await this.environment.processes();
+      const applications = processes.filter(process => {
+        const app = applicationTargetForProcess(process.pid, processes);
+        return app?.pid === process.pid && app.bundleIdentifier === "com.anthropic.claudefordesktop";
+      });
+      const application = applications.length === 1 ? applications[0] : undefined;
+      if (!application) return undefined;
+      const binding = this.desktopApplication;
+      const currentToken = application.processStartToken
+        ?? processInstanceToken(application.pid, await this.environment.processStartedAt(application.pid));
+      if (!binding || binding.pid !== application.pid || binding.profile !== profile
+        || binding.processStartToken !== currentToken) return undefined;
+      const current = (await this.desktopSessions.read(profile)).get(sessionId);
+      if (!current || current.url !== desktop.controlTarget.url) return undefined;
+      const byPID = new Map(processes.map(process => [process.pid, process]));
+      for (const file of await this.environment.directory(path.join(this.environment.home, ".claude", "sessions"))) {
+        const match = /^(\d+)\.json$/.exec(file);
+        const process = match ? byPID.get(Number(match[1])) : undefined;
+        if (!process || !isClaudeCommand(process.command, this.environment.home)) continue;
+        const raw = await this.environment.read(path.join(this.environment.home, ".claude", "sessions", file), 256 * 1_024);
+        let metadata: unknown;
+        try { metadata = raw ? JSON.parse(raw) : undefined; } catch { continue; }
+        if (isRecord(metadata) && metadata.sessionId === sessionId && metadata.kind === "interactive"
+          && metadata.parkedJobId === undefined && !string(metadata.entrypoint).startsWith("claude-desktop")
+          && !terminalStatuses.has(string(metadata.status).toLowerCase())) return undefined;
+      }
+      return structuredClone(desktop);
+    }
     const prepared = this.interactiveFocus.get(sessionId);
     let focusReason: FocusFailureReason = "route_not_prepared";
     if (prepared) {

@@ -101,11 +101,15 @@ export type RetainedHistoryOrigin = {
   configHome?: string;
   /** Historical closure is provenance, never current runtime proof. */
   closedAt?: string;
+  desktop?: import("./retained-history.js").RetainedClaudeDesktopOrigin;
 };
 export type RetainedHistoryOriginLookup = (
   provider: RetainedHistoryProvider,
   sessionId: string,
 ) => RetainedHistoryOrigin | undefined;
+export type PreviouslyObservedSessionLookup = (sessionId: string) => {
+  completionIdentity: string; updatedAt: string; completionUnseen: boolean;
+} | undefined;
 
 export type HistoryRepairResult =
   | { state: "accepted" }
@@ -143,6 +147,8 @@ export type DiscoveredProviderSession = {
   canEnterChat: boolean;
   /** Provider-owned interaction class used by ambient attention surfaces. */
   sessionClass?: SessionClass;
+  /** A previously verified original-app shortcut survives absent runtime evidence. */
+  retainedShortcut?: boolean;
   /** Current user-facing presence, independent of lifecycle and resume capability. */
   ambientEligible?: boolean;
   /** Verified frontend/runtime presence, independent of provider lifetime. */
@@ -222,6 +228,7 @@ export type DiscoveredProviderSession = {
     aliases?: string[];
     host?: RetainedHistoryHost;
     configHome?: string;
+    desktop?: import("./retained-history.js").RetainedClaudeDesktopIdentity;
     resume?: RetainedHistoryResumeCapability;
     resumeUnavailableReason?: import("./retained-history.js").RetainedHistoryResumeUnavailableReason;
   };
@@ -382,6 +389,8 @@ export interface ProviderAdapter {
   discoveryAuthority?(): ProviderDiscoveryAuthority;
   /** Supply durable origin facts without restoring any provider control route. */
   setRetainedHistoryOriginLookup?(lookup: RetainedHistoryOriginLookup): void;
+  /** Legacy observation proof is not frontend provenance or current liveness. */
+  setPreviouslyObservedSessionLookup?(lookup: PreviouslyObservedSessionLookup): void;
   /** Resolve one opened conversation without relying on recent-list membership. */
   resolve?(sessionId: string): Promise<DiscoveredProviderSession | undefined>;
   /** Resolve one user focus request with bounded fresh provider identity checks. */
@@ -756,6 +765,11 @@ export class SessionRepository {
     };
     for (const provider of this.providers) {
       provider.setRetainedHistoryOriginLookup?.(retainedOriginLookup);
+      provider.setPreviouslyObservedSessionLookup?.(id => {
+        const completion = this.completionAttention.latest(`${provider.id}:${id}`);
+        return completion ? { completionIdentity: completion.identity, updatedAt: completion.activityAt,
+          completionUnseen: !completion.seen } : undefined;
+      });
       const unsubscribe = provider.subscribeLifecycle?.((session) => {
         if (session.provider === provider.id) this.applyProviderLifecycle(session);
       });
@@ -2068,6 +2082,7 @@ export class SessionRepository {
       && (session.controlTarget?.kind === "terminal" || session.controlTarget?.kind === "herdr_surface"))
       || (session.provider === "claude_code"
       && (session.controlTarget?.kind === "claude_background"
+        || (session.controlTarget?.kind === "url" && session.historyIdentity?.desktop !== undefined)
         || session.controlTarget?.kind === "cmux_surface"
         || session.controlTarget?.kind === "herdr_surface"
         || session.controlTarget?.kind === "terminal")))) {
@@ -3460,7 +3475,9 @@ export class SessionRepository {
         if (failed && this.unavailableFocusBySession.get(session.id) === failed
           && failed.provider === session.provider
           && session.canOpenOwner && session.controlTarget && !session.resolutionUnavailable
-          && session.presence?.state === "open") {
+          && (session.presence?.state === "open" || (session.retainedShortcut === true
+            && session.provider === "claude_code" && session.historyIdentity?.desktop !== undefined
+            && session.controlTarget.kind === "url"))) {
           this.unavailableFocusBySession.delete(session.id);
         }
       }
@@ -5183,6 +5200,7 @@ function normalize(discovered: DiscoveredProviderSession[]): SessionSummary[] {
       ...(session.canRemoveHistory !== undefined ? { canRemoveHistory: session.canRemoveHistory } : {}),
       ...(session.sessionClass ? { sessionClass: session.sessionClass } : {}),
       ...(session.ambientEligible !== undefined ? { ambientEligible: session.ambientEligible } : {}),
+      ...(session.retainedShortcut ? { retainedShortcut: true } : {}),
       ...(session.claudePresence ? { claudePresence: session.claudePresence } : {}),
       ...(session.managedBy ? { managedBy: session.managedBy } : {}),
       ...(session.attentionTier ? { attentionTier: session.attentionTier } : {}),
@@ -5352,10 +5370,13 @@ function retainedHistoryObservation(
     && (session.controlTarget?.kind === "terminal"
       || session.controlTarget?.kind === "herdr_surface"
       || session.controlTarget?.kind === "cmux_surface");
+  const isClaudeDesktopObserved = session.provider === "claude_code" && history?.verified === true
+    && history.desktop !== undefined && session.owner === "Claude" && session.controlTarget?.kind === "url"
+    && session.controlTarget.url === `claude://claude.ai/epitaxy/${history.desktop.localSessionId}`;
   const isPaseoObserved = session.provider === "paseo"
     && session.presence?.state === "open"
     && session.controlTarget?.kind === "url";
-  if (!isClaudeObserved && !isCodexObserved && !isPaseoObserved) return undefined;
+  if (!isClaudeObserved && !isClaudeDesktopObserved && !isCodexObserved && !isPaseoObserved) return undefined;
   const title = sessionDisplayTitle(session.title) || `${providerNames[session.provider]} session`;
   const project = session.project?.trim() || path.basename(session.cwd) || session.cwd;
   const ambientEligible = session.ambientEligible === false
@@ -5375,6 +5396,7 @@ function retainedHistoryObservation(
     project,
     owner: session.owner,
     ...(targetHost ? { host: targetHost } : {}),
+    ...(isClaudeDesktopObserved ? { desktop: history!.desktop } : {}),
     cwd: session.cwd,
     ...(history?.configHome ? { configHome: history.configHome } : {}),
     ...(session.chatPath ? { transcriptPath: session.chatPath } : {}),
@@ -5387,7 +5409,7 @@ function retainedHistoryObservation(
     ...(ambientEligible !== undefined ? { ambientEligible } : {}),
     updatedAt: session.updatedAt,
     observedAt,
-    current: true,
+    current: history?.current !== false,
   };
 }
 

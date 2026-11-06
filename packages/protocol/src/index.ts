@@ -202,6 +202,8 @@ export const sessionSummarySchema = z.object({
   sessionClass: sessionClassSchema.optional(),
   /** Provider-confirmed ambient presence; false keeps resumable rows searchable only. */
   ambientEligible: z.boolean().optional(),
+  /** Previously verified original-app shortcut; never proof of live presence. */
+  retainedShortcut: z.boolean().optional(),
   /** Claude terminal presence, independent of worker activity and resumability. */
   claudePresence: z.enum([
     "interactive", "conversation", "overview", "not_displayed", "unrecognized_title",

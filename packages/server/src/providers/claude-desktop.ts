@@ -5,7 +5,7 @@ import { isRecord } from "./shared.js";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sessionFile = /^local_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/;
 
-type DesktopSession = { cliSessionId: string; title?: string; url: string };
+type DesktopSession = { cliSessionId: string; localSessionId: string; title?: string; cwd?: string; url: string };
 
 /** Desktop owns the UI session ID and title; neither can be inferred from a worker PID. */
 export class ClaudeDesktopSessions {
@@ -62,6 +62,9 @@ export class ClaudeDesktopSessions {
         && (value.isArchived === undefined || value.isArchived === false)) {
         session = {
           cliSessionId: value.cliSessionId,
+          localSessionId: expectedId,
+          ...(typeof value.cwd === "string" && value.cwd.length <= 4096 && path.isAbsolute(value.cwd)
+            && !value.cwd.includes("\0") ? { cwd: value.cwd } : {}),
           ...(typeof value.title === "string" && value.title.trim()
             ? { title: value.title.trim().slice(0, 256) } : {}),
           // This is Desktop's existing-conversation route. code/continue is unavailable

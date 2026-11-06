@@ -203,6 +203,9 @@ function hasUnopenedCompletion(session: MenuSession): boolean {
 }
 
 function isAmbientSession(session: SessionSnapshot["sessions"][number]): boolean {
+  if (session.retainedShortcut === true && session.ambientEligible === true
+    && session.sessionClass === "interactive" && !session.managedBy
+    && session.sessionState?.conversation !== "archived") return true;
   // An existing safe Open route can carry completion attention without
   // claiming that a Saved/unloaded conversation has a live runtime.
   if (hasUnopenedCompletion(session) && session.sessionClass !== "automation" && !session.managedBy

@@ -154,6 +154,19 @@ completion retains green flashing attention without becoming Current. Rows with
 only Chat, explanations, or unavailable routes stay hidden from normal navigator
 results and native pills. Ghostty overview exclusions remain authoritative.
 
+Previously verified Claude Desktop conversations keep their exact, profile-qualified
+Open action when a worker exits. The existing Desktop catalog and the current app
+instance/profile must still match; retained identity alone is not navigation
+authority. These entries remain Saved and use gray recent-shortcut treatment,
+unless a verified unopened completion retains its green attention. Worker absence
+does not establish that a turn completed or that a conversation is Current.
+On upgrade from versions that did not retain Desktop identity, recovery is limited
+to IDs already observed by Agent Visor with an unambiguous current Desktop catalog
+match and no recorded terminal origin. The entire saved catalog is not imported.
+Live CLI ownership, removed/archived entries, profile changes and ambiguous app or
+conversation identities block Desktop recovery. A click rechecks the exact catalog
+destination and prepared app instance; failure does not acknowledge a completion.
+
 Retained CLI provenance is not current ownership. Background reconciliation can
 restore an unloaded Desktop Open route after recorded terminal closure only
 with an authoritative relevant CLI inventory, the same verified Desktop process

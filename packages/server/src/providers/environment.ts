@@ -56,6 +56,8 @@ export interface ProviderEnvironment {
   processProvenance?(pid: number, expected: "claude_code" | "codex_cli", processStartToken?: string): ReturnType<ProcessProvenanceReader["read"]>;
   cwd(pid: number): Promise<string | undefined>;
   processStartedAt(pid: number): Promise<Date | undefined>;
+  /** Read-only proof of the Desktop process's active Electron data profile. */
+  claudeDesktopProfile?(pid: number): Promise<"Claude" | "Claude-3p" | undefined>;
   codexDesktopCommand?(pid: number): Promise<string | undefined>;
   /** Exact writable rollouts owned by this Desktop runtime, observed without navigation. */
   codexDesktopRollouts?(pid: number, home: string, processes: ProcessRecord[]): Promise<string[]>;
@@ -437,6 +439,18 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
       { deadlineMs: 1_000, maxOutputBytes: 64 * 1_024 },
     ));
     return result.status === "success" ? result.stdout : undefined;
+  }
+
+  async claudeDesktopProfile(pid: number): Promise<"Claude" | "Claude-3p" | undefined> {
+    const result = await machineWork.run(() => runProcess("/usr/sbin/lsof", ["-a", "-p", String(pid), "-Fn"],
+      { deadlineMs: 1_000, maxOutputBytes: 256 * 1_024 }));
+    if (result.status !== "success") return undefined;
+    const matches = (["Claude", "Claude-3p"] as const).filter(profile => {
+      const root = path.join(this.home, "Library", "Application Support", profile) + path.sep;
+      return result.stdout.split("\n").some(line => line.startsWith(`n${root}`)
+        && /^(?:Local Storage|Session Storage|IndexedDB|WebStorage)\//.test(line.slice(root.length + 1)));
+    });
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   codexDesktopRollouts(pid: number, home: string, processes: ProcessRecord[]): Promise<string[]> {

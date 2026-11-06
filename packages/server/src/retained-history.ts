@@ -25,6 +25,11 @@ export type RetainedHistoryHost = "Ghostty" | "cmux" | "Herdr" | "iTerm2" | "Ter
 export type RetainedHistoryRemovalReason = "agent_visor" | "provider_archived";
 export type RetainedHistoryRemovalResult = "removed" | "not_found" | "storage_unavailable";
 export type RetainedHistoryRepairResult = "updated" | "not_found" | "storage_unavailable" | "conflict";
+export type RetainedClaudeDesktopIdentity = { profile: "Claude" | "Claude-3p"; localSessionId: string };
+export type RetainedClaudeDesktopOrigin = RetainedClaudeDesktopIdentity & {
+  cwd: string; updatedAt: string; transcriptPath?: string;
+  completionIdentity?: string; completionUnseen?: boolean;
+};
 export type RetainedHistoryResumeUnavailableReason =
   | "missing_provenance"
   | "unsupported_profile"
@@ -81,6 +86,8 @@ export type RetainedHistoryObservation = {
   aliases?: string[];
   /** Verified native Claude identity associated with a Paseo agent. */
   nativeSessionAlias?: string;
+  /** Exact existing Desktop conversation; never a command or a resumable worker. */
+  desktop?: RetainedClaudeDesktopIdentity;
   title?: string;
   subtitle?: string;
   sourceProfile?: string;
@@ -450,6 +457,7 @@ export class RetainedHistoryStore {
     host?: RetainedHistoryHost;
     configHome?: string;
     closedAt?: string;
+    desktop?: RetainedClaudeDesktopOrigin;
   } | undefined {
     const record = this.getForProvider(provider, id);
     if (record) return originFromRecord(record);
@@ -650,6 +658,12 @@ function normalizeObservation(value: RetainedHistoryObservation): NormalizedHist
   const ambientEligible = value.ambientEligible === undefined
     ? undefined : value.ambientEligible;
   if (value.ambientEligible !== undefined && typeof ambientEligible !== "boolean") return undefined;
+  const desktop = isRecord(value.desktop) && value.provider === "claude_code" && owner === "Claude" && !host
+    && (value.desktop.profile === "Claude" || value.desktop.profile === "Claude-3p")
+    && typeof value.desktop.localSessionId === "string"
+    && /^local_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value.desktop.localSessionId)
+    ? { profile: value.desktop.profile, localSessionId: value.desktop.localSessionId } as RetainedClaudeDesktopIdentity : undefined;
+  if (value.desktop !== undefined && !desktop) return undefined;
   return {
     id,
     provider: value.provider,
@@ -670,6 +684,7 @@ function normalizeObservation(value: RetainedHistoryObservation): NormalizedHist
     ...(completionIdentity ? { completionIdentity } : {}),
     ...(completionUnseen !== undefined ? { completionUnseen } : {}),
     ...(ambientEligible !== undefined ? { ambientEligible } : {}),
+    ...(desktop ? { desktop } : {}),
     updatedAt,
     observedAt,
   };
@@ -721,6 +736,7 @@ function originFromRecord(record: RetainedHistoryRecord): {
   host?: RetainedHistoryHost;
   configHome?: string;
   closedAt?: string;
+  desktop?: RetainedClaudeDesktopOrigin;
 } {
   return {
     provider: record.provider,
@@ -731,6 +747,12 @@ function originFromRecord(record: RetainedHistoryRecord): {
     ...(record.host ? { host: record.host } : {}),
     ...(record.configHome ? { configHome: record.configHome } : {}),
     ...(record.closedAt ? { closedAt: record.closedAt } : {}),
+    ...(record.desktop ? { desktop: {
+      ...record.desktop, cwd: record.cwd, updatedAt: record.updatedAt,
+      ...(record.transcriptPath ? { transcriptPath: record.transcriptPath } : {}),
+      ...(record.completionIdentity ? { completionIdentity: record.completionIdentity } : {}),
+      ...(record.completionUnseen !== undefined ? { completionUnseen: record.completionUnseen } : {}),
+    } } : {}),
   };
 }
 

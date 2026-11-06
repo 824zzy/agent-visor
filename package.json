@@ -1,6 +1,6 @@
 {
   "name": "agent-visor",
-  "version": "2.9.3",
+  "version": "2.9.4",
   "private": true,
   "packageManager": "npm@11.6.2",
   "workspaces": [

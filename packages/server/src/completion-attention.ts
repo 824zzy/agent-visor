@@ -34,6 +34,11 @@ export class CompletionAttention {
       ? entry : undefined;
   }
 
+  latest(key: string): Completion | undefined {
+    const entry = this.entries.get(key);
+    return entry ? this.get(key, entry.identity) : undefined;
+  }
+
   observe(key: string, identity: string, activityAt: string): void {
     if (!this.get(key, identity)) this.entries.set(key, { identity, activityAt, seen: false });
   }
