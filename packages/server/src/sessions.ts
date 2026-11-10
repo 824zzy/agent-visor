@@ -4417,6 +4417,10 @@ function applyHooks(
     const phase = hookPhase(hook);
     const existing = sessions.find((session) => session.id === hook.sessionId);
     if (existing) {
+      // An idle Desktop launch reports a loaded conversation. Its receipt
+      // time cannot replace the last turn's activity or completion identity.
+      if (hook.provider === "claude_code" && hook.event === "SessionStart"
+        && phase.section === "ready" && existing.historyIdentity?.desktop) continue;
       // A receipt-only hook has no turn identity. It cannot settle a newer
       // validated busy file or reopen a completed turn with old tool progress.
       if (existing.claudeRevision && existing.claudeLifecycle) {

@@ -55,7 +55,8 @@ class DesktopEnvironment implements ProviderEnvironment {
   }
   async read(file: string): Promise<string | undefined> { return this.files.get(file); }
   async readHeadTail(file: string): Promise<{ head: string; tail: string } | undefined> {
-    return file === transcript ? { head: this.body, tail: this.body } : undefined;
+    const body = file === transcript ? this.body : this.files.get(file);
+    return body === undefined ? undefined : { head: body, tail: body };
   }
   async sqlite(): Promise<unknown[]> { return []; }
   async scanLinePrefixes(): Promise<number> { return 0; }
@@ -90,6 +91,70 @@ describe("Claude Desktop worker recovery", () => {
     expect(menuPresentation(source.current(), [], environment.clock.valueOf()).pills).toMatchObject([{
       id, phase: "history", owner: "Claude",
     }]);
+  });
+
+  it("keeps an old reviewed pill gray and in order when Claude Desktop reopens it", async () => {
+    const { environment, repository } = fixture();
+    const newerId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const newerLocal = "local_dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    environment.processRows.push({ ...environment.processRows[0], pid: 43 });
+    environment.directories.set(`${home}/.claude/sessions`, ["42.json", "43.json"]);
+    environment.files.set(`${home}/.claude/sessions/43.json`, JSON.stringify({
+      sessionId: newerId, cwd, kind: "interactive", entrypoint: "claude-desktop-3p", status: "idle",
+    }));
+    environment.directories.set(directory, [`${localId}.json`, `${newerLocal}.json`]);
+    environment.files.set(`${directory}/${newerLocal}.json`, JSON.stringify({
+      sessionId: newerLocal, cliSessionId: newerId, title: "Newer Desktop conversation", isArchived: false,
+    }));
+    environment.files.set(`${home}/.claude/projects/-fixture-project/${newerId}.jsonl`,
+      environment.body.replace("17:59:00Z", "17:59:30Z"));
+    const source = repository();
+    await source.refresh();
+    source.acknowledgeReady(id);
+    source.acknowledgeReady(newerId);
+
+    environment.clock = new Date("2026-11-09T18:00:00Z");
+    const worker = environment.processRows.shift()!;
+    await source.refresh();
+    const pills = () => menuPresentation(source.current(), [], environment.clock.valueOf()).pills;
+    expect(pills()).toMatchObject([{ id: newerId, inactive: true }, { id, phase: "history" }]);
+
+    environment.processRows.push(worker);
+    await source.refresh();
+    source.applyHook({ provider: "claude_code", sessionId: id, cwd, event: "SessionStart", status: "idle",
+      receivedAt: environment.clock.toISOString() });
+
+    expect(pills()).toMatchObject([{ id: newerId, inactive: true }, { id, inactive: true, phase: "ready" }]);
+    expect(pills()[1].completionUnseen).not.toBe(true);
+    expect(source.current().sessions.find(session => session.id === id)).toMatchObject({
+      updatedAt: "2026-11-05T17:59:00.000Z", presence: { state: "open" }, canOpenOwner: true,
+    });
+  });
+
+  it("keeps a genuine unopened completion on reopen until Agent Visor opens it", async () => {
+    const { environment, repository } = fixture();
+    const source = repository();
+    await source.refresh();
+    const worker = environment.processRows.shift()!;
+    environment.clock = new Date("2026-11-09T18:00:00Z");
+    await source.refresh();
+    const pill = () => menuPresentation(source.current(), [], environment.clock.valueOf()).pills[0];
+    expect(pill()).toMatchObject({ id, completionUnseen: true, attentionTier: "ready" });
+
+    environment.processRows.push(worker);
+    await source.refresh();
+    source.applyHook({ provider: "claude_code", sessionId: id, cwd, event: "SessionStart", status: "idle",
+      receivedAt: environment.clock.toISOString() });
+    expect(pill()).toMatchObject({ id, completionUnseen: true, attentionTier: "ready",
+      inspector: { activityAt: "2026-11-05T17:59:00.000Z" } });
+
+    const urls: string[] = [];
+    source.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined,
+      async url => { urls.push(url); }));
+    expect(await source.focusSession(id)).toBeUndefined();
+    expect(urls).toEqual([`claude://claude.ai/epitaxy/${localId}`]);
+    expect(pill()).toMatchObject({ id, phase: "ready", inactive: true, attentionTier: "history" });
+    expect(pill().completionUnseen).not.toBe(true);
   });
 
   it("restores the exact known Desktop shortcut after both Desktop and Agent Visor restart", async () => {
