@@ -33,6 +33,7 @@ import {
   type ClaudeAgentInventoryResult,
   type ClaudeAgentInventoryRow,
 } from "./claude-agent-inventory.js";
+import { cursorClaudeTab } from "./cursor-claude-tab.js";
 import { ClaudeDesktopSessions } from "./claude-desktop.js";
 import { resolveClaudePresence, type ClaudePresenceReport } from "./claude-presence.js";
 import { ClaudeResumeAdapter } from "./claude-resume.js";
@@ -391,6 +392,9 @@ export class ClaudeProvider implements ProviderAdapter {
         : terminalTarget
         ? { kind: "terminal" as const, target: terminalTarget }
         : desktopSession ? { kind: "url" as const, url: desktopSession.url }
+        : !process.tty && entrypoint === "claude-vscode"
+          && applicationTarget?.bundleIdentifier === "com.todesktop.230313mzl4w4u92"
+          ? { kind: "cursor_claude_tab" as const, pid: applicationTarget.pid, workerPID: pid, processStartToken }
         : applicationTarget ? { kind: "application" as const, target: applicationTarget } : undefined;
       const resumeEvidence = kind === "interactive" && terminalTarget?.application === "Ghostty"
         ? await claudeResumeEvidence(
@@ -729,7 +733,7 @@ export class ClaudeProvider implements ProviderAdapter {
     this.interactiveFocus = new Map(results.flatMap(session => {
       const metadataPath = interactiveMetadata.get(session.id);
       const target = session.controlTarget;
-      return metadataPath && (target?.kind === "herdr_surface"
+      return metadataPath && (target?.kind === "cursor_claude_tab" || target?.kind === "herdr_surface"
         || (target?.kind === "terminal" && target.target.application === "Ghostty"))
         ? [[session.id, { session: structuredClone(session), metadataPath }]] : [];
     }));
@@ -935,6 +939,19 @@ export class ClaudeProvider implements ProviderAdapter {
       return structuredClone(desktop);
     }
     const prepared = this.interactiveFocus.get(sessionId);
+    const cursor = prepared?.session.controlTarget;
+    if (prepared && cursor?.kind === "cursor_claude_tab") {
+      const raw = await this.environment.read(prepared.metadataPath, 256 * 1024);
+      let metadata: unknown;
+      try { metadata = raw ? JSON.parse(raw) : undefined; } catch { return undefined; }
+      const session = prepared.session;
+      if (!isRecord(metadata) || metadata.sessionId !== sessionId || metadata.cwd !== session.cwd
+        || metadata.entrypoint !== "claude-vscode" || metadata.kind !== "interactive"
+        || metadata.spare === true || metadata.parkedJobId !== undefined
+        || terminalStatuses.has(string(metadata.status).toLowerCase())) return undefined;
+      const tab = fullSessionID(sessionId) ? await cursorClaudeTab(this.environment, session.cwd, sessionId) : undefined;
+      return { ...structuredClone(session), controlTarget: { ...cursor, ...(tab ? { tab } : {}) } };
+    }
     let focusReason: FocusFailureReason = "route_not_prepared";
     if (prepared) {
       try {

@@ -427,6 +427,10 @@ private func response(
             return application.activate()
                 ? .accepted(id: id)
                 : .error(id: id, code: .failed, message: "The requested application could not be focused.")
+        case .focusCursorClaudeTab(let id, let target):
+            return NativeCursorClaudeTabController.focus(target)
+                ? .accepted(id: id)
+                : .error(id: id, code: .failed, message: "Agent Visor couldn’t verify selection of this Claude Code tab in Cursor. Select it directly in Cursor.")
         case .openCodexThread(let id, let target):
             let result = DispatchQueue.main.sync {
                 MainActor.assumeIsolated { NativeCodexThreadController.open(target) }

@@ -349,6 +349,33 @@ public struct NativeHelperFocusTarget: Codable, Equatable {
     }
 }
 
+public struct NativeHelperCursorClaudeTabTarget: Codable, Equatable {
+    public let pid: Int32
+    public let workerPID: Int32
+    public let processStartToken: String
+    public let sessionId: String
+    public let cwd: String
+    public let workspace: String
+    public let group: Int
+    public let index: Int
+    public let count: Int
+    public let title: String
+    public let windowFrame: NativeHelperRectangle?
+
+    public var isValid: Bool {
+        pid > 0 && workerPID > 0 && pid != workerPID
+            && !processStartToken.isEmpty && processStartToken.count <= 128
+            && UUID(uuidString: sessionId) != nil
+            && cwd.hasPrefix("/") && cwd.utf16.count <= 4_096 && !cwd.contains("\0")
+            && workspace.hasPrefix("/") && workspace != "/" && workspace.utf16.count <= 4_096
+            && !workspace.contains("\0") && (cwd == workspace || cwd.hasPrefix(workspace + "/"))
+            && (1...32).contains(group) && (1...128).contains(count) && index >= 0 && index < count
+            && (windowFrame.map { $0.x.isFinite && $0.y.isFinite && $0.width.isFinite && $0.height.isFinite
+                && $0.width > 0 && $0.height > 0 } ?? true)
+            && !title.isEmpty && title.utf16.count <= 512 && !title.contains("\0")
+    }
+}
+
 public struct NativeHelperCodexThreadTarget: Codable, Equatable {
     public let pid: Int32
     public let home: String
@@ -650,6 +677,7 @@ public enum NativeHelperRequest: Equatable {
         menuBarIconEnabled: Bool? = nil
     )
     case focus(id: String, target: NativeHelperFocusTarget)
+    case focusCursorClaudeTab(id: String, target: NativeHelperCursorClaudeTabTarget)
     case openCodexThread(id: String, target: NativeHelperCodexThreadTarget)
     case openClaudeAttach(id: String, target: NativeHelperClaudeAttachTarget)
     case openGhosttyResume(id: String, target: NativeHelperGhosttyResumeTarget)
@@ -677,7 +705,7 @@ public enum NativeHelperRequest: Equatable {
              .reconcilePiRestoration(let id, _), .requestAccessibility(let id),
              .openAccessibilitySettings(let id),
              .presentPills(let id, _, _, _, _, _, _, _, _, _), .focus(let id, _),
-             .openCodexThread(let id, _), .openClaudeAttach(let id, _),
+             .focusCursorClaudeTab(let id, _), .openCodexThread(let id, _), .openClaudeAttach(let id, _),
              .openGhosttyResume(let id, _),
              .readProcessProvenance(let id, _),
              .focusTerminal(let id, _, _), .sendTerminal(let id, _, _, _),
@@ -695,7 +723,7 @@ public enum NativeHelperRequest: Equatable {
 
         let requiredKeys: Set<String> = [
             "present_pills", "reconcile_notifications", "reconcile_pi_restoration",
-                "focus", "open_codex_thread", "open_claude_attach", "open_ghostty_resume", "read_process_provenance", "focus_terminal", "send_terminal",
+                "focus", "focus_cursor_claude_tab", "open_codex_thread", "open_claude_attach", "open_ghostty_resume", "read_process_provenance", "focus_terminal", "send_terminal",
                 "cancel_terminal", "cycle_permission_mode", "focus_ghostty_terminal",
                 "resolve_ghostty_binding", "focus_ghostty_binding", "prepare_terminal", "prepare_ghostty_binding",
         ].contains(method) || (method == "ghostty_terminal_views" && object["params"] != nil)
@@ -860,6 +888,11 @@ public enum NativeHelperRequest: Equatable {
                 throw NativeHelperWireError.invalidRequest
             }
             return .focus(id: wire.id, target: target)
+        case "focus_cursor_claude_tab":
+            guard let target = wire.params?.cursorClaudeTabTarget, target.isValid else {
+                throw NativeHelperWireError.invalidRequest
+            }
+            return .focusCursorClaudeTab(id: wire.id, target: target)
         case "open_codex_thread":
             guard let params = wire.params,
                   Set(params.keys) == ["target"],
@@ -1293,6 +1326,19 @@ private func hasStrictNestedFields(method: String, object: [String: Any]) -> Boo
         let keys = Set(target.keys)
         return keys == ["pid", "bundleIdentifier"]
             || keys == ["pid", "bundleIdentifier", "windowId"]
+    case "focus_cursor_claude_tab":
+        guard let params = object["params"] as? [String: Any],
+              Set(params.keys) == ["target"],
+              let target = params["target"] as? [String: Any] else { return false }
+        let required: Set<String> = [
+            "pid", "workerPID", "processStartToken", "sessionId", "cwd", "workspace", "group", "index", "count", "title",
+        ]
+        let keys = Set(target.keys)
+        if keys == required { return true }
+        guard keys == required.union(["windowFrame"]), let frame = target["windowFrame"] as? [String: Any] else {
+            return false
+        }
+        return Set(frame.keys) == ["x", "y", "width", "height"]
     case "open_codex_thread":
         guard let params = object["params"] as? [String: Any],
               Set(params.keys) == ["target"],
@@ -1389,6 +1435,7 @@ private struct WireParameters: Decodable {
     let menuBarIconEnabled: Bool?
     let customHotkeyCombo: String?
     let target: NativeHelperFocusTarget?
+    let cursorClaudeTabTarget: NativeHelperCursorClaudeTabTarget?
     let codexThreadTarget: NativeHelperCodexThreadTarget?
     let claudeAttachTarget: NativeHelperClaudeAttachTarget?
     let ghosttyResumeTarget: NativeHelperGhosttyResumeTarget?
@@ -1460,6 +1507,9 @@ private struct WireParameters: Decodable {
         menuBarIconEnabled = container.contains(.init("menuBarIconEnabled"))
             ? try container.decode(Bool.self, forKey: .init("menuBarIconEnabled")) : nil
         target = try? container.decodeIfPresent(NativeHelperFocusTarget.self, forKey: .init("target"))
+        cursorClaudeTabTarget = try? container.decodeIfPresent(
+            NativeHelperCursorClaudeTabTarget.self, forKey: .init("target")
+        )
         codexThreadTarget = try? container.decodeIfPresent(
             NativeHelperCodexThreadTarget.self, forKey: .init("target")
         )

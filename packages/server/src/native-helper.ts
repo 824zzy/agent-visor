@@ -12,6 +12,7 @@ import {
   nativeHelperResponseSchema,
   type AppSettings,
   type NativeHelperFocusTarget,
+  type NativeHelperCursorClaudeTabTarget,
   type NativeHelperCodexThreadTarget,
   type NativeHelperClaudeAttachTarget,
   type NativeHelperGhosttyResumeDispatch,
@@ -66,6 +67,7 @@ export interface NativeHelperAdapter {
     menuBarIconEnabled?: AppSettings["menuBarIconEnabled"],
   ): Promise<void>;
   focus(target: NativeHelperFocusTarget): Promise<void>;
+  focusCursorClaudeTab?(target: NativeHelperCursorClaudeTabTarget): Promise<void>;
   openCodexThread(target: NativeHelperCodexThreadTarget): Promise<void>;
   /** Attach to a Claude background job in a new window of the running terminal. */
   openClaudeAttach(target: NativeHelperClaudeAttachTarget): Promise<void>;
@@ -531,6 +533,10 @@ export class NativeHelperProcess implements NativeHelperAdapter {
 
   async focus(target: NativeHelperFocusTarget): Promise<void> {
     await this.accepted("focus", { target });
+  }
+
+  async focusCursorClaudeTab(target: NativeHelperCursorClaudeTabTarget): Promise<void> {
+    await this.accepted("focus_cursor_claude_tab", { target });
   }
 
   async prepareTerminal(target: NativeHelperTerminalTarget, conversationOnly = true): Promise<void> {

@@ -394,6 +394,80 @@ describe("Herdr hosted conversations", () => {
   });
 });
 
+describe("Claude Code extension in Cursor", () => {
+  it("selects the existing Claude tab in its Cursor workspace before clearing attention", async () => {
+    const environment = new FixtureEnvironment();
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const worker = `${home}/.claude/sessions/42.json`;
+    const transcript = `${home}/.claude/projects/-Users-me-Codes-agent-visor/${id}.jsonl`;
+    const storage = `${home}/Library/Application Support/Cursor/User/workspaceStorage`;
+    environment.processRows = [
+      { pid: 42, parentPID: 7, command: `${home}/.cursor/extensions/anthropic.claude-code/resources/native-binary/claude`, arguments: "claude" },
+      { pid: 7, parentPID: 1, command: "/Applications/Cursor.app/Contents/MacOS/Cursor", arguments: "Cursor" },
+    ];
+    environment.starts.set(42, new Date("2026-08-22T07:55:00Z"));
+    environment.directories.set(`${home}/.claude/sessions`, ["42.json"]);
+    environment.files.set(worker, JSON.stringify({
+      sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status: "idle", startedAt: +environment.starts.get(42)!,
+    }));
+    const tail = [
+      { type: "custom-title", customTitle: "codes-cleanup" },
+      { type: "assistant", timestamp: "2026-08-22T07:59:00Z", message: { stop_reason: "end_turn" } },
+    ].map(record => JSON.stringify(record)).join("\n");
+    environment.headTails.set(transcript, { head: "", tail });
+    environment.stamps.set(transcript, { modifiedAt: now, size: tail.length });
+    environment.stamps.set(worker, { modifiedAt: now, size: 100 });
+    environment.directories.set(storage, ["parent", "codes"]);
+    environment.files.set(`${storage}/parent/workspace.json`, JSON.stringify({ folder: `file://${home}/Codes` }));
+    const sqlite = environment.sqlite.bind(environment);
+    vi.spyOn(environment, "sqlite").mockImplementation(async file => {
+      if (file === `${storage}/parent/state.vscdb`) throw new Error("Unavailable parent workspace database");
+      return sqlite(file);
+    });
+    environment.files.set(`${storage}/codes/workspace.json`, JSON.stringify({ folder: `file://${cwd}` }));
+    const tab = (title: string, sessionID?: string) => ({ id: "workbench.editors.webviewInput",
+      value: JSON.stringify({ title, providedId: "claudeVSCodePanel", extensionId: "Anthropic.claude-code",
+        state: JSON.stringify(sessionID ? { sessionID } : {}) }) });
+    environment.sqliteRows.set(`${storage}/codes/state.vscdb`, [{ key: "memento/workbench.parts.editor",
+      value: JSON.stringify({ "editorpart.state": { serializedGrid: { root: { type: "branch", data: [
+        { type: "leaf", data: { editors: [{ id: "workbench.editors.files.fileEditorInput" }] } },
+        { type: "leaf", data: { editors: [tab("codes-cleanup", id), tab("Claude Code")] } },
+      ] } } } }) }]);
+
+    const helper = new class extends FakeNativeHelper {
+      selected = "Untitled";
+      verified = false;
+      async focusCursorClaudeTab(target: unknown) {
+        expect(target).toMatchObject({ pid: 7, workerPID: 42, sessionId: id, workspace: cwd,
+          group: 2, index: 0, count: 2, title: "codes-cleanup" });
+        if (!this.verified) throw new Error("Cursor did not confirm the selected Claude Code tab.");
+        this.selected = "codes-cleanup";
+      }
+    }();
+    const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+    repository.setControls(new NativeSessionControls(helper));
+    const click = (dispatch: (value: unknown) => void) =>
+      activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: id }, repository, dispatch);
+    const unread = () => menuPresentation(repository.current(), [], +now).pills.find(p => p.id === id)?.completionUnseen === true;
+    try {
+      await repository.refresh();
+      expect(unread()).toBe(true);
+      const rejected = vi.fn();
+      await click(rejected);
+      expect(helper.selected).toBe("Untitled");
+      expect(unread()).toBe(true);
+      expect(rejected).toHaveBeenCalledWith(expect.objectContaining({ action: "session_focus_failed" }));
+      helper.verified = true;
+      await click(vi.fn());
+      expect(helper.selected).toBe("codes-cleanup");
+      expect(unread()).toBe(false);
+      expect(helper.focusRequests).toEqual([]);
+    } finally {
+      await repository.close();
+    }
+  });
+});
+
 describe("Claude Desktop turn reconciliation", () => {
   const user = (timestamp: string) => ({ type: "user", timestamp, message: { role: "user", content: "A prompt" } });
   const done = (timestamp: string) => ({

@@ -258,6 +258,15 @@ export class NativeSessionControls implements SessionControls {
       }
       if (control.kind === "url") await this.openURL(control.url);
       else if (control.kind === "cursor_workspace") await this.openCursor(control.cwd);
+      else if (control.kind === "cursor_claude_tab") {
+        if (!control.tab || !control.processStartToken || !this.helper.focusCursorClaudeTab) {
+          throw new Error("Agent Visor couldn’t verify this Claude Code tab in Cursor. Select it directly in Cursor.");
+        }
+        await this.helper.focusCursorClaudeTab({ ...control.tab, pid: control.pid,
+          workerPID: control.workerPID, processStartToken: control.processStartToken,
+          cwd: session.cwd, sessionId: session.id });
+        if (serial !== this.focusSerial) return "superseded" as const;
+      }
       else if (control.kind === "codex_thread") await this.helper.openCodexThread(control.target);
       else if (control.kind === "claude_background") {
         const { attached: _attached, displayed, ...target } = control.target;

@@ -1142,6 +1142,20 @@ export const nativeHelperFocusTargetSchema = z.object({
   windowId: z.number().int().nonnegative().max(4_294_967_295).optional(),
 }).strict();
 
+export const nativeHelperCursorClaudeTabTargetSchema = z.object({
+  pid: z.number().int().positive().max(2_147_483_647),
+  workerPID: z.number().int().positive().max(2_147_483_647),
+  processStartToken: z.string().min(1).max(128),
+  sessionId: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i),
+  cwd: z.string().startsWith("/").max(4_096),
+  workspace: z.string().startsWith("/").max(4_096),
+  group: z.number().int().min(1).max(32),
+  index: z.number().int().min(0).max(127),
+  count: z.number().int().min(1).max(128),
+  title: z.string().min(1).max(512),
+  windowFrame: rectangleSchema.optional(),
+}).strict();
+
 export const nativeHelperCodexThreadTargetSchema = z.object({
   pid: z.number().int().positive().max(2_147_483_647),
   home: z.string().startsWith("/").max(1_024),
@@ -1385,6 +1399,11 @@ export const nativeHelperRequestSchema = z.discriminatedUnion("method", [
   }).strict(),
   z.object({
     ...helperEnvelope,
+    method: z.literal("focus_cursor_claude_tab"),
+    params: z.object({ target: nativeHelperCursorClaudeTabTargetSchema }).strict(),
+  }).strict(),
+  z.object({
+    ...helperEnvelope,
     method: z.literal("open_codex_thread"),
     params: z.object({ target: nativeHelperCodexThreadTargetSchema }).strict(),
   }).strict(),
@@ -1580,6 +1599,7 @@ export type ChatVisibility = z.infer<typeof chatVisibilitySchema>;
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 export type DaemonError = z.infer<typeof daemonErrorSchema>;
 export type HookEvent = z.infer<typeof hookEventSchema>;
+export type NativeHelperCursorClaudeTabTarget = z.infer<typeof nativeHelperCursorClaudeTabTargetSchema>;
 export type NativeHelperFocusTarget = z.infer<typeof nativeHelperFocusTargetSchema>;
 export type NativeHelperCodexThreadTarget = z.infer<typeof nativeHelperCodexThreadTargetSchema>;
 export type NativeHelperClaudeAttachTarget = z.infer<typeof nativeHelperClaudeAttachTargetSchema>;

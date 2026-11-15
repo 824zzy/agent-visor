@@ -123,6 +123,8 @@ export type SessionControlTarget =
   | { kind: "terminal"; target: NativeHelperTerminalTarget }
   | { kind: "codex_thread"; target: NativeHelperCodexThreadTarget }
   | { kind: "cursor_workspace"; cwd: string }
+  | { kind: "cursor_claude_tab"; pid: number; workerPID: number; processStartToken?: string;
+      tab?: import("./providers/cursor-claude-tab.js").CursorClaudeTab }
   | { kind: "claude_background"; target: {
     jobId: string; cwd: string; executable: string;
     application: "Ghostty" | "iTerm2" | "Terminal";
@@ -2081,7 +2083,7 @@ export class SessionRepository {
     if (!this.controls.revalidatesFocus?.(session) && (session.provider === "paseo" || (session.provider === "codex"
       && (session.controlTarget?.kind === "terminal" || session.controlTarget?.kind === "herdr_surface"))
       || (session.provider === "claude_code"
-      && (session.controlTarget?.kind === "claude_background"
+      && (session.controlTarget?.kind === "cursor_claude_tab" || session.controlTarget?.kind === "claude_background"
         || (session.controlTarget?.kind === "url" && session.historyIdentity?.desktop !== undefined)
         || session.controlTarget?.kind === "cmux_surface"
         || session.controlTarget?.kind === "herdr_surface"
