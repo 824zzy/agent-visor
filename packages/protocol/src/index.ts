@@ -1519,6 +1519,14 @@ export const nativeHelperFocusFailureReasonSchema = z.enum([
   "invalid_target", "process_missing", "process_terminated", "bundle_mismatch",
   "profile_unavailable", "executable_mismatch", "profile_ambiguous", "profile_mismatch",
   "deep_link_rejected", "activation_failed", "pre_creation_failed", "native_creation_uncertain", "surface_unavailable",
+  "cursor_accessibility_unavailable", "cursor_tab_binding_unavailable", "cursor_target_changed",
+  "cursor_worker_changed", "cursor_window_binding_changed", "cursor_window_focus_lost",
+  "cursor_tab_handle_changed", "cursor_selected_session_changed",
+  "cursor_tab_hit_unavailable", "cursor_selection_unconfirmed", "cursor_input_focus_unconfirmed",
+  "cursor_window_missing", "cursor_workspace_title_mismatch", "cursor_workspace_document_mismatch", "cursor_window_ambiguous",
+  "cursor_tab_scan_deadline", "cursor_tab_scan_budget", "cursor_tab_group_missing", "cursor_tab_group_ambiguous",
+  "cursor_tab_children_invalid", "cursor_tab_title_missing", "cursor_tab_title_ambiguous",
+  "cursor_tab_count_mismatch", "cursor_tab_index_mismatch",
 ]);
 
 const nativeHelperResponseEnvelopeSchema = z.discriminatedUnion("ok", [
