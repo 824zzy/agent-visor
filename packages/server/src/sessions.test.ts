@@ -3004,6 +3004,82 @@ describe("SessionRepository", () => {
     expect(after).toEqual(working);
   });
 
+  it("ignores a Claude StopFailure from background work after the turn ended", () => {
+    const repository = new SessionRepository([]);
+    const hook = {
+      sessionId: "claude-cli",
+      cwd: "/Users/me/Codes",
+      provider: "claude_code" as const,
+      pid: 63462,
+      tty: "/dev/ttys001",
+    };
+    const ready = repository.applyHook({
+      ...hook, event: "Stop", status: "waiting_for_input", receivedAt: "2026-11-18T16:46:30.000Z",
+    });
+    expect(ready.sessions[0]).toMatchObject({ section: "ready" });
+
+    // An idle compaction failed when the Mac woke from sleep.
+    const after = repository.applyHook({
+      ...hook, event: "StopFailure", status: "waiting_for_input", receivedAt: "2026-11-18T17:50:43.790Z",
+    });
+    expect(after).toEqual(ready);
+  });
+
+  it("shows a Claude turn that stopped on an API error without calling it an approval", () => {
+    const repository = new SessionRepository([]);
+    const hook = {
+      sessionId: "claude-cli",
+      cwd: "/Users/me/Codes",
+      provider: "claude_code" as const,
+      pid: 63462,
+      tty: "/dev/ttys001",
+    };
+    repository.applyHook({
+      ...hook, event: "UserPromptSubmit", status: "processing", receivedAt: "2026-11-18T17:50:00.000Z",
+    });
+    const failed = repository.applyHook({
+      ...hook, event: "StopFailure", status: "waiting_for_input", receivedAt: "2026-11-18T17:50:43.790Z",
+    });
+    expect(failed.sessions[0]).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Stopped with an error",
+    });
+  });
+
+  it("uses the transcript to place a Claude StopFailure that arrives after a daemon restart", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "agent-visor-claude-stop-failure-"));
+    const transcript = path.join(directory, "claude.jsonl");
+    writeFileSync(transcript, "{}\n");
+    try {
+      const provider = new FakeProvider();
+      provider.sessions = [{
+        ...readyLive, id: "claude-1", provider: "claude_code", owner: "Cursor", chatPath: transcript,
+      }];
+      const repository = new SessionRepository([provider]);
+      const now = Date.now();
+      utimesSync(transcript, new Date(now - 64 * 60_000), new Date(now - 64 * 60_000));
+      const ready = await repository.refresh();
+      const failure = {
+        sessionId: "claude-1", cwd: readyLive.cwd, provider: "claude_code" as const,
+        event: "StopFailure", status: "waiting_for_input", receivedAt: new Date(now).toISOString(),
+      };
+
+      // The transcript is untouched since the turn ended: background work failed.
+      expect(repository.applyHook(failure)).toEqual(ready);
+
+      // A failed turn writes its API error into the transcript just before the hook.
+      utimesSync(transcript, new Date(now - 300), new Date(now - 300));
+      expect(repository.applyHook({ ...failure, receivedAt: new Date(now + 1).toISOString() })
+        .sessions.find((session) => session.id === "claude-1")).toMatchObject({
+        section: "needs_you",
+        subtitle: "Stopped with an error",
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("presents a lone Claude idle-prompt notification as Ready, not as an approval", () => {
     const repository = new SessionRepository([]);
     const snapshot = repository.applyHook({

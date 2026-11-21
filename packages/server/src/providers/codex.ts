@@ -54,6 +54,7 @@ type ModelCatalogCache = {
 type CodexRow = {
   id: string;
   rolloutPath: string;
+  attachedParentId?: string;
   cwd: string;
   title: string;
   updatedAt: number;
@@ -62,18 +63,23 @@ type CodexRow = {
 };
 
 const catalogPageSize = 200;
-const threadsSQL = (offset: number, automationCutoff: number): string => `
+async function hasAttachedParentColumn(environment: ProviderEnvironment, database: string): Promise<boolean> {
+  const columns = await environment.sqlite(database, "pragma table_info(threads)");
+  return columns.some(column => isRecord(column) && column.name === "attached_thread_parent_id");
+}
+
+const threadsSQL = (offset: number, automationCutoff: number, hasParent: boolean): string => `
 select id, rollout_path, cwd, substr(title, 1, 500) as title,
-       updated_at, archived, source
+       updated_at, archived, source${hasParent ? ", attached_thread_parent_id" : ""}
 from threads
 where archived = 0
   and (source in ('vscode', 'cli') or (source = 'exec' and updated_at >= ${automationCutoff}))
 order by id
 limit ${catalogPageSize} offset ${offset}`;
 
-const threadByIDSQL = (id: string): string => `
+const threadByIDSQL = (id: string, hasParent = false): string => `
 select id, rollout_path, cwd, substr(title, 1, 500) as title,
-       updated_at, archived, source
+       updated_at, archived, source${hasParent ? ", attached_thread_parent_id" : ""}
 from threads
 where id = '${id.replaceAll("'", "''")}'
 limit 1`;
@@ -417,9 +423,10 @@ export class CodexProvider implements ProviderAdapter {
           found = this.lastSessionsByInstance.get(instance.id) ?? [];
           retained.push(...found.map((session) => session.id));
         } else {
+          const hasParent = await hasAttachedParentColumn(this.environment, database);
           const candidates: CodexRow[] = [];
           for (let offset = 0; ; offset += catalogPageSize) {
-            const page = await this.environment.sqlite(database, threadsSQL(offset, automationCutoff));
+            const page = await this.environment.sqlite(database, threadsSQL(offset, automationCutoff, hasParent));
             const parsed = parseRows(page);
             if (!parsed.complete) throw new Error("Incomplete provider database response");
             candidates.push(...parsed.rows.filter((thread) => !thread.archived));
@@ -640,7 +647,8 @@ export class CodexProvider implements ProviderAdapter {
     if (!instance) return undefined;
     const database = await codexDatabase(this.environment, instance.path);
     if (!database) return undefined;
-    const thread = rows(await this.environment.sqlite(database, threadByIDSQL(reference.threadID)))[0];
+    const hasParent = await hasAttachedParentColumn(this.environment, database);
+    const thread = rows(await this.environment.sqlite(database, threadByIDSQL(reference.threadID, hasParent)))[0];
     if (!thread || thread.id !== reference.threadID) return undefined;
     // A database row alone is not enough to prove that the opened transcript
     // still exists. Discovery applies the same evidence requirement.
@@ -799,6 +807,7 @@ export class CodexProvider implements ProviderAdapter {
       canEnterChat: true,
       sessionClass,
       ...(managedBy ? { managedBy } : {}),
+      ...(thread.attachedParentId ? { codexAttachedParentId: codexSessionID(instance.id, thread.attachedParentId) } : {}),
       chatPath: thread.rolloutPath,
       ...(instance.id === "native" ? { messageTransport: "codex_app_server" as const } : {}),
       ...(instance.id === "native" && !terminalTarget && !herdrTarget
@@ -951,6 +960,7 @@ function parseRow(value: unknown): CodexRow | undefined {
     id,
     rolloutPath,
     cwd,
+    attachedParentId: string(value.attached_thread_parent_id) || undefined,
     title: string(value.title),
     updatedAt,
     archived: archived === 1,

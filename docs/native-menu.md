@@ -154,6 +154,8 @@ completion retains green flashing attention without becoming Current. Rows with
 only Chat, explanations, or unavailable routes stay hidden from normal navigator
 results and native pills. Ghostty overview exclusions remain authoritative.
 
+A Claude Code tab restored in a running Cursor workspace gets a grey, non-flashing shortcut after active pills when Agent Visor can bind its exact session ID to one tab. The shortcut stays eligible while that tab is present, even if its transcript is older than seven days. Clicking it rechecks the existing tab. Once its worker starts, the same pill reflects the worker’s status.
+
 Previously verified Claude Desktop conversations keep their exact, profile-qualified
 Open action when a worker exits. The existing Desktop catalog and the current app
 instance/profile must still match; retained identity alone is not navigation

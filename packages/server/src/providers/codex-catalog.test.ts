@@ -9,6 +9,52 @@ import { CodexProvider } from "./codex.js";
 import { LiveProviderEnvironment } from "./environment.js";
 
 describe("Codex unarchived catalog", () => {
+  it("keeps attached Codex chats searchable without giving them a pill or default overflow entry", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "visor-attached-codex-"));
+    const parent = "00000000-0000-4000-8000-000000000001";
+    const child = "00000000-0000-4000-8000-000000000002";
+    const independent = "00000000-0000-4000-8000-000000000003";
+    const ids = [parent, child, independent];
+    const files = ids.map(id => path.join(home, `rollout-${id}.jsonl`));
+    const app = "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT";
+    const now = new Date("2026-11-17T23:00:00Z");
+    class Environment extends LiveProviderEnvironment {
+      override async processes() {
+        return [{ pid: 9000, parentPID: 1, command: app, arguments: app, processStartToken: "fixture" }];
+      }
+      override async processesFresh() { return this.processes(); }
+      override async codexDesktopCommand() { return app; }
+      override async codexDesktopRollouts() { return files; }
+      override async codexSettingsCatalog() { return undefined; }
+    }
+    try {
+      const database = path.join(home, ".codex/state_5.sqlite");
+      mkdirSync(path.dirname(database));
+      const sql = (statement: string) => execFileSync("/usr/bin/sqlite3", [database, statement]);
+      sql("create table threads (id text, rollout_path text, cwd text, title text, updated_at integer, archived integer, source text, attached_thread_parent_id text)");
+      for (const [index, id] of ids.entries()) {
+        writeFileSync(files[index]!, JSON.stringify({ type: "event_msg", timestamp: now.toISOString(),
+          payload: { type: "task_complete", turn_id: "done" } }) + "\n");
+        sql(`insert into threads values ('${id}', '${files[index]}', '/project', 'AV', ${now.valueOf() / 1000}, 0, 'vscode', ${id === child ? `'${parent}'` : "null"})`);
+      }
+      const provider = new CodexProvider(new Environment(home, { now: () => now }));
+      const repository = new SessionRepository([provider]);
+      const snapshot = await repository.refresh();
+      const menu = menuPresentation(snapshot, [], now.valueOf());
+      expect(menu.pills.map(pill => pill.id).sort()).toEqual([parent, independent]);
+      expect(menu.navigatorPills.find(pill => pill.id === child)).toMatchObject({ title: "AV", defaultOverflowEligible: false });
+      expect(snapshot.sessions.find(session => session.id === child)).toMatchObject({ title: "AV", canOpenOwner: true });
+      expect(await provider.resolve(child)).toMatchObject({ id: child, codexAttachedParentId: parent });
+
+      rmSync(database);
+      const unavailable = await repository.refresh();
+      expect(unavailable.sessions.find(session => session.id === child)?.presence?.evidence).toBe("unavailable");
+      expect(menuPresentation(unavailable, [], now.valueOf()).pills.map(pill => pill.id).sort()).toEqual([parent, independent]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("includes old direct conversations past the first page and removes archived records on refresh", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "visor-codex-catalog-"));
     const database = path.join(home, ".codex/state_5.sqlite");

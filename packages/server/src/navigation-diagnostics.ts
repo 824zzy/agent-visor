@@ -2,7 +2,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, chmod, mkdir, rename, stat } from "node:fs/promises";
 import path from "node:path";
-import { nativeHelperFocusFailureReasonSchema } from "@agent-visor/protocol";
+import {
+  nativeHelperCursorTabHitEvidenceSchema, nativeHelperCursorTabStripEvidenceSchema, nativeHelperCursorWindowEvidenceSchema, nativeHelperFocusFailureReasonSchema,
+  nativeHelperRetriedAfterSchema,
+} from "@agent-visor/protocol";
 
 type Stage = "received" | "dismissed" | "chat" | "target" | "helper_request"
   | "helper_response" | "failed" | "completed" | "superseded"
@@ -18,7 +21,8 @@ export type FocusFailureReason = typeof focusReasonValues[number];
 const focusReasons = new Set<string>(focusReasonValues);
 type Details = {
   targetKind?: string; pid?: number; home?: string; requestId?: string;
-  method?: string; outcome?: string; reason?: string; systemCode?: number;
+  method?: string; outcome?: string; reason?: string; systemCode?: number; windowEvidence?: unknown; tabHitEvidence?: unknown;
+  tabStripEvidence?: unknown; retriedAfter?: unknown;
   windowId?: unknown; workspaceId?: unknown; surfaceId?: unknown;
   focusedWindowId?: unknown; focusedWorkspaceId?: unknown; focusedSurfaceId?: unknown;
   attempt?: number; identityMatch?: boolean; scope?: "ambient" | "window"; focusReason?: string;
@@ -62,6 +66,14 @@ export class NavigationDiagnostics {
     const sessionHash = fingerprint(sessionId);
     const record: Recorder = (stage, details = {}) => {
       const elapsedMs = Math.round(performance.now() - started);
+      const cursorFailure = stage === "helper_response" && details.method === "focus_cursor_claude_tab"
+        && details.outcome === "failed";
+      const windowEvidence = cursorFailure && details.windowEvidence !== undefined
+        ? nativeHelperCursorWindowEvidenceSchema.safeParse(details.windowEvidence) : undefined;
+      const tabHitEvidence = cursorFailure && details.tabHitEvidence !== undefined
+        ? nativeHelperCursorTabHitEvidenceSchema.safeParse(details.tabHitEvidence) : undefined;
+      const tabStripEvidence = cursorFailure && details.tabStripEvidence !== undefined
+        ? nativeHelperCursorTabStripEvidenceSchema.safeParse(details.tabStripEvidence) : undefined;
       const safe = {
         observedAt: new Date().toISOString(), clickId, sessionHash, intent, origin, stage,
         elapsedMs,
@@ -75,6 +87,12 @@ export class NavigationDiagnostics {
         ...(focusReasons.has(details.focusReason ?? "") ? { focusReason: details.focusReason } : {}),
         ...(nativeHelperFocusFailureReasonSchema.safeParse(details.reason).success ? { reason: details.reason } : {}),
         ...(Number.isInteger(details.systemCode) && Math.abs(details.systemCode!) <= 2_147_483_648 ? { systemCode: details.systemCode } : {}),
+        ...(windowEvidence?.success ? { windowEvidence: windowEvidence.data } : {}),
+        ...(tabHitEvidence?.success ? { tabHitEvidence: tabHitEvidence.data } : {}),
+        ...(tabStripEvidence?.success ? { tabStripEvidence: tabStripEvidence.data } : {}),
+        ...(stage === "helper_response" && details.method === "focus_cursor_claude_tab"
+          && nativeHelperRetriedAfterSchema.safeParse(details.retriedAfter).success
+          ? { retriedAfter: details.retriedAfter } : {}),
         ...identityHashes(details),
         ...(Number.isInteger(details.attempt) && details.attempt! >= 1 && details.attempt! <= 4 ? { attempt: details.attempt } : {}),
         ...(typeof details.identityMatch === "boolean" ? { identityMatch: details.identityMatch } : {}),

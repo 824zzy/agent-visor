@@ -682,17 +682,24 @@ export class NativeHelperProcess implements NativeHelperAdapter {
     trace("helper_request", { method, requestId: id });
 
     return new Promise<Extract<NativeHelperResponse, { ok: true }>>((resolve, reject) => {
+      // Allow the Cursor helper up to three verified attempts at the tab, then its wait for the message field.
+      const timeoutMs = method === "focus_cursor_claude_tab" ? 12_000 : 3_000;
       const deadline = setTimeout(() => {
         this.pending.delete(id);
         trace("helper_response", { method, requestId: id, outcome: "timeout" });
         reject(new Error(`The native helper did not answer ${method}.`));
-      }, 3_000);
+      }, timeoutMs);
       this.pending.set(id, {
         method,
         resolve: (response) => {
           trace("helper_response", {
             method, requestId: id, outcome: response.ok ? "accepted" : "failed",
-            ...(!response.ok ? { reason: response.error.reason, systemCode: response.error.systemCode } : {}),
+            retriedAfter: response.ok
+              ? "retriedAfter" in response.result ? response.result.retriedAfter : undefined
+              : response.error.retriedAfter,
+            ...(!response.ok ? { reason: response.error.reason, systemCode: response.error.systemCode,
+              windowEvidence: response.error.windowEvidence, tabHitEvidence: response.error.tabHitEvidence,
+              tabStripEvidence: response.error.tabStripEvidence } : {}),
           });
           if (response.ok) resolve(response);
           else reject(new NativeHelperRequestError(

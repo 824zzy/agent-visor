@@ -123,8 +123,9 @@ export type SessionControlTarget =
   | { kind: "terminal"; target: NativeHelperTerminalTarget }
   | { kind: "codex_thread"; target: NativeHelperCodexThreadTarget }
   | { kind: "cursor_workspace"; cwd: string }
-  | { kind: "cursor_claude_tab"; pid: number; workerPID: number; processStartToken?: string;
+  | ({ kind: "cursor_claude_tab"; pid: number; processStartToken?: string;
       tab?: import("./providers/cursor-claude-tab.js").CursorClaudeTab }
+      & ({ workerPID: number; restored?: never } | { restored: true; workerPID?: never }))
   | { kind: "claude_background"; target: {
     jobId: string; cwd: string; executable: string;
     application: "Ghostty" | "iTerm2" | "Terminal";
@@ -159,6 +160,7 @@ export type DiscoveredProviderSession = {
   attention?: SessionAttention;
   claudePresence?: SessionSummary["claudePresence"];
   managedBy?: SessionSummary["managedBy"];
+  codexAttachedParentId?: string;
   authority?: number;
   /** Verified underlying identity of a conversation owned by another UI. Never match by title. */
   nativeSessionAlias?: { provider: "claude_code"; id: string };
@@ -175,6 +177,8 @@ export type DiscoveredProviderSession = {
   claudeRevision?: number;
   /** Timestamped, identity-validated Claude lifecycle evidence. */
   claudeLifecycle?: { phase: "working" | "ready"; observedAt: string };
+  /** Subagents the live Claude process is still running; the session is not done. */
+  runningAgents?: SessionSummary["runningAgents"];
   /** Authoritative completed response date, independent of file/metadata writes. */
   completionAt?: string;
   /** The managing client reports that this completion has already been viewed. */
@@ -3286,7 +3290,9 @@ export class SessionRepository {
           // frontend/runtime evidence; do not turn it into Status unavailable
           // merely because Chat was opened.
           record = applyHooks([discovered], this.hookBySession)[0] ?? discovered;
-          hasAmbientEvidence = record.presence?.state === "open";
+          hasAmbientEvidence = record.presence?.state === "open"
+            || (record.presence?.evidence === "catalog" && record.controlTarget?.kind === "cursor_claude_tab"
+              && record.controlTarget.restored === true);
         }
       }
       if (!hasAmbientEvidence) record = presenceUnavailable(record, this.now().toISOString());
@@ -3477,7 +3483,8 @@ export class SessionRepository {
         if (failed && this.unavailableFocusBySession.get(session.id) === failed
           && failed.provider === session.provider
           && session.canOpenOwner && session.controlTarget && !session.resolutionUnavailable
-          && (session.presence?.state === "open" || (session.retainedShortcut === true
+          && (session.presence?.state === "open" || (session.controlTarget.kind === "cursor_claude_tab" && session.controlTarget.restored)
+            || (session.retainedShortcut === true
             && session.provider === "claude_code" && session.historyIdentity?.desktop !== undefined
             && session.controlTarget.kind === "url"))) {
           this.unavailableFocusBySession.delete(session.id);
@@ -3741,12 +3748,37 @@ export class SessionRepository {
       : (page.nextCursor ? Number(page.nextCursor) : 0);
   }
 
+  /**
+   * Claude sends StopFailure for any failed API call. That includes work it
+   * starts on its own after a turn has ended, such as an idle compaction cut
+   * off when the Mac sleeps. Such a failure interrupted nothing: the session
+   * stays as it was. A failed turn follows a non-Stop hook, and it writes its
+   * API error into the transcript just before the hook.
+   */
+  private isBackgroundClaudeFailure(event: HookSessionEvent): boolean {
+    if (event.provider !== "claude_code" || event.event !== "StopFailure") return false;
+    const previous = this.hookBySession.get(event.sessionId);
+    if (previous) return isClaudeSettledHook(previous);
+    // No hook since the daemon started: use the discovered turn and transcript.
+    const discovered = [...this.lastByProvider.values()].flat()
+      .find((session) => session.provider === "claude_code" && session.id === event.sessionId);
+    if (discovered?.turnState !== "ready" || !discovered.chatPath) return false;
+    let writtenAt: number;
+    try {
+      writtenAt = statSync(discovered.chatPath).mtimeMs;
+    } catch {
+      return false;
+    }
+    return Date.parse(event.receivedAt) - writtenAt > claudeTurnFailureWriteWindowMs;
+  }
+
   applyHook(event: HookSessionEvent): SessionSnapshot {
     if (this.isHiddenSession(event.provider, event.sessionId)) return this.current();
     // Notifications and child-agent bookkeeping do not start a parent turn.
     // Retain the last real lifecycle/approval event instead of replacing it.
     if (event.provider === "claude_code" && !event.expectsResponse
       && !claudeTurnHookEvents.has(event.event)) return this.current();
+    if (this.isBackgroundClaudeFailure(event)) return this.current();
     let refreshClaudeFailure = false;
     const latestAt = this.latestHookAtBySession.get(event.sessionId);
     if (!latestAt || latestAt <= event.receivedAt) {
@@ -4187,6 +4219,7 @@ export class SessionRepository {
     const key = `${session.provider}\u0000${session.id}`;
     const definitiveVisibilityExclusion = session.presence?.state === "closed"
       || session.sessionClass === "automation"
+      || session.codexAttachedParentId !== undefined
       || session.managedBy !== undefined
       || session.claudePresence === "overview"
       || session.claudePresence === "not_displayed";
@@ -4425,6 +4458,9 @@ function applyHooks(
         && phase.section === "ready" && existing.historyIdentity?.desktop) continue;
       // A receipt-only hook has no turn identity. It cannot settle a newer
       // validated busy file or reopen a completed turn with old tool progress.
+      // Stop ends the main reply only. While the live process still runs
+      // subagents, their results will resume it: the session is not done.
+      if (existing.runningAgents && phase.section === "ready" && isClaudeSettledHook(hook)) continue;
       if (existing.claudeRevision && existing.claudeLifecycle) {
         if (phase.section === "ready" && existing.turnState === "working" && isClaudeSettledHook(hook)) continue;
         if (phase.section === "working" && existing.turnState === "ready"
@@ -4757,6 +4793,9 @@ function transcriptModifiedAt(event: HookSessionEvent): string | undefined {
   }
 }
 
+/** A failed turn writes its API error this close to its StopFailure hook. */
+const claudeTurnFailureWriteWindowMs = 60_000;
+
 const claudeTurnHookEvents = new Set([
   "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse",
   "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Stop", "StopFailure",
@@ -4771,6 +4810,10 @@ function hookPhase(event: HookSessionEvent): {
   const status = event.status.trim().toLowerCase();
   if (event.event === "Stop") {
     return { section: "ready", turnState: "ready", subtitle: "Ready to continue" };
+  }
+  if (event.event === "StopFailure") {
+    // The turn ended on an API error. Nothing is waiting for an approval.
+    return { section: "needs_you", turnState: "needs_you", subtitle: "Stopped with an error" };
   }
   if (isPhaseNeutralNotification(event) && status === "waiting_for_input") {
     // An idle prompt: the agent waits for the user, not for an approval.
@@ -5207,11 +5250,15 @@ function normalize(discovered: DiscoveredProviderSession[]): SessionSummary[] {
       ...(session.sessionClass ? { sessionClass: session.sessionClass } : {}),
       ...(session.ambientEligible !== undefined ? { ambientEligible: session.ambientEligible } : {}),
       ...(session.retainedShortcut ? { retainedShortcut: true } : {}),
+      ...(session.controlTarget?.kind === "cursor_claude_tab" && session.controlTarget.restored && session.controlTarget.tab
+        && session.canOpenOwner ? { restoredCursorTab: true as const } : {}),
       ...(session.claudePresence ? { claudePresence: session.claudePresence } : {}),
       ...(session.managedBy ? { managedBy: session.managedBy } : {}),
+      ...(session.codexAttachedParentId ? { codexAttachedParentId: session.codexAttachedParentId } : {}),
       ...(session.attentionTier ? { attentionTier: session.attentionTier } : {}),
       ...(session.completionUnseen ? { completionUnseen: true } : {}),
       ...(session.failureAlert !== undefined ? { failureAlert: session.failureAlert } : {}),
+      ...(session.runningAgents ? { runningAgents: session.runningAgents } : {}),
       ...(session.resumeState ? { resumeState: session.resumeState } : {}),
       ...(session.resumeReason ? { resumeReason: session.resumeReason } : {}),
       ...(session.repairKind ? { repairKind: session.repairKind } : {}),

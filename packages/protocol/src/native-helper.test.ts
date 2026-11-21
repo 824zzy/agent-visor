@@ -18,6 +18,21 @@ it("preserves an independent launcher visibility choice without supplying it for
   }
 });
 
+it("binds a Cursor tab to one worker or one restored workspace", () => {
+  const target = { pid: 7, processStartToken: "cursor-start", cwd: "/project", workspace: "/project",
+    sessionId: "11111111-2222-4333-8444-555555555555", group: 1, index: 0, count: 1, title: "Restored" };
+  function accepts(binding: Record<string, unknown>) {
+    return nativeHelperRequestSchema.safeParse({ version: 1, id: "tab", method: "focus_cursor_claude_tab",
+      params: { target: { ...target, ...binding } } }).success;
+  }
+  expect(accepts({ restored: true })).toBe(true);
+  expect(accepts({ workerPID: 42 })).toBe(true);
+  for (const invalid of [{}, { restored: false }, { restored: true, workerPID: 42 },
+    { restored: true, cwd: "/other" }, { workerPID: 7 }]) {
+    expect(accepts(invalid)).toBe(false);
+  }
+});
+
 it("retains a bounded Claude conversation identity across terminal navigation requests", () => {
   for (const method of ["focus_terminal", "prepare_terminal"]) {
     const target = { application: "Ghostty", pid: 42, processStartToken: "start-a", tty: "ttys001",
@@ -629,13 +644,33 @@ it.each(["cursor_accessibility_unavailable", "cursor_tab_binding_unavailable", "
   "cursor_worker_changed", "cursor_window_binding_changed", "cursor_window_focus_lost",
   "cursor_tab_handle_changed", "cursor_selected_session_changed",
   "cursor_tab_hit_unavailable", "cursor_selection_unconfirmed", "cursor_input_focus_unconfirmed", "cursor_window_missing",
-  "cursor_workspace_title_mismatch", "cursor_workspace_document_mismatch", "cursor_window_ambiguous",
+  "cursor_window_unreadable", "cursor_workspace_title_mismatch", "cursor_workspace_document_mismatch", "cursor_window_ambiguous",
   "cursor_tab_scan_deadline", "cursor_tab_scan_budget", "cursor_tab_group_missing", "cursor_tab_group_ambiguous",
   "cursor_tab_children_invalid", "cursor_tab_title_missing", "cursor_tab_title_ambiguous",
   "cursor_tab_count_mismatch", "cursor_tab_index_mismatch"])("accepts the bounded Cursor failure reason %s", reason => {
   const response = { version: 1, id: "focus", ok: false,
     error: { code: "failed", message: "Cursor could not verify the exact tab.", reason } };
   expect(nativeHelperResponseSchema.safeParse(response).success).toBe(true);
+});
+
+it("accepts only bounded, title-free window evidence on a Cursor window binding failure", () => {
+  const detail = { verificationStage: "initial_binding", windowReads: 14, waitedMs: 2410, slowestReadMs: 121,
+    windows: [{ titleError: -25204, titleLength: 0, hasWorkspaceName: false, titleMatches: false },
+      { titleLength: 13, hasWorkspaceName: false, titleMatches: false }] };
+  const reply = (windowEvidence: object, reason = "cursor_window_unreadable") => ({
+    version: 1, id: "focus", ok: false, error: { code: "failed", message: "Cursor did not respond.", reason, windowEvidence },
+  });
+  expect(nativeHelperResponseSchema.safeParse(reply(detail)).success).toBe(true);
+  expect(nativeHelperResponseSchema.safeParse(reply({ ...detail, windowListError: -25204, windows: [] })).success).toBe(true);
+  expect(nativeHelperResponseSchema.safeParse(reply(detail, "cursor_workspace_title_mismatch")).success).toBe(true);
+  for (const invalid of [
+    { windowReads: -1 }, { waitedMs: 60_001 }, { slowestReadMs: 1.5 }, { verificationStage: "post_selection" },
+    { title: "private" }, { windows: Array.from({ length: 33 }, () => detail.windows[1]) },
+    { windows: [{ ...detail.windows[1], title: "ibm-support — Codes" }] }, { windows: [{ ...detail.windows[1], titleLength: 4_097 }] },
+  ]) {
+    expect(nativeHelperResponseSchema.safeParse(reply({ ...detail, ...invalid })).success).toBe(false);
+  }
+  expect(nativeHelperResponseSchema.safeParse(reply(detail, "cursor_tab_title_missing")).success).toBe(false);
 });
 
 it("accepts structured focus reasons and rejects arbitrary diagnostic fields", () => {

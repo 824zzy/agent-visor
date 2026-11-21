@@ -253,6 +253,17 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertNil(pills.last?.failureAlert)
     }
 
+    func testDecodesTheRunningAgentCountOnAWorkingPill() throws {
+        let json = #"{"version":1,"id":"pills","method":"present_pills","params":{"pills":[{"id":"agents","title":"knowledge-phase-3","phase":"working","lifecycleStatus":"working","backgroundAgentCount":2,"priority":0,"accessibilityLabel":"knowledge-phase-3, Working, 2 agents running"},{"id":"plain","title":"Plain","phase":"working","priority":1,"accessibilityLabel":"Plain, Working"}]}}"#
+
+        let request = try NativeHelperRequest.decode(Data(json.utf8))
+        guard case .presentPills(_, let pills, _, _, _, _, _, _, _, _) = request else {
+            return XCTFail("Expected pills")
+        }
+        XCTAssertEqual(pills.first?.backgroundAgentCount, 2)
+        XCTAssertNil(pills.last?.backgroundAgentCount)
+    }
+
     func testDecodesDisplayAndFullScreenPreferences() throws {
         let json = #"{"version":1,"id":"pills","method":"present_pills","params":{"pills":[],"pillScreen":{"mode":"specific","displayId":5,"name":"XZ322QU V3"},"fullScreenPolicy":"alwaysHide"}}"#
 
@@ -379,6 +390,68 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertEqual(notificationResult["status"] as? String, "authorized")
     }
 
+    func testEncodesTabHitEvidenceWithoutNamesOrUnboundedText() throws {
+        let evidence = NativeHelperCursorTabHitEvidence(
+            step: .hitMissed, tabFrame: .init(CGRect(x: 619.4, y: -1375, width: 135, height: .infinity)), hitChecks: 3,
+            lastHit: .init(error: -25204, owner: .cursor, ownerBundleId: "com.todesktop.230313mzl4w4u92",
+                           role: "AXGroup swapnil-pr-review", stoppedRole: "AXWebArea", depth: 40, durationMs: 121),
+            slowestHitMs: 121, revealError: nil, focusError: nil, elapsedMs: 1_017)
+        let data = try NativeHelperResponse.error(id: "focus", code: .failed, message: "Failed",
+                                                  reason: "cursor_tab_hit_unavailable", tabHitEvidence: evidence).encoded()
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let error = try XCTUnwrap(object["error"] as? [String: Any])
+        let encoded = try XCTUnwrap(error["tabHitEvidence"] as? [String: Any])
+        XCTAssertEqual(encoded["step"] as? String, "hit_missed")
+        XCTAssertEqual(encoded["tabFrame"] as? [String: Int], ["x": 619, "y": -1375, "width": 135, "height": 0])
+        let hit = try XCTUnwrap(encoded["lastHit"] as? [String: Any])
+        // Cursor needs no bundle id, and a role that is not a bare AX name is reduced to "other".
+        XCTAssertNil(hit["ownerBundleId"])
+        XCTAssertEqual(hit["role"] as? String, "other")
+        XCTAssertEqual(hit["stoppedRole"] as? String, "AXWebArea")
+        XCTAssertEqual(hit["depth"] as? Int, 16)
+        XCTAssertEqual(hit["error"] as? Int, -25204)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("swapnil"))
+    }
+
+    func testEncodesTabStripEvidenceAsBoundedCounts() throws {
+        let group = NativeHelperCursorTabStripEvidence.Group(children: 14, nonTabs: -2, unlabeled: 1, withoutGroup: 0,
+                                                              otherGroup: 0, titleMatches: 1)
+        let evidence = NativeHelperCursorTabStripEvidence(
+            stage: .currentTab, reads: 3, reusedBinding: true, groupCount: 12, groups: Array(repeating: group, count: 12),
+            readErrors: (1...10).map { .init(code: -25200 - $0, count: $0) }, elapsedMs: 90_000)
+        let data = try NativeHelperResponse.error(id: "focus", code: .failed, message: "Failed",
+                                                  reason: "cursor_tab_group_missing", tabStripEvidence: evidence).encoded()
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let error = try XCTUnwrap(object["error"] as? [String: Any])
+        let encoded = try XCTUnwrap(error["tabStripEvidence"] as? [String: Any])
+        XCTAssertEqual(encoded["stage"] as? String, "current_tab")
+        XCTAssertEqual(encoded["groupCount"] as? Int, 12)
+        XCTAssertEqual((encoded["groups"] as? [[String: Int]])?.count, 8)
+        XCTAssertEqual((encoded["groups"] as? [[String: Int]])?.first?["nonTabs"], 0)
+        let errors = try XCTUnwrap(encoded["readErrors"] as? [[String: Int]])
+        XCTAssertEqual(errors.count, 8)
+        XCTAssertEqual(errors.first, ["code": -25210, "count": 10])
+        XCTAssertEqual(encoded["elapsedMs"] as? Int, 60_000)
+    }
+
+    func testEncodesRetryReasonsAsBoundedCodesOnlyWhenThereAreAny() throws {
+        let plain = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: NativeHelperResponse.accepted(id: "focus").encoded()) as? [String: Any])
+        XCTAssertEqual(plain["result"] as? [String: String], ["type": "accepted"])
+
+        let accepted = try XCTUnwrap(JSONSerialization.jsonObject(with: NativeHelperResponse.accepted(
+            id: "focus", retriedAfter: ["cursor_selection_unconfirmed"]).encoded()) as? [String: Any])
+        XCTAssertEqual((accepted["result"] as? [String: Any])?["retriedAfter"] as? [String],
+                       ["cursor_selection_unconfirmed"])
+
+        let failed = try XCTUnwrap(JSONSerialization.jsonObject(with: NativeHelperResponse.error(
+            id: "focus", code: .failed, message: "Failed", reason: "cursor_selection_unconfirmed",
+            retriedAfter: ["activation_failed", "A title — /a/path", "cursor_tab_hit_unavailable", "x", "y", "z"]
+        ).encoded()) as? [String: Any])
+        XCTAssertEqual((failed["error"] as? [String: Any])?["retriedAfter"] as? [String],
+                       ["activation_failed", "cursor_tab_hit_unavailable", "x"])
+    }
+
     func testEncodesActivationEvents() throws {
         let activation = try NativeHelperEvent.activatePill(
             sessionId: "session-1",
@@ -435,6 +508,27 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertEqual(try decoder.append(framed.prefix(3)), [])
         XCTAssertEqual(try decoder.append(framed.dropFirst(3).prefix(5)), [])
         XCTAssertEqual(try decoder.append(framed.dropFirst(8)), [first, second])
+    }
+
+    /// The helper keeps one decoder for a connection's whole life. Consumed
+    /// frames must leave its storage, or every byte the server ever sent stays
+    /// resident (Nov 19: three decoders held 2.2 GB after 19 hours).
+    func testDecodedFramesDoNotStayInTheDecodersStorage() throws {
+        let payload = Data(repeating: 0x7b, count: 13_000)
+        let framed = try NativeHelperFrameCodec.frame(payload)
+        var decoder = NativeHelperFrameDecoder()
+        for _ in 0..<500 {
+            XCTAssertEqual(try decoder.append(framed.prefix(10)), [])
+            XCTAssertEqual(try decoder.append(framed.dropFirst(10)), [payload])
+        }
+        XCTAssertEqual(decoder.storageOffset, 0)
+        XCTAssertEqual(decoder.bufferedByteCount, 0)
+
+        // A partial frame is kept, and only it.
+        XCTAssertEqual(try decoder.append(framed + framed.prefix(6)), [payload])
+        XCTAssertEqual(decoder.storageOffset, 0)
+        XCTAssertEqual(decoder.bufferedByteCount, 6)
+        XCTAssertEqual(try decoder.append(framed.dropFirst(6)), [payload])
     }
 
     func testRejectsOversizedFramesBeforeReadingTheirBody() {

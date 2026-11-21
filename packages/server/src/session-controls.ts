@@ -263,7 +263,7 @@ export class NativeSessionControls implements SessionControls {
           throw new Error("Agent Visor couldn’t verify this Claude Code tab in Cursor. Select it directly in Cursor.");
         }
         await this.helper.focusCursorClaudeTab({ ...control.tab, pid: control.pid,
-          workerPID: control.workerPID, processStartToken: control.processStartToken,
+          ...(control.restored ? { restored: true as const } : { workerPID: control.workerPID }), processStartToken: control.processStartToken,
           cwd: session.cwd, sessionId: session.id });
         if (serial !== this.focusSerial) return "superseded" as const;
       }

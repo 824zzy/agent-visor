@@ -25,6 +25,7 @@ import {
   rendererURLAllowed,
   safeExternalURL,
   windowCloseAction,
+  type NativeEffect,
 } from "./desktop-contract.js";
 import { migrateElectronDataDirectory } from "./electron-data-migration.js";
 import { readImageFileURL } from "./image-file-reader.js";
@@ -38,9 +39,11 @@ let daemon: ChildProcess | undefined;
 let mainWindow: BrowserWindow | undefined;
 let secondInstancePending = false;
 let nativeActionQueue = Promise.resolve();
-let showingSessionFocusError = false;
+let sessionFocusErrorDialog: AbortController | undefined;
+let deferredSessionFocusError: SessionFocusError | undefined;
 let quitting = false;
 
+type SessionFocusError = Extract<NativeEffect, { action: "session_focus_failed" }>;
 type RepairPathKind = "executable" | "configRoot" | "profile" | "settingsFile" | "workingDirectory";
 
 function isRepairPathKind(value: unknown): value is RepairPathKind {
@@ -141,6 +144,11 @@ void runIfSingleInstance(
     const daemonResult = await startDaemon();
     daemon = daemonResult.process;
     mainWindow = await createMainWindow(daemonResult.url);
+    if (deferredSessionFocusError) {
+      const effect = deferredSessionFocusError;
+      deferredSessionFocusError = undefined;
+      showSessionFocusError(effect);
+    }
     if (secondInstancePending) focusMainWindow();
     configureApplicationMenu();
   },
@@ -231,19 +239,7 @@ async function startDaemon(): Promise<{ process: ChildProcess; url: string }> {
     const effect = nativeEffectFromDaemonMessage(message);
     if (effect) {
       if (effect.action === "session_focus_failed") {
-        if (!showingSessionFocusError) {
-          showingSessionFocusError = true;
-          void dialog.showMessageBox({
-            type: "warning", message: "Couldn’t open this session",
-            detail: effect.message, buttons: effect.chatSessionId ? ["OK", "Open in Agent Visor"] : ["OK"],
-            defaultId: 0, cancelId: 0,
-          }).then(({ response }) => {
-            if (response === 1 && effect.chatSessionId) {
-              navigateRenderer({ page: "chat", sessionId: effect.chatSessionId });
-            }
-          }).catch((error: unknown) => console.error(error))
-            .finally(() => { showingSessionFocusError = false; });
-        }
+        showSessionFocusError(effect);
       } else if (effect.action === "set_login_item") {
         if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: effect.enabled });
       } else if (effect.action === "open_update") {
@@ -273,6 +269,9 @@ async function startDaemon(): Promise<{ process: ChildProcess; url: string }> {
           return;
         }
         if (action.action === "open_chat") {
+          // Chat shares the window with the warning sheet. A new navigation
+          // should reveal the requested conversation immediately.
+          sessionFocusErrorDialog?.abort();
           navigateRenderer({ page: "chat", sessionId: action.sessionId });
           return;
         }
@@ -315,6 +314,29 @@ async function startDaemon(): Promise<{ process: ChildProcess; url: string }> {
       resolve({ process: child, url });
     });
   });
+}
+
+function showSessionFocusError(effect: SessionFocusError): void {
+  if (sessionFocusErrorDialog || quitting) return;
+  // On macOS a parentless message box runs an application-wide modal loop,
+  // which can prevent the main process from receiving the next navigation IPC.
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    deferredSessionFocusError ??= effect;
+    return;
+  }
+  focusMainWindow();
+  const controller = new AbortController();
+  sessionFocusErrorDialog = controller;
+  void dialog.showMessageBox(mainWindow, {
+    type: "warning", message: effect.message,
+    buttons: effect.chatSessionId ? ["OK", "Open in Agent Visor"] : ["OK"],
+    defaultId: 0, cancelId: 0, signal: controller.signal,
+  }).then(({ response }) => {
+    if (!controller.signal.aborted && response === 1 && effect.chatSessionId) {
+      navigateRenderer({ page: "chat", sessionId: effect.chatSessionId });
+    }
+  }).catch((error: unknown) => console.error(error))
+    .finally(() => { sessionFocusErrorDialog = undefined; });
 }
 
 type RendererNavigation =

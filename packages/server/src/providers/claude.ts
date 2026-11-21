@@ -33,7 +33,7 @@ import {
   type ClaudeAgentInventoryResult,
   type ClaudeAgentInventoryRow,
 } from "./claude-agent-inventory.js";
-import { cursorClaudeTab } from "./cursor-claude-tab.js";
+import { cursorClaudeTab, restoredCursorClaudeTabs } from "./cursor-claude-tab.js";
 import { ClaudeDesktopSessions } from "./claude-desktop.js";
 import { resolveClaudePresence, type ClaudePresenceReport } from "./claude-presence.js";
 import { ClaudeResumeAdapter } from "./claude-resume.js";
@@ -57,10 +57,12 @@ const readyStatuses = new Set([
 ]);
 const knownInventoryStates = new Set(["working", "blocked", "done", "failed", "stopped"]);
 const removedConversationRetentionMs = TRANSCRIPT_STALE_CEILING_MS;
+const runningAgentQuietMs = 2 * 60 * 60 * 1_000;
 const maxRemovedConversationIds = 512;
 
 type TranscriptSummary = {
   customTitle: string;
+  aiTitle?: string;
   firstUser: string;
   completed: boolean;
   activityAt?: string;
@@ -120,6 +122,9 @@ export class ClaudeProvider implements ProviderAdapter {
   private inventoryBackgroundIds: ReadonlySet<string> = new Set();
   /** Tombstones suppress late hooks until a fresh row or interactive record proves reuse. */
   private removedConversationIds: ReadonlyMap<string, number> = new Map();
+  private restoredCursorFocus = new Map<string, DiscoveredProviderSession>();
+  /** Start of the Claude process that owns each interactive conversation's subagents. */
+  private readonly agentProcessStarts = new Map<string, Date>();
   private interactiveFocus = new Map<string, { session: DiscoveredProviderSession; metadataPath: string }>();
   private lastDiscoveryAuthority: ProviderDiscoveryAuthority = "authoritative";
   private readonly resumeAdapter: ClaudeResumeAdapter;
@@ -221,6 +226,7 @@ export class ClaudeProvider implements ProviderAdapter {
     const interactiveMetadata = new Map<string, string>();
     const parkedSessionIds = new Set<string>();
     const parkedGhosttyApplications = new Map<number, string | undefined>();
+    const interactiveRows = new Map<string, { row: DiscoveredProviderSession; startedAt: number }>();
 
     // An attach client need not publish session metadata. Discover the
     // terminal frontend independently; only a current view can expose a job.
@@ -331,6 +337,15 @@ export class ClaudeProvider implements ProviderAdapter {
         : entrypoint.includes("vscode") ? "Cursor" : "Claude";
       const processStartedAt = await this.environment.processStartedAt(pid);
       const processStartToken = processInstanceToken(pid, processStartedAt);
+      // A restarted Cursor tab can leave the previous Claude process alive for
+      // the same conversation. Only the newest process describes it now.
+      const startedAtMs = processStartedAt?.valueOf() ?? 0;
+      const claimed = kind === "interactive" ? interactiveRows.get(sessionID) : undefined;
+      if (claimed && claimed.startedAt >= startedAtMs) continue;
+      // Claude's status file can say idle after the main reply while subagents
+      // still work, and their results will resume the conversation.
+      const agents = kind === "interactive" ? await this.runningAgents(transcript, processStartedAt) : undefined;
+      if (kind === "interactive" && processStartedAt) this.agentProcessStarts.set(sessionID, processStartedAt);
       const herdrTarget = kind === "interactive" && (owner === "Herdr" || owner === "Unknown")
         ? await this.environment.herdrSurface?.(pid, sessionID, cwd) : undefined;
       if (herdrTarget) owner = "Herdr";
@@ -361,12 +376,15 @@ export class ClaudeProvider implements ProviderAdapter {
       const desktopSession = desktopProfile
         ? (await desktopProfiles.get(desktopProfile))?.get(sessionID) : undefined;
       const metadataName = string(metadata.name);
-      const title = desktopSession?.title || summary.customTitle
+      // The extension persists its conversation title separately from the worker name.
+      const extensionTitle = !process.tty && entrypoint === "claude-vscode"
+        && (metadata.nameSource === "derived" || !metadataName) ? summary.aiTitle : undefined;
+      const title = desktopSession?.title || summary.customTitle || extensionTitle
         || (backgroundTarget && (!metadataName || metadataName === backgroundTarget.jobId)
           ? `Claude Code · ${backgroundTarget.jobId}` : metadataName)
         || summary.firstUser;
       const desktopTranscript = !process.tty && entrypoint.startsWith("claude-desktop");
-      const turnState = status === "busy"
+      const turnState = status === "busy" || agents
         ? "working" as const
         : readyStatuses.has(status) ? "ready" as const
         : !status && desktopTranscript
@@ -406,12 +424,14 @@ export class ClaudeProvider implements ProviderAdapter {
         )
         : undefined;
 
-      results.push({
+      if (claimed) results.splice(results.indexOf(claimed.row), 1);
+      const row: DiscoveredProviderSession = {
         id: sessionID,
         provider: "claude_code",
         title: title || undefined,
-        subtitle: turnState === "working" ? "Claude Code is working"
+        subtitle: turnState === "working" ? agents ? runningAgentsSubtitle(agents) : "Claude Code is working"
           : turnState === "ready" ? "Ready to continue" : "Check Claude for current status",
+        ...(agents ? { runningAgents: agents } : {}),
         cwd,
         owner,
         section,
@@ -452,8 +472,10 @@ export class ClaudeProvider implements ProviderAdapter {
             ...(resumeEvidence.reason ? { resumeUnavailableReason: resumeEvidence.reason } : {}),
           },
         } : {}),
-      });
+      };
+      results.push(row);
       if (kind === "interactive") {
+        interactiveRows.set(sessionID, { row, startedAt: startedAtMs });
         interactiveMetadata.set(sessionID, metadataPath);
         const interactiveID = fullSessionID(sessionID);
         if (interactiveID) interactiveSessionIds.add(interactiveID.toLowerCase());
@@ -617,6 +639,28 @@ export class ClaudeProvider implements ProviderAdapter {
       this.inventoryBackgroundIds = currentBackgroundIDs;
       this.removedConversationIds = removedConversationIds;
     }
+    const restoredRows = new Map<string, DiscoveredProviderSession>();
+    const cursor = await this.restoredCursorProcess(processes);
+    if (cursor) {
+      const discoveredIDs = new Set(results.map(session => session.id.toLowerCase()));
+      for (const { sessionId, tab } of await restoredCursorClaudeTabs(this.environment)) {
+        if (discoveredIDs.has(sessionId)) continue;
+        const transcript = claudeTranscriptPath(this.environment.home, sessionId, tab.workspace);
+        const stamp = await this.environment.stamp(transcript);
+        const row: DiscoveredProviderSession = {
+          id: sessionId, provider: "claude_code", title: tab.title, subtitle: "Restored conversation in Cursor",
+          cwd: tab.workspace, owner: "Cursor", section: "history", lifecycleStatus: "saved",
+          sessionClass: "interactive", turnState: "unknown", ambientEligible: true,
+          presence: { state: "unknown", evidence: "catalog", observedAt: this.environment.now().toISOString() },
+          updatedAt: iso(stamp?.modifiedAt ?? cursor.startedAt), canOpenOwner: true, canEnterChat: !!stamp,
+          ...(stamp ? { chatPath: transcript } : {}),
+          controlTarget: { kind: "cursor_claude_tab", restored: true, ...cursor.binding, tab },
+        };
+        restoredRows.set(sessionId, row);
+        results.push(row);
+      }
+    }
+    this.restoredCursorFocus = restoredRows;
     for (const session of results) {
       if (session.controlTarget?.kind === "url" && session.presence?.state === "open"
         && session.historyIdentity?.desktop) {
@@ -841,6 +885,10 @@ export class ClaudeProvider implements ProviderAdapter {
           phase = summary.lifecycle?.phase;
           observedAt = summary.lifecycle?.observedAt;
         }
+        // Idle metadata can follow the main reply while subagents still work.
+        const runningAgents = !observation.jobPath && phase
+          ? await this.runningAgents(source.chatPath!, this.agentProcessStarts.get(source.id)) : undefined;
+        if (runningAgents) phase = "working";
         if (observation.session !== source || observation.dirty) {
           observation.dirty = true; continue;
         }
@@ -862,13 +910,16 @@ export class ClaudeProvider implements ProviderAdapter {
             ? new Date(metadata.startedAt).toISOString() : source.updatedAt) : observedAt;
         const updated: DiscoveredProviderSession = { ...observation.session,
           section: phase, turnState: phase,
-          subtitle: phase === "working" ? "Claude Code is working" : "Ready to continue",
+          subtitle: phase === "working"
+            ? runningAgents ? runningAgentsSubtitle(runningAgents) : "Claude Code is working" : "Ready to continue",
           updatedAt: activityAt,
           claudeLifecycle: { phase, observedAt },
           claudeRevision: ++this.lifecycleRevision,
         };
         if (completed?.lifecycle?.phase === "ready") updated.completionAt = completed.lifecycle.observedAt;
         else delete updated.completionAt;
+        if (runningAgents) updated.runningAgents = runningAgents;
+        else delete updated.runningAgents;
         observation.session = updated;
         const prepared = this.interactiveFocus.get(updated.id);
         if (prepared && prepared.metadataPath === observation.metadataPath) prepared.session = {
@@ -903,7 +954,32 @@ export class ClaudeProvider implements ProviderAdapter {
     lifecycle.alert = false;
   }
 
+  private async restoredCursorProcess(processes: ProcessRecord[]) {
+    const candidates = processes.filter(row => row.command.endsWith("/Cursor.app/Contents/MacOS/Cursor")
+      && !/(?:^|\s)--user-data-dir(?:=|\s)/.test(row.arguments));
+    const [candidate] = candidates;
+    if (!candidate || candidates.length !== 1) return undefined;
+    const { pid } = candidate;
+    const startedAt = await this.environment.processStartedAt(pid);
+    const processStartToken = processInstanceToken(pid, startedAt);
+    if (!startedAt || !processStartToken || (candidate.processStartToken && candidate.processStartToken !== processStartToken)) {
+      return undefined;
+    }
+    return { startedAt, binding: { pid, processStartToken } };
+  }
+
   async resolveForFocus(sessionId: string): Promise<DiscoveredProviderSession | undefined> {
+    const restored = this.restoredCursorFocus.get(sessionId);
+    if (restored?.controlTarget?.kind === "cursor_claude_tab" && restored.controlTarget.restored) {
+      const processes = this.environment.processesFresh
+        ? await this.environment.processesFresh() : await this.environment.processes();
+      const cursor = await this.restoredCursorProcess(processes);
+      const route = restored.controlTarget;
+      if (!cursor || cursor.binding.pid !== route.pid || cursor.binding.processStartToken !== route.processStartToken) return undefined;
+      const match = (await restoredCursorClaudeTabs(this.environment)).find(row => row.sessionId === sessionId);
+      if (!match || match.tab.workspace !== restored.cwd) return undefined;
+      return { ...restored, controlTarget: { ...route, tab: match.tab } };
+    }
     const desktop = this.knownDesktop.get(sessionId);
     const profile = desktop?.historyIdentity?.desktop?.profile;
     if (desktop?.controlTarget?.kind === "url" && (profile === "Claude" || profile === "Claude-3p")) {
@@ -1164,6 +1240,39 @@ export class ClaudeProvider implements ProviderAdapter {
     };
   }
 
+  /**
+   * Subagents this Claude process is running, read from Claude's own
+   * subagents/<agent>.meta.json: it sets `finished` when an agent stops and
+   * clears it on resume. Older Claude versions never set it, so only metas
+   * written by the current process count, and only while the agent has
+   * written something in the last two hours.
+   */
+  private async runningAgents(transcript: string, processStartedAt: Date | undefined)
+    : Promise<DiscoveredProviderSession["runningAgents"]> {
+    if (!processStartedAt) return undefined;
+    const directory = path.join(transcript.replace(/\.jsonl$/, ""), "subagents");
+    const metas = (await this.environment.directory(directory))
+      .filter(file => /^agent-[A-Za-z0-9_-]{1,64}\.meta\.json$/.test(file)).slice(0, 256);
+    const running: { description?: string; modifiedAt: number }[] = [];
+    const activeSince = this.environment.now().valueOf() - runningAgentQuietMs;
+    for (const file of metas) {
+      const metaPath = path.join(directory, file);
+      const stamp = await this.environment.stamp(metaPath);
+      if (!stamp || stamp.modifiedAt.valueOf() < processStartedAt.valueOf()) continue;
+      // A killed agent may never be marked finished; long silence ends it.
+      const transcriptStamp = await this.environment.stamp(metaPath.replace(/\.meta\.json$/, ".jsonl"));
+      if (Math.max(stamp.modifiedAt.valueOf(), transcriptStamp?.modifiedAt.valueOf() ?? 0) < activeSince) continue;
+      let meta: unknown;
+      try { meta = JSON.parse(await this.environment.read(metaPath, 16 * 1_024) ?? ""); } catch { continue; }
+      if (!isRecord(meta) || meta.finished === true) continue;
+      const description = string(meta.description).trim().slice(0, 256);
+      running.push({ ...(description ? { description } : {}), modifiedAt: stamp.modifiedAt.valueOf() });
+    }
+    if (!running.length) return undefined;
+    const latest = running.sort((left, right) => right.modifiedAt - left.modifiedAt)[0]!;
+    return { count: Math.min(running.length, 99), ...(latest.description ? { description: latest.description } : {}) };
+  }
+
   private async transcriptSummary(file: string, stamp: FileStamp | undefined): Promise<TranscriptSummary> {
     const previous = this.summaries.get(file);
     if (stamp && previous?.stamp?.size === stamp.size && previous.stamp.modifiedAt === stamp.modifiedAt.valueOf()) {
@@ -1310,6 +1419,11 @@ function claudeBackgroundTarget(
   return executable ? { jobId, cwd, executable, application } : undefined;
 }
 
+function runningAgentsSubtitle(agents: NonNullable<DiscoveredProviderSession["runningAgents"]>): string {
+  const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
+  return agents.description ? `${count} · ${agents.description}` : count;
+}
+
 function claudeTranscriptPath(home: string, sessionID: string, cwd: string): string {
   const project = cwd.replaceAll("/", "-").replaceAll(".", "-").replaceAll("_", "-");
   return path.join(home, ".claude", "projects", project, `${sessionID}.jsonl`);
@@ -1323,6 +1437,7 @@ async function claudeTranscriptSummary(
   if (!content) return undefined;
   let firstUser = "";
   let customTitle = "";
+  let aiTitle = "";
   let completed = false;
   let activityAt: string | undefined;
   let lifecycle: TranscriptSummary["lifecycle"];
@@ -1342,6 +1457,7 @@ async function claudeTranscriptSummary(
       }
       if (!isRecord(value) || value.isSidechain === true) continue;
       if (value.type === "custom-title") customTitle = string(value.customTitle || value.title);
+      if (value.type === "ai-title") aiTitle = string(value.aiTitle) || aiTitle;
       if (!firstUser && value.type === "user") firstUser = claudeUserText(value);
       // Only an explicit completed assistant turn is a recovery signal. Tool
       // calls, partial streams and later user input invalidate older completion;
@@ -1365,7 +1481,7 @@ async function claudeTranscriptSummary(
         : undefined;
     }
   }
-  return { customTitle, firstUser, completed, ...(activityAt ? { activityAt } : {}), ...(lifecycle ? { lifecycle } : {}) };
+  return { customTitle, firstUser, completed, ...(aiTitle ? { aiTitle } : {}), ...(activityAt ? { activityAt } : {}), ...(lifecycle ? { lifecycle } : {}) };
 }
 
 function claudeUserText(value: Record<string, unknown>): string {

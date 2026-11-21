@@ -19,7 +19,7 @@ import { activateMenuPill, activateSessionNotification, menuPresentation } from 
 import { NativeSessionControls } from "../session-controls.js";
 import { FakeNativeHelper } from "../native-helper.js";
 import { ClaudeDesktopSessions } from "./claude-desktop.js";
-import { groupSessions, sessionAction } from "../../../app/src/session-groups.js";
+import { groupSessions, selectSessions, sessionAction } from "../../../app/src/session-groups.js";
 
 const home = "/Users/me";
 const cwd = `${home}/Codes/agent-visor`;
@@ -395,6 +395,105 @@ describe("Herdr hosted conversations", () => {
 });
 
 describe("Claude Code extension in Cursor", () => {
+  it("finds two restored Cursor conversations by title and UUID before either worker starts", async () => {
+    const environment = new FixtureEnvironment();
+    const first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const storage = `${home}/Library/Application Support/Cursor/User`;
+    const database = `${storage}/workspaceStorage/open/state.vscdb`;
+    const windows = `${storage}/globalStorage/storage.json`;
+    environment.processRows = [{ pid: 7, parentPID: 1, command: "/Applications/Cursor.app/Contents/MacOS/Cursor", arguments: "Cursor" }];
+    environment.starts.set(7, now);
+    environment.files.set(windows, JSON.stringify({ windowsState: { openedWindows: [{ folder: `file://${cwd}` }] } }));
+    environment.directories.set(`${storage}/workspaceStorage`, ["open"]);
+    environment.files.set(`${storage}/workspaceStorage/open/workspace.json`, JSON.stringify({ folder: `file://${cwd}` }));
+    const tab = (title: string, sessionID: string) => ({ id: "workbench.editors.webviewInput",
+      value: JSON.stringify({ title, providedId: "claudeVSCodePanel", extensionId: "Anthropic.claude-code",
+        state: JSON.stringify({ sessionID }) }) });
+    const setTabs = (...editors: ReturnType<typeof tab>[]) => environment.sqliteRows.set(database, [{
+      value: JSON.stringify({ "editorpart.state": { serializedGrid: { root: { type: "leaf", data: { editors } } } } }),
+    }]);
+    const a = tab("knowledge-phase-1", first);
+    const b = tab("knowledge-phase-2", second);
+    const transcript = `${home}/.claude/projects/-Users-me-Codes-agent-visor/${second}.jsonl`;
+    environment.stamps.set(transcript, { modifiedAt: new Date("2026-08-01T08:00:00Z"), size: 100 });
+    setTabs(a, b);
+    const focus = vi.fn(async (_target: unknown) => {});
+    const helper = Object.assign(new FakeNativeHelper(), { focusCursorClaudeTab: focus });
+    const provider = new ClaudeProvider(environment);
+    const repository = new SessionRepository([provider], { now: () => now });
+    repository.setControls(new NativeSessionControls(helper));
+    try {
+      await repository.refresh();
+      const sessions = repository.current().sessions;
+      expect(selectSessions(sessions, "kno", now).orderedSessions.map(s => s.id).sort()).toEqual([first, second]);
+      expect(selectSessions(sessions, second, now).orderedSessions.map(s => s.id)).toEqual([second]);
+      const menu = () => menuPresentation(repository.current(), [], +now);
+      expect(menu().pills.map(pill => pill.id).sort()).toEqual([first, second]);
+      for (const pill of menu().pills) {
+        expect(pill).toMatchObject({ phase: "history", lifecycleStatus: "saved", attentionTier: "history",
+          defaultOverflowEligible: true, owner: "Cursor" });
+        expect(pill.completionUnseen).toBeUndefined();
+      }
+      const dispatch = vi.fn();
+      const clickSecond = () => activateMenuPill(
+        { version: 1, type: "event", event: "activate_pill", sessionId: second }, repository, dispatch);
+      await clickSecond();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(focus).toHaveBeenLastCalledWith(expect.objectContaining({
+        pid: 7, restored: true, sessionId: second, title: "knowledge-phase-2", index: 1, count: 2, workspace: cwd,
+      }));
+      // A restored tab with the same label cannot take over the missing UUID.
+      setTabs(a, tab("knowledge-phase-2", first));
+      await clickSecond();
+      expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ action: "session_focus_failed" }));
+      expect(focus).toHaveBeenCalledTimes(1);
+      setTabs(a, b);
+      environment.starts.set(7, new Date(+now + 1000));
+      expect(await repository.focusSession(first)).toBeTruthy();
+      expect(focus).toHaveBeenCalledTimes(1);
+      environment.starts.set(7, now);
+      environment.directories.set(`${storage}/workspaceStorage`, ["open", "older"]);
+      environment.files.set(`${storage}/workspaceStorage/older/workspace.json`, JSON.stringify({ folder: `file://${cwd}` }));
+      await repository.refresh();
+      expect(repository.current().sessions.map(s => s.id)).not.toContain(first);
+      environment.directories.set(`${storage}/workspaceStorage`, ["open"]);
+      setTabs(a, a, b);
+      await repository.refresh();
+      expect(repository.current().sessions.map(s => s.id)).not.toContain(first);
+      setTabs(a, b);
+      environment.processRows.push({ pid: 42, parentPID: 7,
+        command: `${home}/.cursor/extensions/anthropic.claude-code/resources/native-binary/claude`, arguments: "claude" });
+      environment.stamps.set(transcript, { modifiedAt: now, size: 100 });
+      environment.starts.set(42, now);
+      environment.directories.set(`${home}/.claude/sessions`, ["42.json"]);
+      environment.files.set(`${home}/.claude/sessions/42.json`, JSON.stringify({
+        sessionId: second, cwd, kind: "interactive", entrypoint: "claude-vscode", status: "busy", startedAt: +now,
+      }));
+      await repository.refresh();
+      expect(repository.current().sessions.filter(s => s.id === second)).toHaveLength(1);
+      expect(menu().pills.map(({ id, phase }) => [id, phase])).toEqual([[second, "working"], [first, "history"]]);
+      expect(await repository.focusSession(second)).toBeUndefined();
+      expect(focus).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: second, workerPID: 42 }));
+      const worker = `${home}/.claude/sessions/42.json`;
+      environment.files.set(worker, JSON.stringify({
+        sessionId: second, cwd, kind: "interactive", entrypoint: "claude-vscode", status: "idle", startedAt: +now,
+      }));
+      await repository.refresh();
+      expect(menu().pills[0]).toMatchObject({ id: second, attentionTier: "ready", completionUnseen: true });
+      environment.processRows = environment.processRows.filter(p => p.pid !== 42);
+      environment.directories.set(`${home}/.claude/sessions`, []);
+      await repository.refresh();
+      const restored = menu().pills.find(pill => pill.id === second);
+      expect(restored).toMatchObject({ lifecycleStatus: "saved", attentionTier: "history" });
+      expect(restored?.completionUnseen).toBeUndefined();
+      environment.files.set(windows, JSON.stringify({ windowsState: { openedWindows: [] } }));
+      await repository.refresh();
+      expect(repository.current().sessions.map(s => s.id)).not.toContain(first);
+      expect(menu().pills).toHaveLength(0);
+    } finally { await repository.close(); }
+  });
+
   it("selects the existing Claude tab in its Cursor workspace before clearing attention", async () => {
     const environment = new FixtureEnvironment();
     const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -462,6 +561,41 @@ describe("Claude Code extension in Cursor", () => {
       expect(helper.selected).toBe("codes-cleanup");
       expect(unread()).toBe(false);
       expect(helper.focusRequests).toEqual([]);
+    } finally {
+      await repository.close();
+    }
+  });
+
+  it.each([
+    { nameSource: "derived", customTitle: undefined, expected: "Cursor conversation title" },
+    { nameSource: "derived", customTitle: "Manually renamed conversation", expected: "Manually renamed conversation" },
+    { nameSource: "user", customTitle: undefined, expected: "Named worker" },
+  ])("shows $expected in the pill with $nameSource worker metadata", async ({ nameSource, customTitle, expected }) => {
+    const environment = new FixtureEnvironment();
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const transcript = `${home}/.claude/projects/-Users-me-Codes-agent-visor/${id}.jsonl`;
+    environment.processRows = [
+      { pid: 42, parentPID: 7, command: `${home}/.cursor/extensions/anthropic.claude-code-2.1.325-darwin-arm64/resources/native-binary/claude`, arguments: "claude" },
+      { pid: 7, parentPID: 1, command: "/Applications/Cursor.app/Contents/MacOS/Cursor", arguments: "Cursor" },
+    ];
+    environment.directories.set(`${home}/.claude/sessions`, ["42.json"]);
+    environment.files.set(`${home}/.claude/sessions/42.json`, JSON.stringify({
+      sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status: "busy",
+      name: nameSource === "derived" ? "codes-30" : "Named worker", nameSource,
+    }));
+    const prompt = JSON.stringify({ type: "user", timestamp: "2026-08-22T07:59:00.000Z",
+      message: { content: "A fixture prompt" } });
+    const titles = [{ type: "ai-title", sessionId: id, aiTitle: "Cursor conversation title" },
+      ...(customTitle ? [{ type: "custom-title", sessionId: id, customTitle }] : [])];
+    const tail = [prompt, ...titles.map(record => JSON.stringify(record))].join("\n") + "\n";
+    environment.headTails.set(transcript, { head: prompt, tail });
+    environment.stamps.set(transcript, { modifiedAt: now, size: tail.length });
+    const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+    try {
+      await repository.refresh();
+      expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toMatchObject([
+        { id, owner: "Cursor", title: expected, phase: "working" },
+      ]);
     } finally {
       await repository.close();
     }
@@ -1960,5 +2094,128 @@ describe("live provider adapters", () => {
   it("keeps Auggie observe-only until its documented hook reports a session", async () => {
     const environment = new FixtureEnvironment();
     await expect(new AuggieProvider(environment).discover()).resolves.toEqual([]);
+  });
+});
+
+describe("Claude background agents", () => {
+  // knowledge-phase-3: the main reply ended (Stop) while a background agent kept
+  // working, and a previous Claude process for the same conversation stayed idle.
+  function backgroundAgentFixture() {
+    const environment = new FixtureEnvironment();
+    const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const project = `${home}/.claude/projects/-Users-me-Codes-agent-visor`;
+    const transcript = `${project}/${id}.jsonl`;
+    const subagents = `${project}/${id}/subagents`;
+    const cursorBinary = `${home}/.cursor/extensions/anthropic.claude-code/resources/native-binary/claude`;
+    environment.processRows = [
+      { pid: 10149, parentPID: 7, command: cursorBinary, arguments: "claude" },
+      { pid: 74345, parentPID: 7, command: cursorBinary, arguments: "claude" },
+      { pid: 7, parentPID: 1, command: "/Applications/Cursor.app/Contents/MacOS/Cursor", arguments: "Cursor" },
+    ];
+    const oldStart = new Date("2026-08-21T21:54:51Z");
+    const newStart = new Date("2026-08-22T07:44:18Z");
+    environment.starts.set(10149, oldStart);
+    environment.starts.set(74345, newStart);
+    environment.directories.set(`${home}/.claude/sessions`, ["10149.json", "74345.json"]);
+    const worker = (pid: number, status: string, startedAt: Date) => {
+      const file = `${home}/.claude/sessions/${pid}.json`;
+      environment.files.set(file, JSON.stringify({
+        pid, sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status, startedAt: +startedAt,
+        name: "knowledge-phase-3", nameSource: "user",
+      }));
+      environment.stamps.set(file, { modifiedAt: pid === 10149 ? new Date("2026-08-22T03:40:36Z") : new Date("2026-08-22T07:45:15Z"), size: 100 });
+    };
+    worker(10149, "idle", oldStart);
+    worker(74345, "busy", newStart);
+    const tail = [
+      { type: "custom-title", customTitle: "knowledge-phase-3" },
+      { type: "assistant", timestamp: "2026-08-22T07:45:32Z", message: { stop_reason: "end_turn" } },
+    ].map(record => JSON.stringify(record)).join("\n");
+    environment.headTails.set(transcript, { head: "", tail });
+    environment.stamps.set(transcript, { modifiedAt: new Date("2026-08-22T07:45:32Z"), size: tail.length });
+    const agent = (name: string, meta: Record<string, unknown>, modifiedAt: Date) => {
+      environment.files.set(`${subagents}/${name}.meta.json`, JSON.stringify(meta));
+      environment.stamps.set(`${subagents}/${name}.meta.json`, { modifiedAt, size: 200 });
+    };
+    environment.directories.set(subagents, [
+      "agent-a5c5272cd95faf1a1.jsonl", "agent-a5c5272cd95faf1a1.meta.json",
+      "agent-ab2af3f54151b0690.jsonl", "agent-ab2af3f54151b0690.meta.json",
+      "agent-legacy0000000001.meta.json",
+    ]);
+    // Finished in this process, unfinished from an older Claude without the flag, and the live one.
+    agent("agent-a5c5272cd95faf1a1", { agentType: "fork", description: "Write A0 knowledge design doc", finished: true },
+      new Date("2026-08-22T07:50:00Z"));
+    agent("agent-legacy0000000001", { agentType: "general-purpose", description: "Old agent" },
+      new Date("2026-08-20T10:00:00Z"));
+    agent("agent-ab2af3f54151b0690", { agentType: "fork", description: "Talos review loop on 3 PRs" },
+      new Date("2026-08-22T07:45:26Z"));
+    const finishAgent = () => {
+      agent("agent-ab2af3f54151b0690", { agentType: "fork", description: "Talos review loop on 3 PRs", finished: true },
+        new Date("2026-08-22T07:58:00Z"));
+      worker(74345, "idle", newStart);
+      environment.stamps.set(`${home}/.claude/sessions/74345.json`, { modifiedAt: new Date("2026-08-22T07:58:30Z"), size: 100 });
+    };
+    return { environment, id, finishAgent };
+  }
+
+  it("keeps a session Working with its running background agent after the main reply's Stop", async () => {
+    const { environment, id, finishAgent } = backgroundAgentFixture();
+    const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+    const pill = () => menuPresentation(repository.current(), [], +now).navigatorPills.find(p => p.id === id);
+    try {
+      await repository.refresh();
+      repository.applyHook({ sessionId: id, cwd, provider: "claude_code", event: "Stop", status: "waiting_for_input",
+        receivedAt: "2026-08-22T07:45:32.700Z" });
+      expect(repository.current().sessions.filter(session => session.id === id)).toHaveLength(1);
+      expect(pill()).toMatchObject({
+        phase: "working", lifecycleStatus: "working", backgroundAgentCount: 1,
+        subtitle: "1 agent running · Talos review loop on 3 PRs",
+      });
+      expect(pill()?.completionUnseen).toBeUndefined();
+      expect(pill()?.attentionTier).not.toBe("ready");
+      expect(pill()?.inspector?.detailRows).toContainEqual({ label: "Agents", value: "1 running · Talos review loop on 3 PRs" });
+      expect(pill()?.accessibilityLabel).toContain("1 agent running");
+
+      finishAgent();
+      await repository.refresh();
+      repository.applyHook({ sessionId: id, cwd, provider: "claude_code", event: "Stop", status: "waiting_for_input",
+        receivedAt: "2026-08-22T07:58:40.000Z" });
+      expect(pill()).toMatchObject({ phase: "ready", lifecycleStatus: "ready", completionUnseen: true });
+      expect(pill()?.backgroundAgentCount).toBeUndefined();
+    } finally {
+      await repository.close();
+    }
+  });
+
+  it("stays Working when Claude's status file says idle while a subagent still works", async () => {
+    const { environment, id } = backgroundAgentFixture();
+    environment.files.set(`${home}/.claude/sessions/74345.json`, JSON.stringify({
+      pid: 74345, sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status: "idle",
+      startedAt: +environment.starts.get(74345)!, name: "knowledge-phase-3", nameSource: "user",
+    }));
+    const [row] = (await new ClaudeProvider(environment).discover()).filter(session => session.id === id);
+    expect(row).toMatchObject({ turnState: "working", runningAgents: { count: 1, description: "Talos review loop on 3 PRs" } });
+  });
+
+  it("stops counting an unfinished subagent after two quiet hours", async () => {
+    const { environment, id } = backgroundAgentFixture();
+    const subagents = `${home}/.claude/projects/-Users-me-Codes-agent-visor/${id}/subagents`;
+    environment.starts.set(74345, new Date("2026-08-22T05:00:00Z"));
+    environment.stamps.set(`${subagents}/agent-ab2af3f54151b0690.meta.json`, { modifiedAt: new Date("2026-08-22T05:30:00Z"), size: 200 });
+    environment.stamps.set(`${subagents}/agent-ab2af3f54151b0690.jsonl`, { modifiedAt: new Date("2026-08-22T05:59:00Z"), size: 2_000 });
+    const [quiet] = (await new ClaudeProvider(environment).discover()).filter(session => session.id === id);
+    expect(quiet?.runningAgents).toBeUndefined();
+    environment.stamps.set(`${subagents}/agent-ab2af3f54151b0690.jsonl`, { modifiedAt: new Date("2026-08-22T06:01:00Z"), size: 2_100 });
+    const [active] = (await new ClaudeProvider(environment).discover()).filter(session => session.id === id);
+    expect(active?.runningAgents).toEqual({ count: 1, description: "Talos review loop on 3 PRs" });
+  });
+
+  it("binds a conversation claimed by two Claude processes to the newest process", async () => {
+    const { environment, id } = backgroundAgentFixture();
+    const sessions = await new ClaudeProvider(environment).discover();
+    const rows = sessions.filter(session => session.id === id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ turnState: "working",
+      controlTarget: { kind: "cursor_claude_tab", workerPID: 74345 } });
   });
 });

@@ -119,7 +119,7 @@ export function menuPresentation(
   const { sessions: presentedSessions } = sessionPresenceProjection(snapshot.sessions);
   const ordered = presentedSessions
     .map((session) => menuSession(session, now))
-    .filter((session) => Date.parse(session.updatedAt) >= cutoff || hasUnopenedCompletion(session))
+    .filter((session) => session.restoredCursorTab || Date.parse(session.updatedAt) >= cutoff || hasUnopenedCompletion(session))
     .filter(sessionHasUsableOriginalAppOpen)
     .sort((left, right) => {
       // Reviewed Saved rows remain recent shortcuts. Explicit unopened
@@ -159,6 +159,11 @@ function menuSession(
   session: SessionSnapshot["sessions"][number],
   now: number,
 ): MenuSession {
+  // A restored editor is a navigation shortcut. Keep prior worker attention
+  // in the repository until a verified open acknowledges it.
+  if (session.restoredCursorTab) {
+    return { ...session, section: "history", attentionTier: "history", completionUnseen: false };
+  }
   const lifecycle = sessionLifecyclePresentation(session);
   const currentAttention = session.attention?.evidence === "current"
     && lifecycle.status !== "closed";
@@ -203,7 +208,8 @@ function hasUnopenedCompletion(session: MenuSession): boolean {
 }
 
 function isAmbientSession(session: SessionSnapshot["sessions"][number]): boolean {
-  if (session.retainedShortcut === true && session.ambientEligible === true
+  if (session.codexAttachedParentId) return false;
+  if ((session.restoredCursorTab || session.retainedShortcut === true) && session.ambientEligible === true
     && session.sessionClass === "interactive" && !session.managedBy
     && session.sessionState?.conversation !== "archived") return true;
   // An existing safe Open route can carry completion attention without
@@ -240,7 +246,10 @@ function presentationPill(
     ? session.owner : session.source;
   const lifecycle = sessionLifecyclePresentation(session);
   const presence = sessionPresencePresentation(session);
+  // Running subagents mean the session is not done, even after a main reply.
+  const agents = lifecycle.status === "working" ? session.runningAgents : undefined;
   const detailRows = [
+    ...(agents ? [{ label: "Agents", value: [`${agents.count} running`, agents.description].filter(Boolean).join(" · ") }] : []),
     ...(session.sourceProfile ? [{ label: "Profile", value: session.sourceProfile }] : []),
     ...(presence.group === "history" && session.completionUnseen
       ? [{ label: "Review", value: "Unopened" }]
@@ -264,6 +273,7 @@ function presentationPill(
     ...(session.attentionTier ? { attentionTier: session.attentionTier } : {}),
     ...(session.completionUnseen ? { completionUnseen: true } : {}),
     ...(session.failureAlert !== undefined ? { failureAlert: session.failureAlert } : {}),
+    ...(agents ? { backgroundAgentCount: agents.count } : {}),
     lifecycleStatus: lifecycle.status,
     ...(session.inactive ? { inactive: true } : {}),
     inspector: {
@@ -279,6 +289,7 @@ function presentationPill(
     accessibilityLabel: [
       title,
       lifecycle.label,
+      ...(agents ? [`${agents.count} agent${agents.count === 1 ? "" : "s"} running`] : []),
       ...(session.inactive ? ["Inactive"] : []),
       ...(presence.group === "unavailable" ? [unavailablePresenceNotice] : []),
       ...(presence.attention?.evidence === "last_known" ? [presence.attention.label] : []),

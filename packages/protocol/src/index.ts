@@ -204,6 +204,8 @@ export const sessionSummarySchema = z.object({
   ambientEligible: z.boolean().optional(),
   /** Previously verified original-app shortcut; never proof of live presence. */
   retainedShortcut: z.boolean().optional(),
+  /** An exact Claude extension tab in Cursor's current restore layout, without a worker. */
+  restoredCursorTab: z.literal(true).optional(),
   /** Claude terminal presence, independent of worker activity and resumability. */
   claudePresence: z.enum([
     "interactive", "conversation", "overview", "not_displayed", "unrecognized_title",
@@ -211,10 +213,16 @@ export const sessionSummarySchema = z.object({
   ]).optional(),
   /** Recorded managing client; independent of the provider used for navigation. */
   managedBy: z.literal("Agent Room").optional(),
+  codexAttachedParentId: z.string().optional(),
   attentionTier: sessionAttentionTierSchema.optional(),
   completionUnseen: z.boolean().optional(),
   /** True for a newly observed Claude failure; false keeps old failures searchable without an ambient pill. */
   failureAlert: z.boolean().optional(),
+  /** Subagents the live provider process is still running; the latest one's description. */
+  runningAgents: z.object({
+    count: z.number().int().min(1).max(99),
+    description: z.string().min(1).max(256).optional(),
+  }).strict().optional(),
   /** State used for actions; section remains a list/attention presentation. */
   sessionState: sessionStateSchema.optional(),
   /** Changes when provider state or action availability changes. */
@@ -1106,6 +1114,8 @@ export const nativeHelperPillSchema = z.object({
   completionUnseen: z.boolean().optional(),
   /** Marks a needs-you pill that can be explicitly dismissed as a failure. */
   failureAlert: z.boolean().optional(),
+  /** Subagents still running in this session; the pill shows a marker. */
+  backgroundAgentCount: z.number().int().min(1).max(99).optional(),
   // Omitted on older wire messages to preserve the helper's legacy overflow
   // behavior. New presentations set this explicitly so the helper does not
   // infer eligibility (or automation status) from catalog membership.
@@ -1144,7 +1154,8 @@ export const nativeHelperFocusTargetSchema = z.object({
 
 export const nativeHelperCursorClaudeTabTargetSchema = z.object({
   pid: z.number().int().positive().max(2_147_483_647),
-  workerPID: z.number().int().positive().max(2_147_483_647),
+  workerPID: z.number().int().positive().max(2_147_483_647).optional(),
+  restored: z.literal(true).optional(),
   processStartToken: z.string().min(1).max(128),
   sessionId: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i),
   cwd: z.string().startsWith("/").max(4_096),
@@ -1154,7 +1165,9 @@ export const nativeHelperCursorClaudeTabTargetSchema = z.object({
   count: z.number().int().min(1).max(128),
   title: z.string().min(1).max(512),
   windowFrame: rectangleSchema.optional(),
-}).strict();
+}).strict().refine(target => target.restored
+  ? target.workerPID === undefined && target.cwd === target.workspace
+  : target.workerPID !== undefined && target.workerPID !== target.pid);
 
 export const nativeHelperCodexThreadTargetSchema = z.object({
   pid: z.number().int().positive().max(2_147_483_647),
@@ -1471,6 +1484,23 @@ export const nativeHelperScreenSchema = z.object({
 
 // The process-provenance result has two states under one result type. A plain
 // union keeps both state variants valid without duplicating a discriminant.
+export const nativeHelperFocusFailureReasonSchema = z.enum([
+  "invalid_target", "process_missing", "process_terminated", "bundle_mismatch",
+  "profile_unavailable", "executable_mismatch", "profile_ambiguous", "profile_mismatch",
+  "deep_link_rejected", "activation_failed", "pre_creation_failed", "native_creation_uncertain", "surface_unavailable",
+  "cursor_accessibility_unavailable", "cursor_tab_binding_unavailable", "cursor_target_changed",
+  "cursor_worker_changed", "cursor_window_binding_changed", "cursor_window_focus_lost",
+  "cursor_tab_handle_changed", "cursor_selected_session_changed",
+  "cursor_tab_hit_unavailable", "cursor_selection_unconfirmed", "cursor_input_focus_unconfirmed",
+  "cursor_window_missing", "cursor_window_unreadable", "cursor_workspace_title_mismatch", "cursor_workspace_document_mismatch", "cursor_window_ambiguous",
+  "cursor_tab_scan_deadline", "cursor_tab_scan_budget", "cursor_tab_group_missing", "cursor_tab_group_ambiguous",
+  "cursor_tab_children_invalid", "cursor_tab_title_missing", "cursor_tab_title_ambiguous",
+  "cursor_tab_count_mismatch", "cursor_tab_index_mismatch",
+]);
+
+/** Reason codes of earlier attempts of one helper request, oldest first. */
+export const nativeHelperRetriedAfterSchema = z.array(nativeHelperFocusFailureReasonSchema).min(1).max(4);
+
 const nativeHelperResultSchema = z.union([
   z.object({
     type: z.literal("ghostty_terminal_views"),
@@ -1498,6 +1528,7 @@ const nativeHelperResultSchema = z.union([
   }).strict(),
   z.object({
     type: z.literal("accepted"),
+    retriedAfter: nativeHelperRetriedAfterSchema.optional(),
   }).strict(),
   z.object({
     type: z.literal("ghostty_resume_dispatched"),
@@ -1515,19 +1546,83 @@ const nativeHelperResultSchema = z.union([
   }).strict(),
 ]);
 
-export const nativeHelperFocusFailureReasonSchema = z.enum([
-  "invalid_target", "process_missing", "process_terminated", "bundle_mismatch",
-  "profile_unavailable", "executable_mismatch", "profile_ambiguous", "profile_mismatch",
-  "deep_link_rejected", "activation_failed", "pre_creation_failed", "native_creation_uncertain", "surface_unavailable",
-  "cursor_accessibility_unavailable", "cursor_tab_binding_unavailable", "cursor_target_changed",
-  "cursor_worker_changed", "cursor_window_binding_changed", "cursor_window_focus_lost",
-  "cursor_tab_handle_changed", "cursor_selected_session_changed",
-  "cursor_tab_hit_unavailable", "cursor_selection_unconfirmed", "cursor_input_focus_unconfirmed",
-  "cursor_window_missing", "cursor_workspace_title_mismatch", "cursor_workspace_document_mismatch", "cursor_window_ambiguous",
+
+const axErrorSchema = z.number().int().min(-2_147_483_648).max(2_147_483_647);
+const cursorWindowBindingReasons = new Set([
+  "cursor_window_missing", "cursor_window_unreadable", "cursor_workspace_title_mismatch",
+  "cursor_workspace_document_mismatch", "cursor_window_ambiguous",
+]);
+/** What a failed Cursor window binding read. Counts, lengths, flags and AXError codes only: no titles or paths. */
+export const nativeHelperCursorWindowEvidenceSchema = z.object({
+  verificationStage: z.enum(["initial_binding", "revalidation"]),
+  windowReads: z.number().int().min(0).max(10_000),
+  waitedMs: z.number().int().min(0).max(60_000),
+  slowestReadMs: z.number().int().min(0).max(60_000),
+  windowListError: axErrorSchema.optional(),
+  windows: z.array(z.object({
+    titleError: axErrorSchema.optional(),
+    titleLength: z.number().int().min(0).max(4_096),
+    hasWorkspaceName: z.boolean(),
+    titleMatches: z.boolean(),
+  }).strict()).max(32),
+}).strict();
+
+const cursorTabHitReasons = new Set(["cursor_tab_hit_unavailable", "cursor_selection_unconfirmed"]);
+const axRoleSchema = z.string().regex(/^(AX[A-Za-z]{0,60}|other)$/);
+const boundedMsSchema = z.number().int().min(0).max(60_000);
+/** What the last Cursor tab click attempt saw. Roles, AXError codes, geometry and timing only: no titles or paths. */
+export const nativeHelperCursorTabHitEvidenceSchema = z.object({
+  step: z.enum([
+    "tab_not_current", "frame_unreadable", "frame_too_small", "hit_missed", "reveal_failed",
+    "window_not_focused", "focus_rejected", "keyboard_focus_unconfirmed", "key_event_unavailable", "click_posted",
+  ]),
+  tabFrame: z.object({
+    x: z.number().int().min(-100_000).max(100_000),
+    y: z.number().int().min(-100_000).max(100_000),
+    width: z.number().int().min(-100_000).max(100_000),
+    height: z.number().int().min(-100_000).max(100_000),
+  }).strict().optional(),
+  hitChecks: z.number().int().min(0).max(10_000),
+  lastHit: z.object({
+    error: axErrorSchema.optional(),
+    owner: z.enum(["cursor", "agent_visor", "other_app", "none"]),
+    ownerBundleId: z.string().regex(/^[A-Za-z0-9.-]{1,128}$/).optional(),
+    role: axRoleSchema.optional(),
+    stoppedRole: axRoleSchema.optional(),
+    depth: z.number().int().min(0).max(16),
+    durationMs: boundedMsSchema,
+  }).strict().optional(),
+  slowestHitMs: boundedMsSchema,
+  revealError: axErrorSchema.optional(),
+  focusError: axErrorSchema.optional(),
+  elapsedMs: boundedMsSchema,
+}).strict();
+
+const cursorTabStripReasons = new Set([
   "cursor_tab_scan_deadline", "cursor_tab_scan_budget", "cursor_tab_group_missing", "cursor_tab_group_ambiguous",
   "cursor_tab_children_invalid", "cursor_tab_title_missing", "cursor_tab_title_ambiguous",
-  "cursor_tab_count_mismatch", "cursor_tab_index_mismatch",
 ]);
+const boundedCountSchema = z.number().int().min(0).max(10_000);
+/** What Cursor's editor tab-strip reads saw when a tab binding failed. Counts and AXError codes only: no titles or labels. */
+export const nativeHelperCursorTabStripEvidenceSchema = z.object({
+  stage: z.enum(["initial_binding", "revalidation", "current_tab", "selection"]),
+  reads: boundedCountSchema,
+  reusedBinding: z.boolean(),
+  groupCount: boundedCountSchema,
+  groups: z.array(z.object({
+    children: boundedCountSchema,
+    nonTabs: boundedCountSchema,
+    unlabeled: boundedCountSchema,
+    withoutGroup: boundedCountSchema,
+    otherGroup: boundedCountSchema,
+    titleMatches: boundedCountSchema,
+  }).strict()).max(8),
+  readErrors: z.array(z.object({
+    code: axErrorSchema,
+    count: z.number().int().min(0).max(100_000),
+  }).strict()).max(8),
+  elapsedMs: boundedMsSchema,
+}).strict();
 
 const nativeHelperResponseEnvelopeSchema = z.discriminatedUnion("ok", [
   z.object({
@@ -1543,7 +1638,14 @@ const nativeHelperResponseEnvelopeSchema = z.discriminatedUnion("ok", [
       message: z.string().min(1).max(512),
       reason: nativeHelperFocusFailureReasonSchema.optional(),
       systemCode: z.number().int().min(-2_147_483_648).max(2_147_483_647).optional(),
-    }).strict(),
+      windowEvidence: nativeHelperCursorWindowEvidenceSchema.optional(),
+      tabHitEvidence: nativeHelperCursorTabHitEvidenceSchema.optional(),
+      tabStripEvidence: nativeHelperCursorTabStripEvidenceSchema.optional(),
+      retriedAfter: nativeHelperRetriedAfterSchema.optional(),
+    }).strict()
+      .refine(error => !error.windowEvidence || cursorWindowBindingReasons.has(error.reason ?? ""))
+      .refine(error => !error.tabHitEvidence || cursorTabHitReasons.has(error.reason ?? ""))
+      .refine(error => !error.tabStripEvidence || cursorTabStripReasons.has(error.reason ?? "")),
   }).strict(),
 ]);
 

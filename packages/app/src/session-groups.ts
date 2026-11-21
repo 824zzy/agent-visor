@@ -247,6 +247,7 @@ export function relativeSessionAge(updatedAt: string, now = new Date()): string 
 }
 
 function searchRank(session: SessionSummary, needle: string, now: Date): number {
+  if (session.id.toLowerCase() === needle) return 0;
   if (session.title.toLocaleLowerCase().includes(needle)) return 0;
   const presentation = sessionPresentation(session, now);
   const lifecycle = sessionLifecyclePresentation(session);

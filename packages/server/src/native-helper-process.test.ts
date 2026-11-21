@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NATIVE_HELPER_MAX_FRAME_BYTES, type SessionSnapshot } from "@agent-visor/protocol";
+import { NavigationDiagnostics } from "./navigation-diagnostics.js";
 import { activateMenuPill } from "./menu.js";
 import { NativeHelperProcess, type NativeHelperEvent } from "./native-helper.js";
 
@@ -77,6 +78,150 @@ describe("native helper framed connection", () => {
     if (server?.listening) await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(dataRoot, { recursive: true, force: true });
     vi.unstubAllEnvs();
+  });
+
+  it("writes title-free window evidence on the failed pill click", async () => {
+    helper = await NativeHelperProcess.start("/fixture/Helper.app/Contents/MacOS/helper", () => {});
+    const diagnostics = new NavigationDiagnostics(dataRoot);
+    const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const windowEvidence = { verificationStage: "initial_binding", windowReads: 14, waitedMs: 2410, slowestReadMs: 121,
+      windows: [{ titleError: -25204, titleLength: 0, hasWorkspaceName: false, titleMatches: false }] };
+    respond = request => peer.write(frame({ version: 1, id: request.id, ok: false, error: {
+      code: "failed", reason: "cursor_window_unreadable", message: "Cursor didn’t respond in time.",
+      windowEvidence,
+    } }));
+    await expect(diagnostics.run(sessionId, "standard", () => helper!.focusCursorClaudeTab({
+      pid: 7, workerPID: 42, processStartToken: "fixture", cwd: "/fixture/Codes", workspace: "/fixture/Codes",
+      group: 1, index: 1, count: 14, title: "ibm-support", sessionId,
+    }))).rejects.toThrow();
+    await diagnostics.flush();
+    const log = await readFile(path.join(dataRoot, "diagnostics/pill-navigation.jsonl"), "utf8");
+    const records = log.trim().split("\n").map(line => JSON.parse(line));
+    expect(records.find(record => record.stage === "helper_response")).toMatchObject({
+      clickId: records[0].clickId, requestId: requests[0].id, method: "focus_cursor_claude_tab",
+      outcome: "failed", reason: "cursor_window_unreadable", windowEvidence,
+    });
+    expect(log).not.toContain("ibm-support");
+    expect(log).not.toContain(sessionId);
+  });
+
+  it("writes title-free tab-hit evidence when the helper could not click the tab", async () => {
+    helper = await NativeHelperProcess.start("/fixture/Helper.app/Contents/MacOS/helper", () => {});
+    const diagnostics = new NavigationDiagnostics(dataRoot);
+    const sessionId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const tabHitEvidence = {
+      step: "hit_missed", tabFrame: { x: 619, y: -1375, width: 135, height: 35 }, hitChecks: 17,
+      lastHit: { owner: "other_app", ownerBundleId: "com.anthropic.claudefordesktop", role: "AXGroup",
+        stoppedRole: "AXWebArea", depth: 3, durationMs: 9 },
+      slowestHitMs: 121, elapsedMs: 1017,
+    };
+    respond = request => peer.write(frame({ version: 1, id: request.id, ok: false, error: {
+      code: "failed", reason: "cursor_tab_hit_unavailable",
+      message: "Agent Visor couldn’t verify selection of this Claude Code tab in Cursor.", tabHitEvidence,
+    } }));
+    await expect(diagnostics.run(sessionId, "standard", () => helper!.focusCursorClaudeTab({
+      pid: 7, workerPID: 42, processStartToken: "fixture", cwd: "/fixture/Codes", workspace: "/fixture/Codes",
+      group: 1, index: 6, count: 14, title: "swapnil-pr-review", sessionId,
+    }))).rejects.toThrow();
+    await diagnostics.flush();
+    const log = await readFile(path.join(dataRoot, "diagnostics/pill-navigation.jsonl"), "utf8");
+    const records = log.trim().split("\n").map(line => JSON.parse(line));
+    expect(records.find(record => record.stage === "helper_response")).toMatchObject({
+      outcome: "failed", reason: "cursor_tab_hit_unavailable", tabHitEvidence,
+    });
+    expect(log).not.toContain("swapnil-pr-review");
+    expect(log).not.toContain(sessionId);
+  });
+
+  it("writes title-free tab-strip evidence when the helper could not read the tab strip", async () => {
+    helper = await NativeHelperProcess.start("/fixture/Helper.app/Contents/MacOS/helper", () => {});
+    const diagnostics = new NavigationDiagnostics(dataRoot);
+    const sessionId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const tabStripEvidence = {
+      stage: "revalidation", reads: 9, reusedBinding: true, groupCount: 1,
+      groups: [{ children: 14, nonTabs: 0, unlabeled: 1, withoutGroup: 0, otherGroup: 0, titleMatches: 1 }],
+      readErrors: [{ code: -25204, count: 1 }], elapsedMs: 612,
+    };
+    respond = request => peer.write(frame({ version: 1, id: request.id, ok: false, error: {
+      code: "failed", reason: "cursor_tab_group_missing",
+      message: "Agent Visor couldn’t verify selection of this Claude Code tab in Cursor.", tabStripEvidence,
+    } }));
+    await expect(diagnostics.run(sessionId, "standard", () => helper!.focusCursorClaudeTab({
+      pid: 7, workerPID: 42, processStartToken: "fixture", cwd: "/fixture/Codes", workspace: "/fixture/Codes",
+      group: 1, index: 0, count: 14, title: "aif-on-call", sessionId,
+    }))).rejects.toThrow();
+    await diagnostics.flush();
+    const log = await readFile(path.join(dataRoot, "diagnostics/pill-navigation.jsonl"), "utf8");
+    const records = log.trim().split("\n").map(line => JSON.parse(line));
+    expect(records.find(record => record.stage === "helper_response")).toMatchObject({
+      outcome: "failed", reason: "cursor_tab_group_missing", tabStripEvidence,
+    });
+    expect(log).not.toContain("aif-on-call");
+    expect(log).not.toContain(sessionId);
+  });
+
+  it("logs which transient Cursor failures the helper retried past, on success and on failure", async () => {
+    helper = await NativeHelperProcess.start("/fixture/Helper.app/Contents/MacOS/helper", () => {});
+    const diagnostics = new NavigationDiagnostics(dataRoot);
+    const sessionId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const target = {
+      pid: 7, workerPID: 42, processStartToken: "fixture", cwd: "/fixture/Codes", workspace: "/fixture/Codes",
+      group: 1, index: 0, count: 14, title: "aif-on-call", sessionId,
+    };
+    respond = request => peer.write(frame({ version: 1, id: request.id, ok: true,
+      result: { type: "accepted", retriedAfter: ["cursor_selection_unconfirmed"] } }));
+    await diagnostics.run(sessionId, "standard", () => helper!.focusCursorClaudeTab(target));
+    respond = request => peer.write(frame({ version: 1, id: request.id, ok: false, error: {
+      code: "failed", reason: "cursor_selection_unconfirmed",
+      message: "Agent Visor couldn’t verify selection of this Claude Code tab in Cursor.",
+      retriedAfter: ["cursor_tab_hit_unavailable", "activation_failed"],
+    } }));
+    await expect(diagnostics.run(sessionId, "standard", () => helper!.focusCursorClaudeTab(target))).rejects.toThrow();
+    await diagnostics.flush();
+    const log = await readFile(path.join(dataRoot, "diagnostics/pill-navigation.jsonl"), "utf8");
+    const responses = log.trim().split("\n").map(line => JSON.parse(line))
+      .filter(record => record.stage === "helper_response");
+    expect(responses).toMatchObject([
+      { outcome: "accepted", retriedAfter: ["cursor_selection_unconfirmed"] },
+      { outcome: "failed", reason: "cursor_selection_unconfirmed",
+        retriedAfter: ["cursor_tab_hit_unavailable", "activation_failed"] },
+    ]);
+    expect(log).not.toContain("aif-on-call");
+  });
+
+  it("waits for a Cursor tab focus that needed several attempts", async () => {
+    helper = await NativeHelperProcess.start("/fixture/Helper.app/Contents/MacOS/helper", () => {});
+    const received = Promise.withResolvers<Request>();
+    respond = request => received.resolve(request);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pending = helper.focusCursorClaudeTab({
+        pid: 7, workerPID: 42, processStartToken: "fixture", cwd: "/fixture", workspace: "/fixture",
+        group: 1, index: 0, count: 1, title: "Retried tab", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      }).then(() => "focused", error => error.message);
+      const request = await received.promise;
+      await vi.advanceTimersByTimeAsync(9_000);
+      peer.write(frame({ ...accepted(request), result: { type: "accepted", retriedAfter: ["activation_failed"] } }));
+      expect(await pending).toBe("focused");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("delivers a Cursor input-focus reply after the ordinary helper deadline", async () => {
+    helper = await NativeHelperProcess.start("/fixture/Helper.app/Contents/MacOS/helper", () => {});
+    const received = Promise.withResolvers<Request>();
+    respond = request => received.resolve(request);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pending = helper.focusCursorClaudeTab({
+        pid: 7, restored: true, processStartToken: "cursor", cwd: "/fixture", workspace: "/fixture",
+        group: 1, index: 0, count: 1, title: "Restored tab", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      }).then(() => "focused", error => error.message);
+      const request = await received.promise;
+      await vi.advanceTimersByTimeAsync(3_500);
+      peer.write(frame(accepted(request)));
+      expect(await pending).toBe("focused");
+      expect(requests).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("inspects footer evidence only for catalog names currently present in Ghostty", async () => {

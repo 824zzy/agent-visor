@@ -1580,6 +1580,7 @@ final class NativeMenuController: NSObject {
             pill.inactive == true ? "inactive" : "",
             pill.attentionTier?.rawValue ?? "",
             pill.failureAlert == true ? "failure-alert" : "",
+            pill.backgroundAgentCount.map { "agents-\($0)" } ?? "",
             pill.accessibilityLabel,
             shortcutPosition.map(String.init) ?? "",
         ].joined(separator: "|")
@@ -1591,7 +1592,8 @@ final class NativeMenuController: NSObject {
             title: label,
             fontSize: 11,
             foregroundColor: .white.withAlphaComponent(isRecent ? 0.62 : 0.85),
-            image: shortcutPosition.map(keycapImage) ?? dotImage(),
+            image: shortcutPosition.map(keycapImage)
+                ?? ((pill.backgroundAgentCount ?? 0) > 0 ? agentsDotImage() : dotImage()),
             tooltip: nil,
             identifier: pill.id,
             backgroundAlpha: isRecent ? 0.24 : 0.35,
@@ -1997,6 +1999,18 @@ final class NativeMenuController: NSObject {
         let image = NSImage(size: NSSize(width: 6, height: 6), flipped: false) { bounds in
             NSColor.black.setFill()
             NSBezierPath(ovalIn: bounds).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    /// The status dot with a small satellite: subagents are still running.
+    private func agentsDotImage() -> NSImage {
+        let image = NSImage(size: NSSize(width: 10, height: 6), flipped: false) { _ in
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 0, y: 0, width: 6, height: 6)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 7, y: 1.5, width: 3, height: 3)).fill()
             return true
         }
         image.isTemplate = true
