@@ -65,6 +65,76 @@ describe("Codex Desktop runtime observation", () => {
     },
   );
 
+  describe("when ChatGPT runs the Codex backend under its bundled framework helper", () => {
+    const helper = "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.37/"
+      + "Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)";
+    const nested = (helperCommand = helper, helperTTY?: string): ProcessRecord[] => [
+      processes[0]!,
+      { pid: 102, parentPID: 100, command: helperCommand, arguments: helperCommand, ...(helperTTY ? { tty: helperTTY } : {}) },
+      { ...processes[1]!, parentPID: 102 },
+    ];
+    const nestedIO = (helperCommand = helper, helperTTY = "??") => {
+      const calls: string[] = [];
+      const io: CodexDesktopIO = {
+        uid: 501,
+        realpath: async value => String(value),
+        run: async executable => {
+          calls.push(executable);
+          return { status: "success", exitCode: 0, stderr: "", stdout: executable === "/bin/ps"
+            ? metadata(100, 1, desktop) + `102 100 501 ${helperTTY} Tue Oct 27 18:10:48 2026 ${helperCommand}\n`
+              + metadata(101, 102, backend)
+            : files() };
+        },
+      };
+      return { io, calls };
+    };
+
+    it("observes the backend's writable transcript", async () => {
+      const { io, calls } = nestedIO();
+      expect(await readCodexDesktopRollouts(100, home, nested(), io)).toEqual([rollout]);
+      expect(calls).toEqual(["/bin/ps", "/usr/sbin/lsof", "/bin/ps"]);
+    });
+
+    it("ignores the app's other framework helpers that own no backend", async () => {
+      const renderer = helper.replaceAll("Codex (Aperitif)", "Codex (Aperitif Renderer)");
+      const others = Array.from({ length: 12 }, (_, index) =>
+        ({ pid: 200 + index, parentPID: 100, command: renderer, arguments: renderer }));
+      const { io, calls } = nestedIO();
+      expect(await readCodexDesktopRollouts(100, home, [...nested(), ...others], io)).toEqual([rollout]);
+      expect(calls).toEqual(["/bin/ps", "/usr/sbin/lsof", "/bin/ps"]);
+    });
+
+    it("does not trust a helper outside the bound app bundle", async () => {
+      const outside = "/tmp/Codex Framework.framework/Versions/1/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)";
+      const { io, calls } = nestedIO(outside);
+      expect(await readCodexDesktopRollouts(100, home, nested(outside), io)).toEqual([]);
+      expect(calls).toEqual([]);
+    });
+
+    it("does not trust a helper attached to a terminal", async () => {
+      const { io, calls } = nestedIO(helper, "ttys001");
+      expect(await readCodexDesktopRollouts(100, home, nested(helper, "ttys001"), io)).toEqual([]);
+      expect(calls).toEqual([]);
+    });
+
+    it("does not grant presence when the helper's live parent no longer matches", async () => {
+      const { io } = nestedIO();
+      const run = io.run;
+      io.run = async (...args) => {
+        const result = await run(...args);
+        if (args[0] === "/bin/ps") result.stdout = result.stdout.replace("102 100 501", "102 1 501");
+        return result;
+      };
+      expect(await readCodexDesktopRollouts(100, home, nested(), io)).toEqual([]);
+    });
+
+    it("does not treat a backend under an arbitrary Desktop child as owned", async () => {
+      const { io, calls } = nestedIO("/bin/zsh");
+      expect(await readCodexDesktopRollouts(100, home, nested("/bin/zsh"), io)).toEqual([]);
+      expect(calls).toEqual([]);
+    });
+  });
+
   it("does not inspect terminal clients, shared servers or unrelated children as Desktop backends", async () => {
     const { io, calls } = fixture();
     expect(await readCodexDesktopRollouts(100, home, [processes[0]!,
