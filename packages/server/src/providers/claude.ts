@@ -1025,8 +1025,7 @@ export class ClaudeProvider implements ProviderAdapter {
         || metadata.entrypoint !== "claude-vscode" || metadata.kind !== "interactive"
         || metadata.spare === true || metadata.parkedJobId !== undefined
         || terminalStatuses.has(string(metadata.status).toLowerCase())) return undefined;
-      const tab = fullSessionID(sessionId) ? await cursorClaudeTab(this.environment, session.cwd, sessionId) : undefined;
-      return { ...structuredClone(session), controlTarget: { ...cursor, ...(tab ? { tab } : {}) } };
+      return this.withCursorClaudeTab(structuredClone(session));
     }
     let focusReason: FocusFailureReason = "route_not_prepared";
     if (prepared) {
@@ -1050,7 +1049,17 @@ export class ClaudeProvider implements ProviderAdapter {
     const session = (await this.discover(true)).find((session) => session.id === sessionId);
     if (!session?.controlTarget) navigationStep("focus_check", { outcome: "failed", focusReason:
       this.lastDiscoveryAuthority === "unavailable" ? "provider_unavailable" : session ? "route_missing" : "session_missing" });
-    return session;
+    // A rebuilt live Cursor route needs the same tab lookup as a prepared one;
+    // without it the click can only report that the tab is unverifiable.
+    return session ? this.withCursorClaudeTab(session) : undefined;
+  }
+
+  /** Attach the exact Cursor editor tab to a live Claude Code worker route. */
+  private async withCursorClaudeTab(session: DiscoveredProviderSession): Promise<DiscoveredProviderSession> {
+    const target = session.controlTarget;
+    if (target?.kind !== "cursor_claude_tab" || target.restored || target.tab || !fullSessionID(session.id)) return session;
+    const tab = await cursorClaudeTab(this.environment, session.cwd, session.id);
+    return tab ? { ...session, controlTarget: { ...target, tab } } : session;
   }
 
   private async readInventory(force = false): Promise<InventoryRead> {

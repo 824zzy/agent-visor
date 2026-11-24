@@ -566,6 +566,51 @@ describe("Claude Code extension in Cursor", () => {
     }
   });
 
+  it("finds the Cursor tab when a click has to rebuild an unprepared route", async () => {
+    const environment = new FixtureEnvironment();
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const storage = `${home}/Library/Application Support/Cursor/User/workspaceStorage`;
+    environment.processRows = [
+      { pid: 42, parentPID: 7, command: `${home}/.cursor/extensions/anthropic.claude-code/resources/native-binary/claude`, arguments: "claude" },
+      { pid: 7, parentPID: 1, command: "/Applications/Cursor.app/Contents/MacOS/Cursor", arguments: "Cursor" },
+    ];
+    environment.starts.set(42, new Date("2026-08-22T07:55:00Z"));
+    environment.directories.set(`${home}/.claude/sessions`, ["42.json"]);
+    environment.files.set(`${home}/.claude/sessions/42.json`, JSON.stringify({
+      sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status: "idle", startedAt: +environment.starts.get(42)!,
+    }));
+    const transcript = `${home}/.claude/projects/-Users-me-Codes-agent-visor/${id}.jsonl`;
+    const tail = JSON.stringify({ type: "assistant", timestamp: "2026-08-22T07:59:00Z", message: { stop_reason: "end_turn" } });
+    environment.headTails.set(transcript, { head: "", tail });
+    environment.stamps.set(transcript, { modifiedAt: now, size: tail.length });
+    environment.stamps.set(`${home}/.claude/sessions/42.json`, { modifiedAt: now, size: 100 });
+    environment.directories.set(storage, ["codes"]);
+    environment.files.set(`${storage}/codes/workspace.json`, JSON.stringify({ folder: `file://${cwd}` }));
+    environment.sqliteRows.set(`${storage}/codes/state.vscdb`, [{ key: "memento/workbench.parts.editor",
+      value: JSON.stringify({ "editorpart.state": { serializedGrid: { root: { type: "leaf", data: { editors: [
+        { id: "workbench.editors.webviewInput", value: JSON.stringify({ title: "ibm-support", providedId: "claudeVSCodePanel",
+          extensionId: "Anthropic.claude-code", state: JSON.stringify({ sessionID: id }) }) },
+      ] } } } } }) }]);
+    const focus = vi.fn(async (_target: unknown) => {});
+    const helper = Object.assign(new FakeNativeHelper(), { focusCursorClaudeTab: focus });
+    // The repository saw the session, but the click-time provider holds no
+    // prepared route for it (a later discovery dropped it), so focus must
+    // rebuild the route from a fresh discovery.
+    const discovered = new ClaudeProvider(environment);
+    const unprepared = new ClaudeProvider(environment);
+    const repository = new SessionRepository([{ id: "claude_code", discover: () => discovered.discover(),
+      resolveForFocus: (sessionId: string) => unprepared.resolveForFocus(sessionId) }], { now: () => now });
+    repository.setControls(new NativeSessionControls(helper));
+    try {
+      await repository.refresh();
+      expect(await repository.focusSession(id)).toBeUndefined();
+      expect(focus).toHaveBeenCalledWith(expect.objectContaining({
+        pid: 7, workerPID: 42, sessionId: id, title: "ibm-support", workspace: cwd, index: 0, count: 1 }));
+    } finally {
+      await repository.close();
+    }
+  });
+
   it.each([
     { nameSource: "derived", customTitle: undefined, expected: "Cursor conversation title" },
     { nameSource: "derived", customTitle: "Manually renamed conversation", expected: "Manually renamed conversation" },
