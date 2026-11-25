@@ -454,8 +454,7 @@ final class NativeHelperWireProtocolTests: XCTestCase {
 
     func testEncodesActivationEvents() throws {
         let activation = try NativeHelperEvent.activatePill(
-            sessionId: "session-1",
-            intent: .chat
+            sessionId: "session-1"
         ).encoded()
         let dismiss = try NativeHelperEvent.activatePill(
             sessionId: "failed-session",
@@ -483,7 +482,7 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertEqual(first["type"] as? String, "event")
         XCTAssertEqual(first["event"] as? String, "activate_pill")
         XCTAssertEqual(first["sessionId"] as? String, "session-1")
-        XCTAssertEqual(first["intent"] as? String, "chat")
+        XCTAssertNil(first["intent"], "A standard activation omits intent")
         XCTAssertEqual(dismissed["event"] as? String, "activate_pill")
         XCTAssertEqual(dismissed["sessionId"] as? String, "failed-session")
         XCTAssertEqual(dismissed["intent"] as? String, "dismiss")

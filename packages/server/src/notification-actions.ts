@@ -1,4 +1,4 @@
-import type { ClientMessage } from "@agent-visor/protocol";
+import type { PendingActionResponse } from "./sessions.js";
 
 export type DesktopNotificationAction = {
   action: "allow" | "deny";
@@ -30,14 +30,12 @@ export function notificationActionFromDesktopMessage(
 export async function handleNotificationAction(
   value: unknown,
   source: {
-    chatAction(message: Extract<ClientMessage, { type: "respond_chat" }>): Promise<string | undefined>;
+    respondToPendingAction(response: PendingActionResponse): Promise<string | undefined>;
   },
 ): Promise<string | undefined> {
   const action = notificationActionFromDesktopMessage(value);
   if (!action) return "Invalid notification action.";
-  return source.chatAction({
-    type: "respond_chat",
-    id: "notification-action",
+  return source.respondToPendingAction({
     sessionId: action.sessionId,
     toolUseId: action.toolUseId,
     decision: action.action,

@@ -29,11 +29,6 @@ struct MainSplitView: View {
                 .opacity(viewModel.mode == .sessions ? 1 : 0)
                 .allowsHitTesting(viewModel.mode == .sessions)
 
-            if viewModel.mode == .chat {
-                chatDestination
-                    .transition(.opacity)
-            }
-
             if viewModel.mode == .settings {
                 SettingsWindowView(windowViewModel: viewModel)
                     .transition(.opacity)
@@ -71,50 +66,11 @@ struct MainSplitView: View {
     private var sessionsBrowser: some View {
         VStack(spacing: 0) {
             browserHeader
-            Divider().overlay(ChatTheme.cardBorder.opacity(0.8))
+            Divider().overlay(AppTheme.cardBorder.opacity(0.8))
             browserResults
             browserFooter
         }
-        .background(ChatTheme.headerBg)
-    }
-
-    @ViewBuilder
-    private var chatDestination: some View {
-        if let id = viewModel.selectedSessionId,
-           let item = viewModel.browserItem(id),
-           item.canEnterChat {
-            SessionChatWorkspace(
-                sessionId: id,
-                ownerName: item.ownerName,
-                canOpenOriginal: item.canOpenOriginal,
-                onBack: { viewModel.leaveChat() },
-                onOpenOriginal: { viewModel.openOriginal(id) }
-            )
-            .id(id)
-        } else {
-            VStack(spacing: 0) {
-                HStack {
-                    Button {
-                        viewModel.leaveChat()
-                    } label: {
-                        Label("Sessions", systemImage: "chevron.left")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundColor(ChatTheme.secondary)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .frame(height: 58)
-                Divider().overlay(ChatTheme.cardBorder)
-                ContentUnavailableView(
-                    "Chat unavailable",
-                    systemImage: "message.slash",
-                    description: Text("This session no longer has renderable Chat content.")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .background(ChatTheme.headerBg)
-        }
+        .background(AppTheme.headerBg)
     }
 
     private var browserHeader: some View {
@@ -125,7 +81,7 @@ struct MainSplitView: View {
                 if viewModel.browserSelection.isSearching {
                     Text(resultCountLabel)
                         .contentScaledFont(size: 11, weight: .medium)
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                         .fixedSize()
                 }
                 if viewModel.isLoadingHistoricalSessions {
@@ -151,7 +107,7 @@ struct MainSplitView: View {
         }
         .padding(.vertical, 12)
         .mainContentRail(alignment: .leading)
-        .background(ChatTheme.headerBg)
+        .background(AppTheme.headerBg)
     }
 
     private var permissionHealthBanner: some View {
@@ -163,16 +119,16 @@ struct MainSplitView: View {
                     .controlSize(.small)
             } else {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(ChatTheme.statusPending)
+                    .foregroundColor(AppTheme.statusPending)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(presentation.title)
                     .contentScaledFont(size: 12, weight: .semibold)
-                    .foregroundColor(ChatTheme.primary)
+                    .foregroundColor(AppTheme.primary)
                 Text(presentation.detail)
                     .contentScaledFont(size: 11)
-                    .foregroundColor(ChatTheme.secondary)
+                    .foregroundColor(AppTheme.secondary)
                     .lineLimit(2)
             }
 
@@ -199,7 +155,7 @@ struct MainSplitView: View {
                         }
                         .buttonStyle(.plain)
                         .contentScaledFont(size: 10, weight: .medium)
-                        .foregroundColor(ChatTheme.link)
+                        .foregroundColor(AppTheme.link)
                     }
                 }
             }
@@ -208,10 +164,10 @@ struct MainSplitView: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(ChatTheme.statusPending.opacity(0.10))
+                .fill(AppTheme.statusPending.opacity(0.10))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(ChatTheme.statusPending.opacity(0.35), lineWidth: 0.7)
+                        .stroke(AppTheme.statusPending.opacity(0.35), lineWidth: 0.7)
                 )
         )
     }
@@ -219,15 +175,15 @@ struct MainSplitView: View {
     private func permissionHealthActionLabel(_ title: String) -> some View {
         Text(title)
             .contentScaledFont(size: 11, weight: .medium)
-            .foregroundColor(ChatTheme.link)
+            .foregroundColor(AppTheme.link)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(ChatTheme.link.opacity(0.10))
+                    .fill(AppTheme.link.opacity(0.10))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(ChatTheme.link.opacity(0.28), lineWidth: 0.7)
+                            .stroke(AppTheme.link.opacity(0.28), lineWidth: 0.7)
                     )
             )
     }
@@ -236,11 +192,11 @@ struct MainSplitView: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .contentScaledFont(size: 13, weight: .medium)
-                .foregroundColor(searchFocused ? ChatTheme.link : ChatTheme.tertiary)
+                .foregroundColor(searchFocused ? AppTheme.link : AppTheme.tertiary)
             TextField("Search all sessions", text: $viewModel.searchQuery)
                 .textFieldStyle(.plain)
                 .contentScaledFont(size: 14)
-                .foregroundColor(ChatTheme.primary)
+                .foregroundColor(AppTheme.primary)
                 .focused($searchFocused)
                 .accessibilityLabel("Search sessions")
             if !viewModel.searchQuery.isEmpty {
@@ -250,17 +206,17 @@ struct MainSplitView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .contentScaledFont(size: 13)
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
             } else {
                 Text("⌘F")
                     .contentScaledFont(size: 10, weight: .medium, design: .rounded)
-                    .foregroundColor(ChatTheme.tertiary)
+                    .foregroundColor(AppTheme.tertiary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(ChatTheme.cardBorder.opacity(0.7)))
+                    .background(Capsule().fill(AppTheme.cardBorder.opacity(0.7)))
             }
         }
         .padding(.horizontal, 13)
@@ -268,11 +224,11 @@ struct MainSplitView: View {
         .frame(minHeight: 40)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(ChatTheme.cardBg)
+                .fill(AppTheme.cardBg)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .stroke(
-                            searchFocused ? ChatTheme.link.opacity(0.75) : ChatTheme.cardBorder,
+                            searchFocused ? AppTheme.link.opacity(0.75) : AppTheme.cardBorder,
                             lineWidth: searchFocused ? 1.2 : 0.7
                         )
                 )
@@ -288,7 +244,7 @@ struct MainSplitView: View {
             if let disabledMessage = presentation.disabledMessage {
                 Text(disabledMessage)
                     .contentScaledFont(size: 10)
-                    .foregroundColor(ChatTheme.tertiary)
+                    .foregroundColor(AppTheme.tertiary)
             } else {
                 ForEach(Array(presentation.hints.enumerated()), id: \.offset) { _, hint in
                     footerShortcutHint(hint)
@@ -303,10 +259,10 @@ struct MainSplitView: View {
         HStack(spacing: 5) {
             Text(hint.keys)
                 .contentScaledFont(size: 10, weight: .semibold, design: .rounded)
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
             Text(hint.label)
                 .contentScaledFont(size: 10)
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
         }
     }
 
@@ -368,7 +324,6 @@ struct MainSplitView: View {
                 .prefix(9)
                 .firstIndex(of: sessionId)
             let primaryAction = SessionBrowserPrimaryActionPolicy.action(
-                canEnterChat: item.canEnterChat,
                 canOpenOriginal: item.canOpenOriginal
             )
             SessionBrowserRow(
@@ -384,7 +339,6 @@ struct MainSplitView: View {
                         sessionId
                     )
                 },
-                onEnterChat: { viewModel.enterChat(sessionId) },
                 onOpenOriginal: { viewModel.openOriginal(sessionId) },
                 onHide: { viewModel.hideBrowserItem(sessionId) }
             )
@@ -396,13 +350,13 @@ struct MainSplitView: View {
         HStack(spacing: 7) {
             Text(title)
                 .contentScaledFont(size: 12, weight: .semibold)
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
             Text("\(count)")
                 .contentScaledFont(size: 10, weight: .semibold, design: .rounded)
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Capsule().fill(ChatTheme.cardBorder.opacity(0.55)))
+                .background(Capsule().fill(AppTheme.cardBorder.opacity(0.55)))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
@@ -414,15 +368,15 @@ struct MainSplitView: View {
         VStack(spacing: 12) {
             Image(systemName: viewModel.searchQuery.isEmpty ? "rectangle.stack" : "magnifyingglass")
                 .font(.system(size: 30, weight: .light))
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
             Text(viewModel.searchQuery.isEmpty ? "No sessions available" : "No matching sessions")
                 .contentScaledFont(size: 16, weight: .semibold)
-                .foregroundColor(ChatTheme.primary)
+                .foregroundColor(AppTheme.primary)
             Text(viewModel.searchQuery.isEmpty
                  ? "Start a session in Codex, Claude Code, Cursor, or a terminal."
                  : "Try a title, project, source, or path.")
                 .contentScaledFont(size: 12)
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
         }
         .frame(maxWidth: .infinity, minHeight: 330)
     }
@@ -432,30 +386,23 @@ struct MainSplitView: View {
             .mainContentRail()
             .padding(.vertical, 5)
             .frame(minHeight: 42)
-            .background(ChatTheme.headerBg)
+            .background(AppTheme.headerBg)
             .overlay(alignment: .top) {
-                Divider().overlay(ChatTheme.cardBorder.opacity(0.8))
+                Divider().overlay(AppTheme.cardBorder.opacity(0.8))
             }
     }
 
     private var responsiveBrowserFooter: some View {
-        let primaryAction = footerAction(alternate: false)
-        let alternateAction = footerAction(alternate: true)
+        let primaryAction = footerAction()
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 16) {
-                browserLocalFooter(
-                    primaryAction: primaryAction,
-                    alternateAction: alternateAction
-                )
+                browserLocalFooter(primaryAction: primaryAction)
                 Spacer(minLength: 12)
                 footerShortcutEducation
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 0) {
-                    browserLocalFooter(
-                        primaryAction: primaryAction,
-                        alternateAction: alternateAction
-                    )
+                    browserLocalFooter(primaryAction: primaryAction)
                     Spacer(minLength: 0)
                 }
                 HStack(spacing: 0) {
@@ -467,31 +414,21 @@ struct MainSplitView: View {
     }
 
     private func browserLocalFooter(
-        primaryAction: SessionBrowserPrimaryAction,
-        alternateAction: SessionBrowserPrimaryAction
+        primaryAction: SessionBrowserPrimaryAction
     ) -> some View {
         HStack(spacing: 16) {
             keyboardHint(keys: "↑↓", label: "Navigate")
             keyboardHint(keys: "↩", label: footerLabel(for: primaryAction))
-            if alternateAction != primaryAction, alternateAction != .none {
-                keyboardHint(keys: "⇧↩", label: footerLabel(for: alternateAction))
-            }
         }
     }
 
-    private func footerAction(alternate: Bool) -> SessionBrowserPrimaryAction {
+    private func footerAction() -> SessionBrowserPrimaryAction {
         guard let sessionId = viewModel.keyboardCursorSessionId,
               let item = viewModel.browserItem(sessionId) else {
-            return SessionBrowserPrimaryActionPolicy.action(
-                canEnterChat: true,
-                canOpenOriginal: true,
-                alternate: alternate
-            )
+            return SessionBrowserPrimaryActionPolicy.action(canOpenOriginal: true)
         }
         return SessionBrowserPrimaryActionPolicy.action(
-            canEnterChat: item.canEnterChat,
-            canOpenOriginal: item.canOpenOriginal,
-            alternate: alternate
+            canOpenOriginal: item.canOpenOriginal
         )
     }
 
@@ -503,10 +440,10 @@ struct MainSplitView: View {
         HStack(spacing: 5) {
             Text(keys)
                 .contentScaledFont(size: 10, weight: .semibold, design: .rounded)
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
             Text(label)
                 .contentScaledFont(size: 10)
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
         }
     }
 
@@ -553,11 +490,6 @@ struct MainSplitView: View {
                     viewModel.activateKeyboardCursor()
                 }
                 return nil
-            case 36 where modifiers == .shift:
-                DispatchQueue.main.async {
-                    viewModel.activateKeyboardCursor(alternate: true)
-                }
-                return nil
             case 3 where modifiers == .command:
                 DispatchQueue.main.async { searchFocused = true }
                 return nil
@@ -590,7 +522,6 @@ private struct SessionBrowserRow: View {
     let isCommandHeld: Bool
     let primaryAction: SessionBrowserPrimaryAction
     let onActivate: () -> Void
-    let onEnterChat: () -> Void
     let onOpenOriginal: () -> Void
     let onHide: () -> Void
     @State private var isPrimaryHovered = false
@@ -605,14 +536,14 @@ private struct SessionBrowserRow: View {
                         sessionIdentityLine
                         Text(rowSubtitle)
                             .contentScaledFont(size: 12)
-                            .foregroundColor(ChatTheme.secondary)
+                            .foregroundColor(AppTheme.secondary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 12)
                     if let age = RelativeTimestampFormatter.format(since: item.sortDate, now: now) {
                         Text(age)
                             .contentScaledFont(size: 11, weight: .medium, design: .rounded)
-                            .foregroundColor(ChatTheme.tertiary)
+                            .foregroundColor(AppTheme.tertiary)
                             .frame(minWidth: 28, alignment: .trailing)
                     }
                     hotkeyBadge
@@ -626,37 +557,21 @@ private struct SessionBrowserRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!item.canEnterChat && !item.canOpenOriginal)
+            .disabled(!item.canOpenOriginal)
             .accessibilityLabel(primaryAccessibilityLabel)
             .frame(maxWidth: .infinity)
             .background(primaryRowBackground)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isHighlighted ? ChatTheme.link.opacity(0.45) : Color.clear, lineWidth: 1)
+                    .stroke(isHighlighted ? AppTheme.link.opacity(0.45) : Color.clear, lineWidth: 1)
             )
             .onHover { isPrimaryHovered = $0 }
-
-            ZStack(alignment: .leading) {
-                if item.canOpenOriginal && item.canEnterChat {
-                    SessionBrowserAccessoryAction(
-                        fullTitle: "Open Chat",
-                        compactTitle: "Chat",
-                        systemImage: "bubble.left",
-                        action: onEnterChat
-                    )
-                    .accessibilityLabel("Open Chat for \(item.title)")
-                }
-            }
-            .frame(width: 138, alignment: .leading)
             .padding(.trailing, 8)
         }
         .contextMenu {
             if item.canOpenOriginal {
                 Button("Open in \(item.ownerName)", action: onOpenOriginal)
-            }
-            if item.canEnterChat {
-                Button("Open Chat", action: onEnterChat)
             }
             Divider()
             Button("Hide session", action: onHide)
@@ -675,7 +590,7 @@ private struct SessionBrowserRow: View {
         HStack(spacing: 7) {
             Text(item.title)
                 .contentScaledFont(size: 14, weight: .semibold)
-                .foregroundColor(ChatTheme.primary)
+                .foregroundColor(AppTheme.primary)
                 .lineLimit(1)
                 .layoutPriority(2)
             BrowserChip(
@@ -693,8 +608,8 @@ private struct SessionBrowserRow: View {
     }
 
     private var primaryRowBackground: Color {
-        if isHighlighted { return ChatTheme.cardBg }
-        if isPrimaryHovered { return ChatTheme.cardBg.opacity(0.72) }
+        if isHighlighted { return AppTheme.cardBg }
+        if isPrimaryHovered { return AppTheme.cardBg.opacity(0.72) }
         return Color.clear
     }
 
@@ -725,10 +640,10 @@ private struct SessionBrowserRow: View {
         let label = hotkeyPosition.map { "⌘\($0 + 1)" } ?? "⌘9"
         return Text(label)
             .contentScaledFont(size: 11, weight: .semibold, design: .rounded)
-            .foregroundColor(ChatTheme.secondary)
+            .foregroundColor(AppTheme.secondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
-            .background(Capsule().fill(ChatTheme.cardBorder.opacity(0.75)))
+            .background(Capsule().fill(AppTheme.cardBorder.opacity(0.75)))
             .opacity(isVisible ? 1 : 0)
             .fixedSize()
             .frame(minWidth: 35, minHeight: 24)
@@ -738,11 +653,6 @@ private struct SessionBrowserRow: View {
     private var primaryDestinationLabel: some View {
         Group {
             switch primaryAction {
-            case .enterChat:
-                ViewThatFits(in: .horizontal) {
-                    Label("Open Chat", systemImage: "bubble.left")
-                    Image(systemName: "bubble.left")
-                }
             case .openOriginal:
                 ViewThatFits(in: .horizontal) {
                     Label("Open in \(item.ownerName)", systemImage: "arrow.up.forward.app")
@@ -754,7 +664,7 @@ private struct SessionBrowserRow: View {
             }
         }
         .contentScaledFont(size: 11, weight: .semibold)
-        .foregroundColor(isPrimaryHovered ? ChatTheme.link : ChatTheme.secondary)
+        .foregroundColor(isPrimaryHovered ? AppTheme.link : AppTheme.secondary)
         .lineLimit(1)
         .frame(width: 120, alignment: .leading)
         .frame(minHeight: 32, alignment: .leading)
@@ -764,8 +674,6 @@ private struct SessionBrowserRow: View {
     private var primaryAccessibilityLabel: String {
         let action: String
         switch primaryAction {
-        case .enterChat:
-            action = "Open Chat"
         case .openOriginal:
             action = "Open in \(item.ownerName)"
         case .none:
@@ -775,44 +683,6 @@ private struct SessionBrowserRow: View {
     }
 }
 
-private struct SessionBrowserAccessoryAction: View {
-    let fullTitle: String
-    let compactTitle: String
-    let systemImage: String
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            ViewThatFits(in: .horizontal) {
-                actionLabel(fullTitle)
-                actionLabel(compactTitle)
-                Image(systemName: systemImage)
-                    .frame(minWidth: 28, minHeight: 32)
-            }
-            .contentScaledFont(size: 11, weight: .semibold)
-            .foregroundColor(isHovered ? ChatTheme.link : ChatTheme.tertiary)
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered ? ChatTheme.link.opacity(0.08) : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onHover { isHovered = $0 }
-        .help(fullTitle)
-    }
-
-    private func actionLabel(_ title: String) -> some View {
-        Label(title, systemImage: systemImage)
-            .fixedSize(horizontal: true, vertical: false)
-    }
-}
 
 private struct BrowserChip: View {
     let text: String
@@ -821,7 +691,7 @@ private struct BrowserChip: View {
     var body: some View {
         Text(text)
             .contentScaledFont(size: 10, weight: .medium)
-            .foregroundColor(ChatTheme.chipForeground(tint))
+            .foregroundColor(AppTheme.chipForeground(tint))
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -832,10 +702,10 @@ private struct BrowserChip: View {
 private struct SessionBrowserChromeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundColor(ChatTheme.secondary)
+            .foregroundColor(AppTheme.secondary)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(configuration.isPressed ? ChatTheme.cardBorder : ChatTheme.cardBg)
+                    .fill(configuration.isPressed ? AppTheme.cardBorder : AppTheme.cardBg)
             )
     }
 }
@@ -843,10 +713,10 @@ private struct SessionBrowserChromeButtonStyle: ButtonStyle {
 private extension SessionBrowserSection {
     var tint: Color {
         switch self {
-        case .needsAttention: return ChatTheme.statusPending
-        case .ready: return ChatTheme.statusSuccess
-        case .working: return ChatTheme.statusRunning
-        case .recent: return ChatTheme.tertiary
+        case .needsAttention: return AppTheme.statusPending
+        case .ready: return AppTheme.statusSuccess
+        case .working: return AppTheme.statusRunning
+        case .recent: return AppTheme.tertiary
         }
     }
 }

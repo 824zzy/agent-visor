@@ -129,9 +129,8 @@ async function cursorSession(
     section,
     updatedAt: iso(transcript.modifiedAt),
     canOpenOwner: !!terminalTarget || workspaceAvailable,
-    canEnterChat: true,
     sessionClass: terminalTarget ? "terminal" : "interactive",
-    chatPath: transcript.path,
+    transcriptPath: transcript.path,
     ...(terminalTarget ? { controlTarget: { kind: "terminal" as const, target: terminalTarget } }
       : workspaceAvailable ? { controlTarget: { kind: "cursor_workspace" as const, cwd: transcript.cwd } } : {}),
   };

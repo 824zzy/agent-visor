@@ -4,7 +4,7 @@
 //
 //  Color palette for the chat surface. Hosts the Catppuccin flavor
 //  switch (Mocha for dark mode, Latte for light mode), the semantic
-//  ChatTheme tokens that views actually consume, and the small
+//  AppTheme tokens that views actually consume, and the small
 //  BrandColors namespace for non-Catppuccin brand color (the Claude
 //  orange used in the spinner, header icon, and processing indicator).
 //
@@ -134,8 +134,7 @@ struct CatppuccinPalette {
     /// resolved through `.system` if the user picked "follow OS".
     /// Reads `AppSettings.appearance.resolved` so this works on any
     /// thread, including off-main callers like
-    /// `SelectionColorOverride`'s NSColor swizzle and
-    /// `SyntaxHighlighterCache`'s post-highlight remap.
+    /// `SelectionColorOverride`'s NSColor swizzle.
     static var active: CatppuccinPalette {
         switch AppSettings.appearance.resolved {
         case .light: return .latte
@@ -154,7 +153,7 @@ struct CatppuccinPalette {
 /// `CatppuccinPalette.active` → `AppSettings.appearance` → UserDefaults.
 ///
 /// ⚠️ WARNING — DO NOT capture `Catppuccin.*` tokens (or anything they
-/// resolve to: `ChatTheme.*`, `CatppuccinPalette.active`, etc.) inside a
+/// resolve to: `AppTheme.*`, `CatppuccinPalette.active`, etc.) inside a
 /// `static let`, `let` at file scope, or any other lazily-initialized
 /// stored property. Stored properties evaluate **once at first access**
 /// and freeze the palette for the rest of the process — the user can
@@ -215,7 +214,6 @@ enum TerminalColors {
     static var red: Color     { Catppuccin.red }
     static var cyan: Color    { Catppuccin.sky }
     static var blue: Color    { Catppuccin.blue }
-    static var magenta: Color { Catppuccin.mauve }
 
     /// Dim helpers that previously hardcoded `.white.opacity(...)`.
     /// In Latte they need to darken instead of lightening, so route
@@ -233,14 +231,13 @@ enum TerminalColors {
     static var backgroundHover: Color { Catppuccin.surface0 }
 }
 
-// MARK: - ChatTheme
+// MARK: - AppTheme
 
-/// Semantic color roles for the chat surface. Centralizing here so the
-/// Chat view, tool rows, tool results, and approval UI all share
-/// the same Catppuccin tokens. Tokens go through `Catppuccin.*` which
-/// switches flavors on `AppSettings.appearance`, so views re-render
-/// with new colors when `AppearanceSelector` publishes a mode change.
-enum ChatTheme {
+/// Semantic color roles for the Sessions browser, Settings and pill
+/// surfaces. Tokens go through `Catppuccin.*` which switches flavors on
+/// `AppSettings.appearance`, so views re-render with new colors when
+/// `AppearanceSelector` publishes a mode change.
+enum AppTheme {
     private static var usesAccessibleLightPalette: Bool {
         AppSettings.appearance.resolved == .light
     }
@@ -257,7 +254,6 @@ enum ChatTheme {
             ? Color(accessible: AccessibleLightPalette.tertiaryText)
             : Catppuccin.overlay
     }
-    static var muted: Color     { Catppuccin.surface2 }   // separators
 
     // Status (tool calls, approvals)
     static var statusRunning: Color {
@@ -283,36 +279,19 @@ enum ChatTheme {
             ? Color(accessible: AccessibleLightPalette.link)
             : Catppuccin.blue
     }
-    static var inlineCode: Color { statusRunning }
-    static var heading: Color {
-        usesAccessibleLightPalette
-            ? Color(accessible: AccessibleLightPalette.heading)
-            : Catppuccin.lavender
-    }
-    static var bullet: Color    { tertiary }
-    static var quoteBar: Color  { Catppuccin.surface2 }
 
     static func chipForeground(_ tint: Color) -> Color {
         usesAccessibleLightPalette ? primary : tint
     }
 
     // Surfaces
-    static var bubbleUser: Color   { Catppuccin.surface0 }
-    static var inputBg: Color      { Catppuccin.surface0 }
-    static var inputBorder: Color  { Catppuccin.surface1 }
-    static var codeBlockBg: Color  { Catppuccin.mantle }
     static var cardBg: Color       { Catppuccin.surface0 }
     static var cardBorder: Color   { Catppuccin.surface1 }
-    static var planBg: Color       { Catppuccin.blue.opacity(0.10) }
-    static var planBorder: Color   { Catppuccin.blue.opacity(0.30) }
 
     // Affordances
-    /// Chat body canvas — `Catppuccin.base` in both flavors (brightest
+    /// Window canvas — `Catppuccin.base` in both flavors (brightest
     /// editor tier per canonical Catppuccin spec).
     /// Mocha base = #1e1e2e (Ghostty's TUI body)
     /// Latte base = #eff1f5 (canonical light editor body)
-    /// Code blocks / cards use `mantle` in both flavors so they read
-    /// as one tonal step deeper.
     static var headerBg: Color     { Catppuccin.base }
-    static var headerHover: Color  { Catppuccin.surface0.opacity(0.6) }
 }

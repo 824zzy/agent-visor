@@ -159,7 +159,7 @@ it("keeps a Claude pill focused on its exact Herdr pane while a descendant tool 
     processes: Array<{ pid: number; processStartToken: string }>) => { guarded.push(processes); } };
   Object.assign(helper, native);
   const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined, (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
+    (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
     target => f.herdr.prepare(target, helper));
   const source = new SessionRepository([new ClaudeProvider(f.environment)], { now: () => now });
   source.setControls(controls);
@@ -189,7 +189,7 @@ it("removes a stale Claude pill after exact lookup fails and restores it on veri
   const native = { ...nativeHost(), prepareGhosttyBinding: async () => {} };
   Object.assign(helper, native);
   const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined, (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
+    (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
     target => f.herdr.prepare(target, helper));
   const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
   source.setControls(controls);
@@ -199,7 +199,7 @@ it("removes a stale Claude pill after exact lookup fails and restores it on veri
   // The same frontend now belongs to a different conversation before the
   // ambient refresh has replaced the pill the user can still click.
   f.metadata.sessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-  const effects: Array<{ message?: string }> = [];
+  const effects: Array<{ action?: string; message?: string }> = [];
   const diagnostics = new NavigationDiagnostics(path.dirname(f.context.socketPath));
   await diagnostics.run(sessionId, "standard", () => activateMenuPill({
     version: 1, type: "event", event: "activate_pill", sessionId,
@@ -246,7 +246,7 @@ it("withdraws a Claude pill when its native Herdr target changes and restores on
   const native = { ...nativeHost(), prepareGhosttyBinding: async () => {} };
   Object.assign(helper, native);
   const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined, (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
+    (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
     target => f.herdr.prepare(target, helper));
   const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
   source.setControls(controls);
@@ -346,7 +346,7 @@ it.each([false, true])("restores a parked Claude conversation's pill and exact H
     const native = { ...nativeHost(), prepareGhosttyBinding: async () => {} };
     Object.assign(helper, native);
     const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, (target, isCurrent) => herdr.focus(target, helper, isCurrent),
+      (target, isCurrent) => herdr.focus(target, helper, isCurrent),
       target => herdr.prepare(target, helper));
     const environment = parkedClaudeEnvironment(f, herdr);
     const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
@@ -414,7 +414,7 @@ it.each(["overview", "different-session", "reused-process", "changed-client"])(
   const native = { ...nativeHost(), prepareGhosttyBinding: async () => {} };
   Object.assign(helper, native);
   const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined, (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
+    (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
     target => f.herdr.prepare(target, helper));
   const source = new SessionRepository([new ClaudeProvider(parkedClaudeEnvironment(f, f.herdr))], { now: () => now });
   source.setControls(controls);
@@ -498,7 +498,7 @@ it.each([{ identity: "native", verified: true }, { identity: "tui", verified: tr
   const helper = new FakeNativeHelper();
   Object.assign(helper, nativeHost(), { prepareGhosttyBinding: async () => {} });
   const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined, (target, isCurrent) => herdr.focus(target, helper, isCurrent),
+    (target, isCurrent) => herdr.focus(target, helper, isCurrent),
     target => herdr.prepare(target, helper));
   const repository = new SessionRepository([new CodexProvider(environment)], { now: () => now });
   repository.setControls(controls);
@@ -622,7 +622,7 @@ it.each(["native", "observer", "tui"])("opens a resumed CLI in its exact Herdr p
   const native = nativeHost(); Object.assign(helper, native);
   const repository = new SessionRepository([new CodexProvider(environment)], { now: () => now });
   repository.setControls(new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined, (target, isCurrent) => herdr.focus(target, helper, isCurrent),
+    (target, isCurrent) => herdr.focus(target, helper, isCurrent),
     target => herdr.prepare(target, helper)));
   await repository.refresh();
   repository.applyHook({ sessionId, provider: "codex", cwd: "/fixture/Codes", event: "Stop",
@@ -946,7 +946,7 @@ it.each([
   }) });
   const repository = new SessionRepository([paseo, new ClaudeProvider(environment)], { now: () => now });
   repository.setControls(new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined, (target, isCurrent) => f.herdr.focus(target, helper, isCurrent)));
+    (target, isCurrent) => f.herdr.focus(target, helper, isCurrent)));
   await repository.refresh();
   expect(repository.current().sessions).toMatchObject([{ id: sessionId, owner: "Herdr", canOpenOwner: true, completionUnseen: true }]);
   expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toMatchObject([{ id: sessionId, title }]);
@@ -1029,11 +1029,10 @@ it("does not queue a detached CLI click behind unfinished background preparation
   Object.assign(helper, host, { prepareGhosttyBinding: async () => {}, resolveGhosttyBinding: async (nonce: string) => {
     started(); await gate; return host.resolveGhosttyBinding(nonce);
   } });
-  const controls = new NativeSessionControls(helper, path.dirname(f.context.socketPath), undefined, undefined,
-    undefined, undefined, undefined, undefined, undefined,
+  const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
     (target, isCurrent) => herdr.focus(target, helper, isCurrent), target => herdr.prepare(target, helper));
   const session = { id: sessionId, provider: "codex" as const, cwd: f.context.cwd, owner: "Herdr",
-    section: "ready" as const, updatedAt: now.toISOString(), canOpenOwner: true, canEnterChat: true,
+    section: "ready" as const, updatedAt: now.toISOString(), canOpenOwner: true,
     controlTarget: { kind: "herdr_surface" as const, target: route } };
   controls.reconcile(session);
   await reading;

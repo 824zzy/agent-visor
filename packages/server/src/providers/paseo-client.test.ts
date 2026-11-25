@@ -145,7 +145,7 @@ it("publishes a streamed Paseo question while unrelated discovery is stalled", a
       section: "needs_you", sourceProfile: "claude-copilot", canOpenOwner: true,
     });
     let focused: unknown;
-    repository.setControls({ focus: async session => { focused = session.controlTarget; }, send: async () => undefined });
+    repository.setControls({ focus: async session => { focused = session.controlTarget; } });
     expect(await repository.focusSession("paseo:srv_fixture:agent_one")).toBeUndefined();
     expect(focused).toEqual({ kind: "url", url: "paseo://h/srv_fixture/agent/agent_one" });
   } finally {

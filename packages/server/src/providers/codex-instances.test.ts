@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { SessionRepository } from "../sessions.js";
-import { chatCapabilities } from "../chat.js";
 import { menuPresentation } from "../menu.js";
 import { CodexProvider } from "./codex.js";
 import {
@@ -118,16 +117,15 @@ describe("Codex Desktop instances", () => {
       expect(menuPresentation(await repository.current(), [], environment.now().getTime()).navigatorPills
         .find((pill) => pill.id === secondID)?.source).toBe("Codex · Copilot");
       expect(homes).toEqual([{ path: canonicalCopilot, label: "Codex · Copilot" }]);
-      expect((await provider.resolve(threadID))?.chatPath).toBe(nativeRollout);
+      expect((await provider.resolve(threadID))?.transcriptPath).toBe(nativeRollout);
       const second = await provider.resolve(secondID);
       expect(second).toMatchObject({
-        chatPath: copilotRollout, title: "Copilot task", canEnterChat: true,
+        transcriptPath: copilotRollout, title: "Copilot task",
         controlTarget: { kind: "codex_thread", target: {
           pid: 70220, home: canonicalCopilot, threadId: threadID,
         } },
       });
       expect(second?.messageTransport).toBeUndefined();
-      expect(chatCapabilities(second!).canSendText).toBe(false);
       expect((await provider.resolve(threadID))?.controlTarget).toEqual({
         kind: "codex_thread", target: { pid: 48377, home: canonicalNative, threadId: threadID },
       });
@@ -139,7 +137,7 @@ describe("Codex Desktop instances", () => {
       const closed = await provider.resolve(secondID);
       expect(closed?.canOpenOwner).toBe(false);
       expect(closed?.controlTarget).toBeUndefined();
-      expect(closed?.chatPath).toBe(copilotRollout);
+      expect(closed?.transcriptPath).toBe(copilotRollout);
 
       homes.length = 0;
       ignored = [canonicalCopilot];

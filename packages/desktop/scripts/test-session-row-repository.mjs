@@ -107,8 +107,7 @@ async function run() {
       section: "ready",
       updatedAt: "2026-10-26T22:01:00.000Z",
       canOpenOwner: currentOwnerOpen,
-      canEnterChat: true,
-      chatPath: ghosttyTranscript,
+      transcriptPath: ghosttyTranscript,
       presence: {
         state: currentOwnerOpen ? "open" : "unknown",
         evidence: currentOwnerOpen ? "frontend" : "unavailable",
@@ -116,7 +115,6 @@ async function run() {
       },
       conversationState: currentOwnerOpen ? "open" : "unknown",
       turnState: "ready",
-      routeState: currentOwnerOpen ? "available" : "unavailable",
     },
     {
       id: "current-owner-only",
@@ -129,11 +127,9 @@ async function run() {
       section: "working",
       updatedAt: "2026-10-26T22:00:30.000Z",
       canOpenOwner: true,
-      canEnterChat: false,
       presence: { state: "open", evidence: "frontend", observedAt },
       conversationState: "open",
       turnState: "working",
-      routeState: "available",
     },
   ];
   const provider = {
@@ -173,27 +169,24 @@ async function run() {
       const ghostty = document.querySelector('[aria-label^="Saved Ghostty resume,"]');
       const repair = document.querySelector('[aria-label^="Saved Locate folder,"]');
       const owner = document.querySelector('[aria-label^="Current owner,"]');
-      const herdrRow = herdr?.closest('[id^="session-row-"]');
       const ghosttyRow = ghostty?.closest('[id^="session-row-"]');
       const repairRow = repair?.closest('[id^="session-row-"]');
       const ownerRow = owner?.closest('[id^="session-row-"]');
       return {
         herdrPrimary: herdr?.getAttribute('aria-label'),
-        herdrChat: herdrRow?.querySelector('[aria-label^="Read chat for"]')?.getAttribute('aria-label'),
         ghosttyResume: ghosttyRow?.querySelector('[aria-label^="Resume Saved Ghostty resume in Ghostty"]')?.getAttribute('aria-label'),
-        ghosttyChat: ghosttyRow?.querySelector('[aria-label^="Read chat for"]')?.getAttribute('aria-label'),
         repairMore: repairRow?.querySelector('[aria-label="More actions for Saved Locate folder"]')?.getAttribute('aria-label'),
-        ownerChat: ownerRow?.querySelector('[aria-label^="Open Chat for Current owner"]')?.getAttribute('aria-label'),
+        ownerMore: ownerRow?.querySelector('[aria-label^="More actions for Current owner"]')?.getAttribute('aria-label'),
         ownerSource: owner?.getAttribute('aria-label'),
         moreCount: document.querySelectorAll('[aria-label^="More actions for"]').length,
       };
     })()`);
-    assert(!initial.herdrPrimary && !initial.herdrChat && !initial.repairMore,
+    assert(!initial.herdrPrimary && !initial.repairMore,
       "real retained rows without Open, Resume or current attention stay hidden");
-    assert(initial.ghosttyResume && initial.ghosttyChat,
-      "real retained Ghostty rows keep explicit Resume in the source slot and Read chat in Chat");
-    assert(initial.ownerChat?.startsWith("Open Chat for"),
-      "real repository rows reserve More only for secondary work while Current keeps Open Chat");
+    assert(initial.ghosttyResume,
+      "real retained Ghostty rows keep explicit Resume in the source slot");
+    assert(!initial.ownerMore,
+      "real repository rows reserve More only for secondary work");
     assert(initial.ownerSource?.includes("Open in Codex") && initial.ownerSource?.includes(fixtureRoot)
       && initial.moreCount === 1,
       "real repository rows preserve source identity, full cwd context and More for eligible retained actions");
@@ -253,10 +246,9 @@ async function run() {
       return {
         remove: Boolean(menu?.querySelector('[aria-label="Remove Saved Ghostty resume from Agent Visor"]')),
         source: row?.querySelector('[aria-label^="Open in"]') === null,
-        readOnly: row?.querySelector('[aria-label^="Read chat for"]') !== null,
       };
     })()`);
-    assert(ghosttyMenu.remove && ghosttyMenu.source && ghosttyMenu.readOnly,
+    assert(ghosttyMenu.remove && ghosttyMenu.source,
       "real retained More keeps the exact eligible Remove action without a dead Open target");
     const defaultMenuGeometry = await window.webContents.executeJavaScript(`(() => {
       const menu = document.querySelector('[aria-label="More actions for Saved Ghostty resume menu"]');
@@ -309,51 +301,22 @@ async function run() {
       && afterMore.scrollTop === beforeMore.scrollTop
       && afterMore.rowLabel === beforeMore.rowLabel,
     `opening and dismissing More preserves query, cursor, viewport and attention identity (${JSON.stringify({ beforeMore, afterMore })})`);
-    const beforeChat = await browserState(window);
+    const beforeRouteLoss = await browserState(window);
 
-    // An active Chat keeps its draft and reading position while its normal
-    // list row is hidden by a temporary route loss. All interaction stays in
-    // the isolated fixture webContents; the BrowserWindow remains hidden.
-    await window.webContents.executeJavaScript(
-      `document.querySelector('[aria-label^="Open Chat for Current owner updated"]')?.click()`,
-    );
-    await waitFor(window, `Boolean(document.querySelector('[aria-label="Chat message"]'))`);
-    await window.webContents.executeJavaScript(`(() => {
-      const input = document.querySelector('[aria-label="Chat message"]');
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
-        ?? Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(input, 'draft survives route recovery');
-      input?.dispatchEvent(new Event('input', { bubbles: true }));
-      const timeline = document.querySelector('[aria-label="Chat timeline"]');
-      if (timeline) timeline.scrollTop = 3;
-    })()`);
-    const beforeRouteLoss = await window.webContents.executeJavaScript(`(() => ({
-      draft: document.querySelector('[aria-label="Chat message"]')?.value,
-      scrollTop: document.querySelector('[aria-label="Chat timeline"]')?.scrollTop,
-    }))()`);
+    // A temporary route loss hides the ordinary Current row while the
+    // repository keeps its canonical record. All interaction stays in the
+    // isolated fixture webContents; the BrowserWindow remains hidden.
     currentOwnerOpen = false;
     await repository.refresh();
     await waitUntil(() => repository.current().sessions.find(({ id }) => id === "current-owner")?.canOpenOwner === false);
-    await waitFor(window, `Boolean(document.querySelector('[aria-label="Chat message"]'))`);
-    const afterRouteLoss = await window.webContents.executeJavaScript(`(() => ({
-      draft: document.querySelector('[aria-label="Chat message"]')?.value,
-      scrollTop: document.querySelector('[aria-label="Chat timeline"]')?.scrollTop,
-      chat: Boolean(document.querySelector('[aria-label="Chat timeline"]')),
-    }))()`);
-    assert(afterRouteLoss.chat && afterRouteLoss.draft === beforeRouteLoss.draft
-      && afterRouteLoss.scrollTop === beforeRouteLoss.scrollTop,
-    `active Chat preserves its draft and reading position while the list route is hidden (${JSON.stringify({ beforeRouteLoss, afterRouteLoss })})`);
-    await window.webContents.executeJavaScript(
-      `document.querySelector('[aria-label="Back to Sessions"]')?.click()`,
-    );
     await waitFor(window, `Boolean(document.querySelector('[aria-label="2 search results"]'))`);
-    const afterRouteBack = await browserState(window);
+    const afterRouteLoss = await browserState(window);
     assert(!await window.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label^="Current owner updated,"]'))`),
       "route loss removes the ordinary Current row while preserving the canonical repository record");
-    assert(afterRouteBack.query === beforeChat.query
-      && afterRouteBack.cursor === beforeChat.cursor
-      && afterRouteBack.scrollTop === beforeChat.scrollTop,
-    `route loss and Chat return preserve search, cursor and viewport (${JSON.stringify({ beforeChat, afterRouteBack })})`);
+    assert(afterRouteLoss.query === beforeRouteLoss.query
+      && afterRouteLoss.cursor === beforeRouteLoss.cursor
+      && afterRouteLoss.scrollTop === beforeRouteLoss.scrollTop,
+    `route loss preserves search, cursor and viewport (${JSON.stringify({ beforeRouteLoss, afterRouteLoss })})`);
 
     currentOwnerOpen = true;
     await repository.refresh();
@@ -372,16 +335,14 @@ async function run() {
     const scaled = await window.webContents.executeJavaScript(`(() => {
       const row = document.querySelector('[aria-label^="Saved Ghostty resume,"]')?.closest('[id^="session-row-"]');
       const action = row?.querySelector('[aria-label^="Resume Saved Ghostty resume in Ghostty"]');
-      const chat = row?.querySelector('[aria-label^="Read chat for"]');
       return {
         horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
         rowHeight: row?.getBoundingClientRect().height ?? 0,
         actionHeight: action?.getBoundingClientRect().height ?? 0,
-        chatHeight: chat?.getBoundingClientRect().height ?? 0,
         visibleActionText: action?.firstElementChild?.textContent,
       };
     })()`);
-    assert(!scaled.horizontalOverflow && scaled.rowHeight >= 58 && scaled.actionHeight >= 32 && scaled.chatHeight >= 32,
+    assert(!scaled.horizontalOverflow && scaled.rowHeight >= 58 && scaled.actionHeight >= 32,
       "real repository rows stay readable and aligned at constrained high content scale");
     assert(scaled.visibleActionText === "Resume Ghostty",
       `high-scale Resume keeps its visible destination: ${JSON.stringify(scaled)}`);
@@ -460,7 +421,7 @@ async function run() {
       "real repository readback confirms More Remove affects only Agent Visor retained history");
     assert(!repository.historyPage().sessions.some(({ id }) => id === "saved-herdr")
       && !repository.historyPage().sessions.some(({ id }) => id === "saved-repair"),
-    "hidden Chat-only and explanation-only rows remain excluded from visible retained pages");
+    "hidden transcript-only and explanation-only rows remain excluded from visible retained pages");
 
     console.log("Session-row repository PASS: real repository projection, fixed slots, More effects, and high-scale geometry.");
   } finally {

@@ -139,7 +139,7 @@ struct PillStripView: View {
     @StateObject private var menuLayoutCoordinator = MenuBarLayoutCoordinator()
     @StateObject private var transientPopoverWindowTracker = TransientPopoverWindowTracker()
     /// Observed so a flavor flip re-evaluates this view's body and cascades
-    /// new ChatTheme tokens into every descendant.
+    /// new AppTheme tokens into every descendant.
     @ObservedObject private var appearance = AppearanceSelector.shared
     @State private var previousPendingIds: Set<String> = []
     @State private var readyEpisodeTracker = ReadySessionEpisodeTracker()
@@ -333,15 +333,10 @@ struct PillStripView: View {
                     onWindowChange: { window in
                         transientPopoverWindowTracker.setWindow(window, for: .overflow)
                     },
-                    onSelect: { session, modifierIntent in
+                    onSelect: { session in
                         dismissTransientPopovers()
                         recordNavigationRecency(session)
-                        SessionOpenRouter.smartOpen(session, modifierIntent: modifierIntent)
-                    },
-                    onOpenAgentVisor: { session in
-                        dismissTransientPopovers()
-                        recordNavigationRecency(session)
-                        SessionOpenRouter.openAgentVisor(session)
+                        SessionOpenRouter.smartOpen(session)
                     },
                     onOpenOriginal: { session in
                         dismissTransientPopovers()
@@ -985,11 +980,7 @@ struct PillStripView: View {
         if event.type == .rightMouseDown {
             showPillContextMenu(hit)
         } else {
-            dispatchHit(
-                hit,
-                pills: visiblePills,
-                modifierIntent: event.modifierFlags.contains(.option) ? .forceAgentVisor : .standard
-            )
+            dispatchHit(hit, pills: visiblePills)
         }
     }
 
@@ -1044,8 +1035,7 @@ struct PillStripView: View {
     @discardableResult
     private func dispatchHit(
         _ hit: PillBarHitTest.Hit,
-        pills: [VisiblePill],
-        modifierIntent: PillClickModifierIntent
+        pills: [VisiblePill]
     ) -> Bool {
         switch hit {
         case .session(let id):
@@ -1058,7 +1048,7 @@ struct PillStripView: View {
             PillFlashStore.shared.flash(id)
             let session = pill.session
             recordNavigationRecency(session)
-            SessionOpenRouter.smartOpen(session, modifierIntent: modifierIntent)
+            SessionOpenRouter.smartOpen(session)
             return true
         case .overflow:
             return toggleSessionNavigatorPopover()

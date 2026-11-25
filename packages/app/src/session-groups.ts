@@ -213,29 +213,14 @@ export function moveSessionCursor(
   return { cursorId, revealId: cursorId };
 }
 
-export function sessionAction(
-  session: SessionSummary,
-  alternate = false,
-): "owner" | "chat" | "retry" | undefined {
+export function sessionAction(session: SessionSummary): "owner" | "retry" | undefined {
   // A failed observation never implies a live owner route. Keep an existing
   // exact owner action when one is still advertised; otherwise make the
-  // primary action an explicit detection retry and leave supported Chat as
-  // the clearly labelled alternate. Successful catalog evidence is Saved,
-  // however, so it keeps the ordinary Chat/owner actions without Retry.
+  // primary action an explicit detection retry. Successful catalog evidence
+  // is Saved, however, so it keeps the ordinary owner action without Retry.
   const detectionFailed = sessionPresencePresentation(session).group === "unavailable";
-  if (detectionFailed) {
-    if (alternate) {
-      if (session.canEnterChat) return "chat";
-      return session.canOpenOwner ? "owner" : "retry";
-    }
-    return session.canOpenOwner ? "owner" : "retry";
-  }
-  if (alternate) {
-    if (session.canEnterChat) return "chat";
-    return session.canOpenOwner ? "owner" : undefined;
-  }
   if (session.canOpenOwner) return "owner";
-  return session.canEnterChat ? "chat" : undefined;
+  return detectionFailed ? "retry" : undefined;
 }
 
 export function relativeSessionAge(updatedAt: string, now = new Date()): string {

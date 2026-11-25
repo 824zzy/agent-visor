@@ -106,8 +106,7 @@ for (const host of ["Ghostty", "Herdr"]) {
     const repository = () => {
       const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
       source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
-        undefined, undefined, undefined, undefined, (target, current) => herdr.focus(target, helper, current),
-        target => herdr.prepare(target, helper)));
+        (target, current) => herdr.focus(target, helper, current), target => herdr.prepare(target, helper)));
       return source;
     };
     const source = repository();
@@ -143,7 +142,6 @@ for (const host of ["Ghostty", "Herdr"]) {
     await restarted.refresh();
     assert.equal(restarted.current().sessions[0]?.canOpenOwner, true);
     assert.equal(await restarted.focusSession(sessionId), undefined);
-    assert.deepEqual(helper.terminalSendRequests, []);
     assert.deepEqual(helper.claudeAttachRequests, []);
     assert.deepEqual(helper.focusRequests, []);
     console.log(`Packaged navigation PASS: ${host} exact fixture focus, route loss/recovery, busy/idle, and fresh repository.`);
@@ -201,7 +199,6 @@ for (const host of ["Ghostty", "Herdr"]) {
     inventoryAvailable = false;
     snapshot = await repository.refresh();
     assert.equal(snapshot.sessions[0]?.canOpenOwner, false, "Unavailable inventory retained Desktop takeover authority");
-    assert.deepEqual(helper.terminalSendRequests, []);
     assert.deepEqual(helper.claudeAttachRequests, []);
     console.log("Packaged navigation PASS: unloaded Codex Desktop recovery, exact focus, successful-only review, and failed-inventory rejection.");
   } finally { await repository.close(); await rm(root, { recursive: true, force: true }); }

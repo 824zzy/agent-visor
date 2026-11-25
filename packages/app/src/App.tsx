@@ -11,7 +11,6 @@ import {
   type ViewStyle,
 } from "react-native";
 import {
-  defaultChatVisibility,
   sessionLifecyclePresentation,
   sessionPresencePresentation,
   type AppSettings,
@@ -24,10 +23,8 @@ import {
   changeContentScale,
   sessionShortcutEducation,
 } from "./browser-shortcuts";
-import { Chat } from "./Chat";
-import { chatSessionFor, reduceChatSelection, type ChatSelection } from "./chat-selection";
 import { CONTENT_RAIL_INSET, contentRailStyle } from "./content-rail";
-import { chatSettingMenuLayout } from "./chat-setting-menu-layout";
+import { settingMenuLayout } from "./setting-menu-layout";
 import { Settings } from "./Settings";
 import { SessionViewport } from "./SessionViewport";
 import {
@@ -92,7 +89,6 @@ const titleBarDragStyle = {
 export function App() {
   const connection = useSessionSnapshot();
   const nativeServices = useNativeServices();
-  const [chatSelection, setChatSelection] = useState<ChatSelection>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [contentScale, setContentScale] = useState(1);
   const [query, setQuery] = useState("");
@@ -102,13 +98,12 @@ export function App() {
     () => mergeSessionHistory(liveSessions, history.page),
     [history.page, liveSessions],
   );
-  const chatSession = chatSessionFor(chatSelection, sessions);
   const systemScheme = useColorScheme();
   const appearance = nativeServices.state?.settings.appearance ?? "system";
   const palette = palettes[
     appearance === "system" ? (systemScheme === "dark" ? "dark" : "light") : appearance
   ];
-  const browserHidden = Boolean(chatSelection.sessionId || settingsOpen);
+  const browserHidden = settingsOpen;
   const adjustContentScale = (delta: -0.1 | 0 | 0.1) => {
     setContentScale((scale) => {
       const next = changeContentScale(scale, delta);
@@ -121,30 +116,16 @@ export function App() {
     if (nativeServices.state) setContentScale(nativeServices.state.settings.contentScale);
   }, [nativeServices.state?.settings.contentScale]);
 
-  useEffect(() => {
-    if (connection.status !== "connected" || !chatSelection.sessionId) return;
-    setChatSelection((selection) => reduceChatSelection(selection, { type: "refresh", sessions }));
-  }, [chatSelection.sessionId, chatSelection.lastKnownSession, connection.status, sessions]);
-
   useEffect(() => window.agentVisor?.onNavigate((action) => {
     if (action.page === "sessions") {
-      setChatSelection((selection) => reduceChatSelection(selection, { type: "back" }));
       setSettingsOpen(false);
     } else if (action.page === "settings") {
-      setChatSelection((selection) => reduceChatSelection(selection, { type: "back" }));
       setSettingsOpen(true);
       if (action.checkUpdates) nativeServices.act("check_updates");
-    } else if (action.page === "chat") {
-      setSettingsOpen(false);
-      setChatSelection((selection) => reduceChatSelection(selection, {
-        type: "navigate",
-        sessionId: action.sessionId,
-        sessions,
-      }));
     } else {
       adjustContentScale(action.delta);
     }
-  }), [nativeServices.act, nativeServices.update, sessions]);
+  }), [nativeServices.act, nativeServices.update]);
 
   if (connection.status === "failed") return <CenteredMessage text="Unable to connect to Agent Visor" palette={palette} />;
   if (connection.status === "connecting") return <CenteredMessage text="Connecting to Agent Visor…" palette={palette} />;
@@ -162,7 +143,6 @@ export function App() {
           active={!browserHidden}
           contentScale={contentScale}
           onContentScaleChange={adjustContentScale}
-          onOpenChat={(session) => setChatSelection((selection) => reduceChatSelection(selection, { type: "open", session }))}
           onRetryDetection={async (session) => {
             const result = await retryDetection(session.id);
             if (!result.ok && result.error) window.alert(result.error);
@@ -186,17 +166,6 @@ export function App() {
           shortcutModifierFamily={nativeServices.state?.settings.sessionShortcutModifierFamily ?? "off"}
         />
       </View>
-      {chatSession ? (
-        <Chat
-          contentScale={contentScale}
-          onBack={() => setChatSelection((selection) => reduceChatSelection(selection, { type: "back" }))}
-          onContentScaleChange={adjustContentScale}
-          onOpenOwner={() => openOwner(chatSession)}
-          palette={palette}
-          session={chatSession}
-          visibility={nativeServices.state?.settings.chatVisibility ?? defaultChatVisibility}
-        />
-      ) : null}
       {settingsOpen ? (
         <Settings
           act={nativeServices.act}
@@ -218,7 +187,6 @@ function SessionBrowser({
   historyState,
   onContentScaleChange,
   onLoadMoreHistory,
-  onOpenChat,
   onRetryDetection,
   onRemoveHistory,
   onRepair,
@@ -235,7 +203,6 @@ function SessionBrowser({
   historyState: SessionHistoryState;
   onContentScaleChange(delta: -0.1 | 0 | 0.1): void;
   onLoadMoreHistory(): void;
-  onOpenChat(session: SessionSummary): void;
   onRetryDetection(session: SessionSummary): Promise<{ ok: boolean; error?: string }>;
   onRemoveHistory(sessionId: string): void;
   onRepair(sessionId: string, selection: HistoryRepairSelection | null): void;
@@ -274,7 +241,6 @@ function SessionBrowser({
   const visibleKey = visibleIds.join("\0");
   const cursorSession = selection.orderedSessions.find(({ id }) => id === cursorId);
   const primaryFooterAction = cursorSession ? sessionAction(cursorSession) : "owner";
-  const alternateFooterAction = cursorSession ? sessionAction(cursorSession, true) : "chat";
   const shortcutEducation = sessionShortcutEducation(shortcutModifierFamily);
   const currentCount = selection.groups
     .filter(({ parent }) => parent === "current")
@@ -319,8 +285,7 @@ function SessionBrowser({
           hotkeyPosition={visibleIds.indexOf(session.id)}
           key={`session:${session.id}`}
           now={now}
-          onActivate={(alternate) => activateSession(session, alternate, onOpenChat, () => void retrySessionDetection(session))}
-          onOpenChat={() => onOpenChat(session)}
+          onActivate={() => activateSession(session, () => void retrySessionDetection(session))}
           onRetryDetection={() => retrySessionDetection(session)}
           retryingDetection={retryingDetection.has(session.id)}
           resumeState={resumeStates[session.id] ?? session.resumeState}
@@ -452,11 +417,11 @@ function SessionBrowser({
       }
       if (command.type === "activate") {
         const session = selection.orderedSessions.find(({ id }) => id === cursorId);
-        if (session) activateSession(session, command.alternate, onOpenChat, () => void retrySessionDetection(session));
+        if (session) activateSession(session, () => void retrySessionDetection(session));
       }
       if (command.type === "hotkey") {
         const session = selection.orderedSessions[command.position];
-        if (session) activateSession(session, false, onOpenChat, () => void retrySessionDetection(session));
+        if (session) activateSession(session, () => void retrySessionDetection(session));
       }
     };
     const keyUp = (event: KeyboardEvent) => setCommandHeld(event.metaKey);
@@ -469,7 +434,7 @@ function SessionBrowser({
       window.removeEventListener("keydown", keyDown);
       window.removeEventListener("keyup", keyUp);
     };
-  }, [active, cursorId, onContentScaleChange, onOpenChat, onOpenSettings, onQueryChange, query, visibleKey]);
+  }, [active, cursorId, onContentScaleChange, onOpenSettings, onQueryChange, query, visibleKey]);
 
   return (
     <View nativeID="sessions-canvas" style={browserStyles.app}>
@@ -552,9 +517,6 @@ function SessionBrowser({
             {primaryFooterAction ? (
               <FooterHint keys="↩" label={footerLabel(primaryFooterAction)} styles={browserStyles} />
             ) : null}
-            {alternateFooterAction && alternateFooterAction !== primaryFooterAction ? (
-              <FooterHint keys="⇧↩" label={footerLabel(alternateFooterAction)} styles={browserStyles} />
-            ) : null}
           </View>
           <View style={browserStyles.footerSpacer} />
           <View style={browserStyles.footerGroup}>
@@ -578,7 +540,6 @@ function SessionRow({
   hotkeyPosition,
   now,
   onActivate,
-  onOpenChat,
   onRetryDetection,
   onResume,
   resumeState: resumeStateOverride,
@@ -597,8 +558,7 @@ function SessionRow({
   cursor: boolean;
   hotkeyPosition: number;
   now: Date;
-  onActivate(alternate: boolean): void;
-  onOpenChat(): void;
+  onActivate(): void;
   onRetryDetection(): void;
   onResume?: () => Promise<void>;
   resumeState?: SessionSummary["resumeState"];
@@ -613,7 +573,6 @@ function SessionRow({
 }) {
   const [primaryHovered, setPrimaryHovered] = useState(false);
   const [sourceHovered, setSourceHovered] = useState(false);
-  const [chatHovered, setChatHovered] = useState(false);
   const [moreHovered, setMoreHovered] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreLayout, setMoreLayout] = useState<{ maxHeight: number; top: number }>();
@@ -623,7 +582,6 @@ function SessionRow({
     if (!active) {
       setPrimaryHovered(false);
       setSourceHovered(false);
-      setChatHovered(false);
       setMoreHovered(false);
       setMoreOpen(false);
     }
@@ -631,14 +589,11 @@ function SessionRow({
   const primary = sessionAction(session);
   const presence = sessionPresencePresentation(session);
   const unavailable = presence.group === "unavailable";
-  const readOnlyChat = session.presence !== undefined && session.presence.state !== "open";
-  const hasSeparateChat = session.canEnterChat;
-  const chatLabel = readOnlyChat ? "Read chat" : "Open Chat";
   const actionLabel = primary === "owner"
     ? `Open in ${session.owner}`
     : primary === "retry"
     ? retryingDetection ? "Retrying detection…" : "Retry detection"
-    : primary === "chat" ? chatLabel : undefined;
+    : undefined;
   const resumeState = resumeStateOverride === "eligible"
     || resumeStateOverride === "uncertain" || resumeStateOverride === "reopening"
     ? resumeStateOverride : undefined;
@@ -686,7 +641,7 @@ function SessionRow({
     const reposition = () => {
       const triggerRect = trigger.getBoundingClientRect();
       const viewportRect = parent.getBoundingClientRect();
-      const layout = chatSettingMenuLayout(
+      const layout = settingMenuLayout(
         {
           left: triggerRect.left,
           right: triggerRect.right,
@@ -775,7 +730,7 @@ function SessionRow({
           disabled={!primary || primary === "retry"}
           onHoverIn={() => setPrimaryHovered(true)}
           onHoverOut={() => setPrimaryHovered(false)}
-          onPress={() => onActivate(false)}
+          onPress={() => onActivate()}
           style={({ pressed }) => [
             rowStyles.primaryAction,
             cursor && rowStyles.primarySelected,
@@ -864,26 +819,6 @@ function SessionRow({
             )}
           </View>
         ) : null}
-        <View style={rowStyles.chatColumn}>
-          {hasSeparateChat ? (
-            <Pressable
-              accessibilityLabel={`${chatLabel} for ${session.title}${readOnlyChat ? " (read-only transcript; sending and agent control are unavailable)" : ""}`}
-              accessibilityRole="button"
-              onHoverIn={() => setChatHovered(true)}
-              onHoverOut={() => setChatHovered(false)}
-              onPress={onOpenChat}
-              style={({ pressed }) => [
-                rowStyles.chatAction,
-                chatHovered && rowStyles.chatHovered,
-                pressed && rowStyles.pressed,
-              ]}
-            >
-              <Text style={[rowStyles.chatText, chatHovered && rowStyles.linkText]}>
-                {compact && !readOnlyChat ? "Chat" : chatLabel}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
         <View style={rowStyles.moreColumn}>
           {hasMoreActions ? (
             <Pressable
@@ -1043,13 +978,10 @@ function CenteredMessage({ text, palette }: { text: string; palette: Palette }) 
 
 function activateSession(
   session: SessionSummary,
-  alternate: boolean,
-  onOpenChat: (session: SessionSummary) => void,
   onRetryDetection: () => void,
 ): void {
-  const action = sessionAction(session, alternate);
+  const action = sessionAction(session);
   if (action === "owner") void openOwner(session);
-  if (action === "chat") onOpenChat(session);
   if (action === "retry") onRetryDetection();
 }
 
@@ -1060,9 +992,8 @@ async function openOwner(session: SessionSummary): Promise<void> {
   window.alert(result.error ?? `Could not open this session in ${session.owner}.`);
 }
 
-function footerLabel(action: "owner" | "chat" | "retry"): string {
-  if (action === "retry") return "Retry detection";
-  return action === "owner" ? "Open source app" : "Open Chat";
+function footerLabel(action: "owner" | "retry"): string {
+  return action === "retry" ? "Retry detection" : "Open source app";
 }
 
 function rowId(sessionId: string): string {
@@ -1131,10 +1062,6 @@ function createStyles(palette: Palette, scale: number, compact: boolean) {
     sourceHovered: { backgroundColor: palette.accentWash },
     actionText: { color: palette.muted, fontSize: font(11), fontWeight: "600" },
     linkText: { color: palette.accent },
-    chatColumn: { alignItems: "flex-start", justifyContent: "center", paddingRight: 8, width: ROW_ACTION_SLOT_WIDTH },
-    chatAction: { borderRadius: 8, minHeight: 32, paddingHorizontal: 6, paddingVertical: 8, width: "100%" },
-    chatHovered: { backgroundColor: palette.accentWash },
-    chatText: { color: palette.tertiary, fontSize: font(11), fontWeight: "600" },
     moreColumn: { alignItems: "center", justifyContent: "center", minHeight: 32, paddingHorizontal: 2, position: "relative", width: 44 },
     moreButton: { alignItems: "center", borderRadius: 8, height: 32, justifyContent: "center", width: 36 },
     moreHovered: { backgroundColor: palette.accentWash },

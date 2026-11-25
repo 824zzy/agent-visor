@@ -43,12 +43,12 @@ struct SoundPickerRow: View {
 
                     Text(selectedSound.rawValue)
                         .font(.system(size: 11))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                         .lineLimit(1)
 
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 10))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -90,7 +90,7 @@ struct SoundPickerRow: View {
     }
 
     private var textColor: Color {
-        isHovered ? ChatTheme.primary : ChatTheme.secondary
+        isHovered ? AppTheme.primary : AppTheme.secondary
     }
 }
 
@@ -112,7 +112,7 @@ private struct SoundOptionRowInline: View {
 
                 Text(sound.rawValue)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(isHovered ? ChatTheme.primary : ChatTheme.secondary)
+                    .foregroundColor(isHovered ? AppTheme.primary : AppTheme.secondary)
 
                 Spacer()
 

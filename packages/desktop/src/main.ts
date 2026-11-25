@@ -23,12 +23,10 @@ import {
   productName,
   rendererLocation,
   rendererURLAllowed,
-  safeExternalURL,
   windowCloseAction,
   type NativeEffect,
 } from "./desktop-contract.js";
 import { migrateElectronDataDirectory } from "./electron-data-migration.js";
-import { readImageFileURL } from "./image-file-reader.js";
 import { runIfSingleInstance } from "./single-instance.js";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
@@ -67,13 +65,6 @@ ipcMain.on("session:open-owner", (event, owner: unknown) => {
   if (!application) return;
   void openApplication(application);
 });
-ipcMain.handle("chat:read-image-file", (event, value: unknown) => {
-  if (event.sender !== mainWindow?.webContents
-    || !rendererTrust
-    || !event.senderFrame
-    || !rendererURLAllowed(rendererTrust, event.senderFrame.url)) return undefined;
-  return readImageFileURL(value);
-});
 ipcMain.handle("history:pick-repair-path", async (event, value: unknown) => {
   if (event.sender !== mainWindow?.webContents
     || !rendererTrust
@@ -89,21 +80,6 @@ ipcMain.handle("history:pick-repair-path", async (event, value: unknown) => {
     : await dialog.showOpenDialog(options);
   return result.canceled ? undefined : result.filePaths[0];
 });
-ipcMain.handle("chat:open-external", async (event, value: unknown) => {
-  if (event.sender !== mainWindow?.webContents
-    || !rendererTrust
-    || !event.senderFrame
-    || !rendererURLAllowed(rendererTrust, event.senderFrame.url)) return false;
-  const url = safeExternalURL(value);
-  if (!url) return false;
-  try {
-    await shell.openExternal(url);
-    return true;
-  } catch {
-    return false;
-  }
-});
-
 void runIfSingleInstance(
   async () => {
     // Keep Electron's lock separate from both the stable and staging profile.
@@ -268,13 +244,6 @@ async function startDaemon(): Promise<{ process: ChildProcess; url: string }> {
           navigateRenderer({ page: "settings" });
           return;
         }
-        if (action.action === "open_chat") {
-          // Chat shares the window with the warning sheet. A new navigation
-          // should reveal the requested conversation immediately.
-          sessionFocusErrorDialog?.abort();
-          navigateRenderer({ page: "chat", sessionId: action.sessionId });
-          return;
-        }
         if (action.action === "open_session_url") {
           let ok = false;
           try {
@@ -329,12 +298,8 @@ function showSessionFocusError(effect: SessionFocusError): void {
   sessionFocusErrorDialog = controller;
   void dialog.showMessageBox(mainWindow, {
     type: "warning", message: effect.message,
-    buttons: effect.chatSessionId ? ["OK", "Open in Agent Visor"] : ["OK"],
+    buttons: ["OK"],
     defaultId: 0, cancelId: 0, signal: controller.signal,
-  }).then(({ response }) => {
-    if (!controller.signal.aborted && response === 1 && effect.chatSessionId) {
-      navigateRenderer({ page: "chat", sessionId: effect.chatSessionId });
-    }
   }).catch((error: unknown) => console.error(error))
     .finally(() => { sessionFocusErrorDialog = undefined; });
 }
@@ -342,7 +307,6 @@ function showSessionFocusError(effect: SessionFocusError): void {
 type RendererNavigation =
   | { page: "sessions" }
   | { page: "settings"; checkUpdates?: boolean }
-  | { page: "chat"; sessionId: string }
   | { page: "scale"; delta: -0.1 | 0 | 0.1 };
 
 function navigateRenderer(action: RendererNavigation): void {

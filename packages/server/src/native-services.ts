@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import {
   sessionHasUsableSessionResult,
   type AppSettings,
-  type ChatPendingAction,
+  type PendingAction,
   type ClientMessage,
   type NativeHelperPiRestorationUpdate,
   type NativeServicesState,
@@ -40,7 +40,7 @@ export class NativeServicesRepository implements NativeServicesSource {
     codexHomeStatuses?: () => Promise<NativeServicesState["codexHomes"]>;
     currentVersion: string;
     checkUpdates: () => Promise<UpdateState>;
-    pendingAction?: (sessionId: string) => ChatPendingAction | undefined;
+    pendingAction?: (sessionId: string) => PendingAction | undefined;
     piRestorationUpdate?: () => NativeHelperPiRestorationUpdate;
     emitDesktop: (effect: DesktopNativeEffect) => void;
   }) {

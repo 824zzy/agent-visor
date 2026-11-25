@@ -149,7 +149,7 @@ describe("Claude Desktop worker recovery", () => {
       inspector: { activityAt: "2026-11-05T17:59:00.000Z" } });
 
     const urls: string[] = [];
-    source.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined,
+    source.setControls(new NativeSessionControls(new FakeNativeHelper(),
       async url => { urls.push(url); }));
     expect(await source.focusSession(id)).toBeUndefined();
     expect(urls).toEqual([`claude://claude.ai/epitaxy/${localId}`]);
@@ -184,7 +184,7 @@ describe("Claude Desktop worker recovery", () => {
     environment.processRows = environment.processRows.filter(process => process.pid !== 42);
     await source.refresh();
     const urls: string[] = [];
-    source.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined,
+    source.setControls(new NativeSessionControls(new FakeNativeHelper(),
       async url => { urls.push(url); }));
     environment.files.set(desktopFile, JSON.stringify({ sessionId: localId, cliSessionId: id, isArchived: true }));
     environment.clock = new Date(environment.clock.valueOf() + 1);
@@ -242,7 +242,7 @@ describe("Claude Desktop worker recovery", () => {
     expect(after.current().sessions.map(session => session.id).sort()).toEqual([id, secondId]);
     expect(menuPresentation(after.current(), [], environment.clock.valueOf()).pills.map(pill => pill.id).sort()).toEqual([id, secondId]);
     const urls: string[] = [];
-    after.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined,
+    after.setControls(new NativeSessionControls(new FakeNativeHelper(),
       async url => { urls.push(url); }));
     expect(await after.focusSession(id)).toBeUndefined();
     expect(await after.focusSession(secondId)).toBeUndefined();
@@ -281,7 +281,7 @@ describe("Claude Desktop worker recovery", () => {
     await source.refresh();
     expect(source.current().sessions.find(session => session.id === id)?.owner).toBe("Ghostty");
     const urls: string[] = [];
-    source.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined,
+    source.setControls(new NativeSessionControls(new FakeNativeHelper(),
       async url => { urls.push(url); }));
     expect(await source.focusSession(id)).toBeUndefined();
     expect(urls).toEqual([]);
@@ -408,7 +408,7 @@ describe("Claude Desktop worker recovery", () => {
     environment.processRows = environment.processRows.filter(process => process.pid !== 42);
     await source.refresh();
     const urls: string[] = [];
-    source.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined,
+    source.setControls(new NativeSessionControls(new FakeNativeHelper(),
       async url => { urls.push(url); }));
     environment.processRows = [{ pid: 17, parentPID: 1,
       command: "/Applications/Claude.app/Contents/MacOS/Claude", arguments: "Claude" }];

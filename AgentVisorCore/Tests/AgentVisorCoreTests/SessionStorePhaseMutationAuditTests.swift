@@ -808,38 +808,6 @@ final class SessionStorePhaseMutationAuditTests: XCTestCase {
         )
     }
 
-    func testSessionSenderLoggerIsNonisolatedForBackgroundSendPath() throws {
-        let root = repoRootURL(from: URL(fileURLWithPath: #filePath))
-        let senderSource = try String(contentsOf: root
-            .appendingPathComponent("AgentVisor")
-            .appendingPathComponent("Services")
-            .appendingPathComponent("Chat")
-            .appendingPathComponent("SessionSender.swift"))
-
-        XCTAssertTrue(
-            senderSource.contains("nonisolated private static let logger"),
-            "SessionSender logs from a DispatchQueue Sendable closure; its logger must not inherit MainActor isolation."
-        )
-    }
-
-    func testChatModeProbeDoesNotReadMonitorInstancesFromTimerClosure() throws {
-        let root = repoRootURL(from: URL(fileURLWithPath: #filePath))
-        let windowChatSource = try String(contentsOf: root
-            .appendingPathComponent("AgentVisor")
-            .appendingPathComponent("UI")
-            .appendingPathComponent("Window")
-            .appendingPathComponent("WindowChatView.swift"))
-
-        XCTAssertFalse(
-            windowChatSource.contains("capturedMonitor.instances"),
-            "Mode probing runs from a timer closure; it should fetch a Sendable session snapshot through SessionStore instead of reading MainActor monitor state."
-        )
-        XCTAssertTrue(
-            windowChatSource.contains("await SessionStore.shared.currentSessions()"),
-            "Mode probing should snapshot the live session through the SessionStore actor before dispatching off-main AX reads."
-        )
-    }
-
     func testSendableStaticConstantsDoNotUseUnsafeNonisolated() throws {
         let root = repoRootURL(from: URL(fileURLWithPath: #filePath))
         let processExecutorSource = try String(contentsOf: root
@@ -907,24 +875,6 @@ final class SessionStorePhaseMutationAuditTests: XCTestCase {
         XCTAssertTrue(
             hotkeyManagerSource.contains("HotkeyManager.shared.handle(event)"),
             "The hotkey global monitor should re-enter through the app-lifetime singleton."
-        )
-    }
-
-    func testChatViewDoesNotShipGapDebugInstrumentation() throws {
-        let root = repoRootURL(from: URL(fileURLWithPath: #filePath))
-        let chatViewSource = try String(contentsOf: root
-            .appendingPathComponent("AgentVisor")
-            .appendingPathComponent("UI")
-            .appendingPathComponent("Views")
-            .appendingPathComponent("ChatView.swift"))
-
-        XCTAssertFalse(
-            chatViewSource.contains("GapDebug"),
-            "ChatView should not keep transient gap-debug loggers in hot render/history paths."
-        )
-        XCTAssertFalse(
-            chatViewSource.contains("[DEBUG-gap]"),
-            "ChatView should not emit transient debug markers in the dev build."
         )
     }
 

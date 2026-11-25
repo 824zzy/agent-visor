@@ -243,7 +243,7 @@ export class RetainedHistoryStore {
         ...currentResumeUpdate,
         // A verified current observation is the public identity users see.
         // Preserve the prior public ID as an exact alias so an already-open
-        // Chat lookup can continue to read the same canonical conversation.
+        // exact lookup can continue to resolve the same canonical conversation.
         id: publicId,
         canonicalId,
         ...mergeAliases(
@@ -351,7 +351,7 @@ export class RetainedHistoryStore {
     };
   }
 
-  /** Return an identity record for read-only History Chat reconstruction. */
+  /** Return the retained identity record for an exact History lookup. */
   get(id: string): RetainedHistoryRecord | undefined {
     const providers: RetainedHistoryProvider[] = id.startsWith("codex:")
       ? ["codex"] : ["claude_code", "codex", "paseo"];

@@ -10,8 +10,7 @@ import AgentVisorCore
 import SwiftUI
 
 extension View {
-    /// Places primary window content in the same responsive rail used by
-    /// the AppKit-backed Chat document view.
+    /// Places primary window content in the shared responsive rail.
     func mainContentRail(alignment: Alignment = .center) -> some View {
         frame(maxWidth: MainContentRailLayout.maximumWidth, alignment: alignment)
             .padding(.horizontal, MainContentRailLayout.horizontalInset)

@@ -6,7 +6,7 @@
 //
 //  The window ignores mouse events. A global monitor resolves clicks against the
 //  layout that PillStripView rendered, then routes the selected session to its
-//  owning app or to Agent Visor Chat.
+//  owning app.
 //
 
 import AppKit

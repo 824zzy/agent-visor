@@ -44,13 +44,6 @@ struct ZedAdapter: TerminalAdapter {
     var bundleID: String { channel.bundleID }
     var displayName: String { channel.displayName }
 
-    func sendText(_ text: String, toSession session: SessionState) -> Bool {
-        // Zed drives the agent over its own ACP stdio pipe; there is no
-        // public seam to inject a prompt. Chat shows the read-only banner.
-        Self.logger.info("sendText: no-op for read-only host \(displayName, privacy: .public)")
-        return false
-    }
-
     func focusSession(_ session: SessionState) -> Bool {
         let thread = ZedThreadStore.thread(sessionID: session.sessionId)
         let threadTitle = thread?.displayTitle

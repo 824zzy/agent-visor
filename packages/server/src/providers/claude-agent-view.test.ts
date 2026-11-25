@@ -496,7 +496,7 @@ describe("Claude agent-view integration", () => {
 
     const snapshot = await repository(environment).refresh();
     expect(snapshot.sessions).toMatchObject([{ id: ccID, section: "history", attentionTier: "history",
-      sessionState: { turn: "unknown" }, canOpenOwner: true, canEnterChat: true }]);
+      sessionState: { turn: "unknown" }, canOpenOwner: true }]);
     expect(menuPresentation(snapshot, [], nowMs).pills).toEqual([]);
   });
 
@@ -507,11 +507,12 @@ describe("Claude agent-view integration", () => {
     })]);
     const source = repository(environment);
     expect((await source.refresh()).sessions[0]?.section).toBe("history");
-    source.registerExternalAction(ccID, type === "question" ? {
-      type, toolUseId: "unanswered-question", questions: [{ id: "confirm", question: "Continue?", choices: ["Yes"], multiple: false }],
-    } : {
-      type, toolUseId: "unanswered-approval", toolName: "Bash", input: { command: "echo fixture" }, canPersist: false,
-    }, async () => { throw new Error("Discovery must not answer the user's request"); });
+    source.applyHook({ sessionId: ccID, cwd, provider: "claude_code", event: "PermissionRequest",
+      status: "waiting_for_approval", expectsResponse: true, receivedAt: now.toISOString(),
+      ...(type === "question"
+        ? { tool: "AskUserQuestion", toolUseId: "unanswered-question",
+          toolInput: { questions: [{ question: "Continue?", options: ["Yes"] }] } }
+        : { tool: "Bash", toolUseId: "unanswered-approval", toolInput: { command: "echo fixture" } }) });
 
     environment.clock = new Date(nowMs + 3 * 24 * 60 * 60_000);
     environment.inventory = inventorySuccess(environment.inventory.kind === "success" ? environment.inventory.rows : [], true,
@@ -628,7 +629,6 @@ describe("Claude agent-view integration", () => {
       effect => effects.push(effect));
     expect(effects).toEqual([]);
     expect(helper.claudeAttachRequests).toEqual([{ cwd, executable, jobId: "8e45ed2c" }]);
-    expect(helper.terminalSendRequests).toEqual([]);
     expect(menuPresentation(source.current(), [], nowMs).pills).toEqual([]);
   });
 
@@ -735,28 +735,6 @@ describe("Claude agent-view integration", () => {
     const snapshot = await repository(environment).refresh();
     expect(snapshot.sessions).toMatchObject([{ id: ccID, section: "needs_you", sessionState: { turn: "needs_you" } }]);
     expect(menuPresentation(snapshot, [], nowMs).pills).toMatchObject([{ id: ccID, phase: "needs_you" }]);
-  });
-
-  it.each([
-    { type: "question", state: "working" },
-    { type: "approval", state: "working" },
-    { type: "question", state: "blocked" },
-    { type: "approval", state: "blocked" },
-  ] as const)("keeps a registered pending $type yellow across an idle $state inventory refresh", async ({ type, state }) => {
-    const { environment, row } = completedIdleFixture();
-    environment.inventory = inventorySuccess([{ ...row, state }]);
-    const source = repository(environment);
-    await source.refresh();
-    source.registerExternalAction(ccID, type === "question" ? {
-      type, toolUseId: "current-question", questions: [{ id: "confirm", question: "Continue?", choices: ["Yes"], multiple: false }],
-    } : {
-      type, toolUseId: "current-approval", toolName: "Bash", input: { command: "echo fixture" }, canPersist: false,
-    }, async () => { throw new Error("Status checks must not answer a pending action"); });
-    const snapshot = await source.refresh();
-    expect(menuPresentation(snapshot, [], nowMs).pills).toMatchObject([{ id: ccID, phase: "needs_you" }]);
-    expect(source.pendingActions(ccID)).toMatchObject([{ type }]);
-    environment.inventory = inventorySuccess([{ ...row, state, status: "busy" }]);
-    expect(menuPresentation(await source.refresh(), [], nowMs).pills).toMatchObject([{ id: ccID, phase: "needs_you" }]);
   });
 
   it.each([
@@ -1069,7 +1047,7 @@ describe("Claude agent-view integration", () => {
     const helper = new FakeNativeHelper();
     const reattachments: Array<{ jobId: string }> = [];
     source.setControls(new NativeSessionControls(
-      helper, undefined, undefined, undefined, undefined, undefined,
+      helper, undefined,
       async (target) => { reattachments.push(target); },
     ));
     expect(await source.focusSession(ccID)).toBeUndefined();
@@ -1158,7 +1136,7 @@ describe("Claude agent-view integration", () => {
     const helper = new FakeNativeHelper();
     const reattachments: Array<{ jobId: string }> = [];
     source.setControls(new NativeSessionControls(
-      helper, undefined, undefined, undefined, undefined, undefined,
+      helper, undefined,
       async (target) => { reattachments.push(target); },
     ));
     expect(await source.focusSession(ccID)).toBeUndefined();
@@ -1378,8 +1356,6 @@ describe("Claude agent-view integration", () => {
     expect(menuPresentation(switched, [], nowMs).pills.map(({ id }) => id)).toEqual([blockedID]);
     expect(switched.sessions.find(({ id }) => id === ccID)?.ambientEligible).toBe(false);
 
-    // Keeping Visor Chat open must not keep a source UI pill alive.
-    await source.chatOpened(blockedID, "visibility-chat");
     environment.processRows = [];
     const closed = await source.refresh();
     expect(closed.sessions).toHaveLength(2);
@@ -1434,7 +1410,7 @@ describe("Claude agent-view integration", () => {
     expect(helper.claudeAttachRequests).toEqual([]);
   });
 
-  it("removes an opened host conversation's pill when its terminal enters the overview", async () => {
+  it("removes a host conversation's pill when its terminal enters the overview", async () => {
     const environment = new FixtureEnvironment();
     addProcess(environment, 900, executable);
     addMetadata(environment, 900, {
@@ -1443,7 +1419,6 @@ describe("Claude agent-view integration", () => {
     });
     const source = repository(environment);
     await source.refresh();
-    await source.chatOpened(managerID, "host-chat");
     addMetadata(environment, 900, {
       sessionId: managerID, cwd, kind: "interactive", entrypoint: "cli",
       status: "idle", name: "codes-b8", parkedJobId: "64b38993",
@@ -1489,7 +1464,6 @@ describe("Claude agent-view integration", () => {
     expect(menuPresentation(entered, [], nowMs).pills).toMatchObject([
       { id: ccID, title: "cc-misc", phase: "ready" },
     ]);
-    await source.chatOpened(ccID, "overview-transition-chat");
     expect(await source.focusSession(ccID)).toBeUndefined();
     expect(helper.terminalFocusRequests).toMatchObject([{ pid: 900 }]);
 
@@ -1951,7 +1925,6 @@ describe("Claude agent-view integration", () => {
       expect.objectContaining({ id: failed.sessionId, phase: "needs_you", failureAlert: true, defaultOverflowEligible: false }),
     );
 
-    await expect(source.chatOpened(failed.sessionId, "failure-lease")).resolves.toBeUndefined();
     source.acknowledgeFailure(failed.sessionId);
     expect(source.current().sessions).toMatchObject([{
       id: failed.sessionId,

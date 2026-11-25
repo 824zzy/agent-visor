@@ -17,7 +17,6 @@ const page = (ids: string[], nextCursor?: string) => ({
     ambientEligible: false,
     updatedAt: "2026-10-21T18:00:00.000Z",
     canOpenOwner: false,
-    canEnterChat: false,
     canRemoveHistory: true,
   })),
   total: ids.length,

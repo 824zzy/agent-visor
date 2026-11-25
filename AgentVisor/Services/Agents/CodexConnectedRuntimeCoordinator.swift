@@ -187,17 +187,6 @@ final class CodexConnectedRuntimeCoordinator: ObservableObject {
         started = false
     }
 
-    func attachIfLabActive(threadId: String) async {
-        guard isRunning,
-              let session = await SessionStore.shared.session(for: threadId),
-              session.agentID == .codex,
-              session.origin == .observed,
-              session.tty == nil else { return }
-
-        desiredThreadIds.insert(threadId)
-        await attach(threadId: threadId)
-    }
-
     func sendTurn(
         threadId: String,
         text: String,

@@ -69,7 +69,6 @@ public struct NativeMenuOverflowSnapshot {
 public struct NativeMenuOverflowView: View {
     public let snapshot: NativeMenuOverflowSnapshot
     public let onSelect: (String) -> Void
-    public let onSelectChat: (String) -> Void
     public let onOpenSessions: () -> Void
     public let onOpenSettings: () -> Void
     public let onDismiss: () -> Void
@@ -83,14 +82,12 @@ public struct NativeMenuOverflowView: View {
     public init(
         snapshot: NativeMenuOverflowSnapshot,
         onSelect: @escaping (String) -> Void,
-        onSelectChat: @escaping (String) -> Void = { _ in },
         onOpenSessions: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
         onDismiss: @escaping () -> Void = {}
     ) {
         self.snapshot = snapshot
         self.onSelect = onSelect
-        self.onSelectChat = onSelectChat
         self.onOpenSessions = onOpenSessions
         self.onOpenSettings = onOpenSettings
         self.onDismiss = onDismiss
@@ -265,9 +262,7 @@ public struct NativeMenuOverflowView: View {
         .overlay(NativeMenuFirstMouseAction(
             accessibilityLabel: pill.accessibilityLabel,
             onHoverChange: { hoveredID = $0 ? pill.id : nil },
-            action: { modifiers in
-                modifiers.contains(.option) ? onSelectChat(pill.id) : onSelect(pill.id)
-            }
+            action: { _ in onSelect(pill.id) }
         ))
     }
 
@@ -320,8 +315,8 @@ public struct NativeMenuOverflowView: View {
         switch decision.action {
         case .none:
             break
-        case .open(let id, let intent):
-            intent == .standard ? onSelect(id) : onSelectChat(id)
+        case .open(let id):
+            onSelect(id)
         case .focusSearch:
             searchFocusRequest += 1
         case .dismiss:

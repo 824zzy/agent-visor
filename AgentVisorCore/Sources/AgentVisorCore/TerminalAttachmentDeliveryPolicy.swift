@@ -10,7 +10,7 @@ public enum TerminalAttachmentDeliveryStep: Equatable, Sendable {
     case failedAfterWrite(step: String, reason: String)
 }
 
-/// Provider-neutral result consumed by the composer recovery ledger.
+/// Provider-neutral result of one ordered terminal delivery.
 public enum TerminalAttachmentDeliveryOutcome: Equatable, Sendable {
     case delivered
     case failedBeforeWrite(reason: String)
@@ -267,15 +267,16 @@ public enum TerminalAttachmentDeliveryPolicy {
         )
     }
 
+    private static let maxReasonBytes = 512
+
     private static func boundedReason(_ raw: String) -> String {
-        // ponytail: failure text is capped so an adapter cannot inflate the
-        // recovery ledger with an unbounded diagnostic. Keep this in sync
-        // with ComposerSendRecoveryLedger.maxReasonBytes.
+        // Failure text is capped so an adapter cannot inflate logs with an
+        // unbounded diagnostic.
         var result = ""
         var bytes = 0
         for scalar in raw.unicodeScalars {
             let scalarBytes = String(scalar).utf8.count
-            guard bytes + scalarBytes <= ComposerSendRecoveryLedger.maxReasonBytes else {
+            guard bytes + scalarBytes <= maxReasonBytes else {
                 break
             }
             result.unicodeScalars.append(scalar)

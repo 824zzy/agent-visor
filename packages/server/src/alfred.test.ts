@@ -22,7 +22,7 @@ function session(overrides: Partial<SessionSummary> = {}): SessionSummary {
     id: "cursor:one", title: "Fix the session browser", subtitle: "Private transcript preview",
     project: "agent-visor", cwd: "/Users/test/agent-visor", source: "Cursor", owner: "Cursor",
     section: "working", updatedAt: "2026-09-07T20:00:00.000Z", canOpenOwner: true,
-    canEnterChat: true, ...overrides,
+    ...overrides,
   };
 }
 
@@ -106,7 +106,6 @@ describe("Alfred session search", () => {
         sourceProfile: "work",
         cwd: "/Users/test/Codes/unavailable",
         canOpenOwner: false,
-        canEnterChat: true,
         section: "needs_you",
       }),
     ]), "ccx-thinking-block-sneha");

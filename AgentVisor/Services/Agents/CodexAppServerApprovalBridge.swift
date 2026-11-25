@@ -170,10 +170,6 @@ final class CodexAppServerApprovalBridge {
         pendingByThread[sessionId]?.kind == .approval
     }
 
-    func hasPendingUserInput(sessionId: String) -> Bool {
-        pendingByThread[sessionId]?.kind == .userInput
-    }
-
     func requestResolvedExternally(sessionId: String) {
         guard let pending = pendingByThread.removeValue(forKey: sessionId) else { return }
         finishPending(sessionId: sessionId, pending: pending, status: "processing")

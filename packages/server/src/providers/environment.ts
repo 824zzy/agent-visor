@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import type { NativeHelperGhosttyTerminalView } from "@agent-visor/protocol";
 import { machineWork, runProcess, summaryWork } from "../machine.js";
-import { readCodexSettingsCatalog, type CodexSettingsCatalog } from "../codex-turn.js";
 import { readCodexCliObservation, type CodexCliObservation } from "./codex-cli-observer.js";
 import { readCodexDesktopRollouts } from "./codex-desktop.js";
 import { processInstanceToken } from "./shared.js";
@@ -84,8 +83,6 @@ export interface ProviderEnvironment {
   /** Read-only observation of an already verified provider lifecycle file. */
   watchLifecycleFile?(file: string, onChange: () => void, onUnavailable?: () => void): () => void;
   sqlite(database: string, sql: string): Promise<unknown[]>;
-  /** Optional provider-owned settings catalog used by interactive Codex chat. */
-  codexSettingsCatalog?(cwd: string): Promise<CodexSettingsCatalog | undefined>;
   /** Optional Claude inventory seam; fixture environments leave this unset. */
   claudeAgentInventory?(): Promise<ClaudeAgentInventoryResult>;
   /** Bounded fresh inventory used only to revalidate an explicit click. */
@@ -571,13 +568,6 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
       }
       throw new Error("Invalid provider database response");
     });
-  }
-
-  codexSettingsCatalog(cwd: string): Promise<CodexSettingsCatalog | undefined> {
-    // CodexProvider owns the per-CWD TTL and in-flight deduplication. Keep
-    // this environment seam as one uncached live read so two layers cannot
-    // accidentally keep stale model/permission choices beyond that TTL.
-    return readCodexSettingsCatalog(this.home, cwd).catch(() => undefined);
   }
 
   claudeAgentInventory(): Promise<ClaudeAgentInventoryResult> {

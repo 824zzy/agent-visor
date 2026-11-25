@@ -36,7 +36,6 @@ class FixtureEnvironment implements ProviderEnvironment {
   sqliteRows = new Map<string, unknown[]>();
   cwdByPID = new Map<number, string>();
   starts = new Map<number, Date>();
-  codexSettingsCatalog: ProviderEnvironment["codexSettingsCatalog"];
 
   now(): Date { return now; }
   async processes(): Promise<ProcessRecord[]> { return this.processRows; }
@@ -274,7 +273,7 @@ describe("Herdr hosted conversations", () => {
     expect(repository.current().sessions[0]).toMatchObject({ updatedAt: completedAt, completionUnseen: true });
   });
 
-  it("reports unavailable Herdr navigation without opening Chat or clearing attention", async () => {
+  it("reports unavailable Herdr navigation without clearing attention", async () => {
     const { repository, helper } = herdrFixture();
     await repository.refresh();
     const before = repository.current();
@@ -294,21 +293,17 @@ describe("Herdr hosted conversations", () => {
     expect(after.attention).toEqual(before.sessions[0]!.attention);
     expect([
       ...helper.terminalFocusRequests, ...helper.focusRequests, ...helper.codexThreadRequests,
-      ...helper.claudeAttachRequests, ...helper.ghosttyTerminalFocusRequests, ...helper.terminalSendRequests,
+      ...helper.claudeAttachRequests, ...helper.ghosttyTerminalFocusRequests,
     ]).toEqual([]);
   });
 
-  it("reports unavailable Herdr notification navigation but keeps explicit Chat access", async () => {
+  it("reports unavailable Herdr notification navigation", async () => {
     const { repository } = herdrFixture();
     await repository.refresh();
     const effects: unknown[] = [];
     await activateSessionNotification({ version: 1, type: "event", event: "notification_action", action: "activate", sessionId: "herdr-conversation" },
       repository, message => effects.push(message));
     expect(effects).toMatchObject([{ type: "native_effect", action: "session_focus_failed" }]);
-    effects.length = 0;
-    await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: "herdr-conversation", intent: "chat" },
-      repository, message => effects.push(message));
-    expect(effects).toEqual([{ type: "native_action", action: "open_chat", sessionId: "herdr-conversation" }]);
   });
 
   it.each(["Herdr", "Unknown"])("does not replace a %s Codex CLI route with a Codex Desktop deep link", async owner => {
@@ -323,7 +318,7 @@ describe("Herdr hosted conversations", () => {
     environment.sqliteRows.set(database, [{ id: "herdr-codex", rollout_path: rollout, cwd,
       title: "Herdr CLI", updated_at: Math.floor(now.valueOf() / 1000), archived: 0, source: "cli" }]);
     const sessions = await new CodexProvider(environment).discover();
-    expect(sessions).toMatchObject([{ owner: "Codex CLI", canOpenOwner: false, routeState: "unavailable" }]);
+    expect(sessions).toMatchObject([{ owner: "Codex CLI", canOpenOwner: false }]);
     expect(sessions[0]?.controlTarget).toBeUndefined();
   });
 
@@ -385,7 +380,7 @@ describe("Herdr hosted conversations", () => {
     const helper = new FakeNativeHelper();
     const row: DiscoveredProviderSession = { id: "retained-herdr", provider: "claude_code", cwd,
       owner: "Herdr", section: "ready", turnState: "ready", updatedAt: now.toISOString(),
-      canOpenOwner: true, canEnterChat: true, controlTarget: { kind: "application", target: { pid: 7 } } };
+      canOpenOwner: true, controlTarget: { kind: "application", target: { pid: 7 } } };
     const repository = new SessionRepository([{ id: "claude_code", discover: async () => [row] }], { now: () => now });
     repository.setControls(new NativeSessionControls(helper));
     await repository.refresh();
@@ -654,15 +649,12 @@ describe("Claude Desktop turn reconciliation", () => {
     message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] },
   });
 
-  it.each([false, true])("settles a completed turn without a Stop hook across Sessions and pills (chat opened: %s)", async (chatOpened) => {
+  it("settles a completed turn without a Stop hook across Sessions and pills", async () => {
     const fixture = claudeDesktopStateFixture();
     fixture.setTranscript([user("2026-08-22T07:58:00.000Z")]);
     await fixture.repository.refresh();
     fixture.hook("PostToolUse", "processing", "2026-08-22T07:58:30.000Z");
     fixture.expectPhase("working");
-    if (chatOpened) {
-      expect(await fixture.repository.chatOpened("claude-completion", "test-lease")).toBeUndefined();
-    }
 
     fixture.setTranscript([
       user("2026-08-22T07:58:00.000Z"), done("2026-08-22T07:59:00.000Z"),
@@ -794,7 +786,7 @@ describe("live provider adapters", () => {
     const helper = new FakeNativeHelper();
     const opened = vi.fn(async () => {});
     repository.setControls(new NativeSessionControls(
-      helper, undefined, undefined, undefined, undefined, undefined, opened,
+      helper, undefined, opened,
     ));
     await repository.refresh();
     repository.applyHook({ sessionId, cwd, tty: "ttys001", provider: "claude_code", event: "Stop", status: "idle", receivedAt: now.toISOString() });
@@ -840,7 +832,7 @@ describe("live provider adapters", () => {
     const helper = new FakeNativeHelper();
     const opened = vi.fn(async () => {});
     repository.setControls(new NativeSessionControls(
-      helper, undefined, undefined, undefined, undefined, undefined, opened,
+      helper, undefined, opened,
     ));
     await repository.refresh();
     repository.applyHook({ sessionId, cwd, tty: "ttys001", provider: "claude_code", event: "Stop", status: "idle", receivedAt: now.toISOString() });
@@ -996,7 +988,7 @@ describe("live provider adapters", () => {
     const repository = new SessionRepository([provider], { now: () => now });
     const helper = new FakeNativeHelper();
     const urls: string[] = [];
-    repository.setControls(new NativeSessionControls(helper, undefined, undefined, async url => { urls.push(url); }));
+    repository.setControls(new NativeSessionControls(helper, async url => { urls.push(url); }));
     await repository.refresh();
     const effects = vi.fn();
     for (const id of ids) await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: id }, repository, effects);
@@ -1110,13 +1102,6 @@ describe("live provider adapters", () => {
     environment.directories.set(root, ["--Users-me-Codes-agent-visor--"]);
     environment.directories.set(project, ["pi-1.jsonl"]);
     environment.files.set(transcript, body);
-    const models = `${home}/.pi/agent/models-store.json`;
-    environment.files.set(models, JSON.stringify({
-      "openai-codex": { models: [{
-        id: "gpt-5.6-sol", name: "GPT-5.6 Sol", contextWindow: 114_688,
-      }] },
-    }));
-    environment.stamps.set(models, { modifiedAt: now, size: environment.files.get(models)!.length });
     environment.headTails.set(transcript, { head: body, tail: body });
     environment.stamps.set(transcript, { modifiedAt: now, size: Buffer.byteLength(body) });
     environment.processRows = [
@@ -1135,9 +1120,6 @@ describe("live provider adapters", () => {
       provider: "pi",
       owner: "Ghostty",
       presence: { state: "open", evidence: "runtime" },
-      modelCatalog: {
-        "gpt-5.6-sol": { displayName: "GPT-5.6 Sol", contextWindow: 114_688 },
-      },
       messageTransport: "terminal",
       controlTarget: { kind: "terminal", target: { application: "Ghostty", tty: "ttys001", cwd } },
     });
@@ -1153,8 +1135,6 @@ describe("live provider adapters", () => {
     });
 
     expect((await provider.discover())[0]?.title).toBe("Renamed Pi branch");
-    environment.stamps.delete(models);
-    expect((await provider.discover())[0]?.modelCatalog).toBeUndefined();
   });
 
   it("presents a transcript-only Pi source record as Saved through the repository", async () => {
@@ -1183,8 +1163,7 @@ describe("live provider adapters", () => {
       lifecycleStatus: "saved",
       presence: { state: "unknown", evidence: "catalog" },
       canOpenOwner: false,
-      canEnterChat: true,
-      sessionState: { conversation: "unknown", turn: "unknown", route: "unavailable" },
+      sessionState: { conversation: "unknown", turn: "unknown" },
     });
 
     const presentation = menuPresentation(snapshot, [], now.valueOf());
@@ -1229,7 +1208,6 @@ describe("live provider adapters", () => {
       section: "working",
       updatedAt: now.toISOString(),
       canOpenOwner: true,
-      canEnterChat: true,
       presence: { state: "open", evidence: "frontend", observedAt: now.toISOString() },
       conversationState: "open",
       turnState: "working",
@@ -1246,7 +1224,6 @@ describe("live provider adapters", () => {
       presenceEvidence: NonNullable<DiscoveredProviderSession["presence"]>["evidence"];
       conversationState: NonNullable<DiscoveredProviderSession["conversationState"]>;
       turnState: NonNullable<DiscoveredProviderSession["turnState"]>;
-      routeState: NonNullable<DiscoveredProviderSession["routeState"]>;
       failureAlert?: boolean;
     };
     const mixedProfiles: Record<MixedKind, MixedRowProfile> = {
@@ -1259,7 +1236,6 @@ describe("live provider adapters", () => {
         presenceEvidence: "frontend",
         conversationState: "open",
         turnState: "working",
-        routeState: "available",
       },
       saved: {
         section: "history",
@@ -1270,7 +1246,6 @@ describe("live provider adapters", () => {
         presenceEvidence: "catalog",
         conversationState: "unknown",
         turnState: "ready",
-        routeState: "unavailable",
       },
       closed: {
         section: "history",
@@ -1281,7 +1256,6 @@ describe("live provider adapters", () => {
         presenceEvidence: "authoritative_inventory",
         conversationState: "archived",
         turnState: "unknown",
-        routeState: "unavailable",
       },
       failed: {
         section: "history",
@@ -1292,7 +1266,6 @@ describe("live provider adapters", () => {
         presenceEvidence: "unavailable",
         conversationState: "unknown",
         turnState: "unknown",
-        routeState: "unavailable",
         failureAlert: true,
       },
     };
@@ -1335,7 +1308,6 @@ describe("live provider adapters", () => {
         sessionState: {
           conversation: profile.conversationState,
           turn: profile.turnState,
-          route: profile.routeState,
         },
         ...(profile.failureAlert ? { failureAlert: true } : {}),
       }));
@@ -1470,22 +1442,8 @@ describe("live provider adapters", () => {
       archived: 0,
       source: "vscode",
     }]);
-    const models = `${home}/.codex/models_cache.json`;
-    environment.files.set(models, JSON.stringify({
-      models: [{ slug: "gpt-5.6-sol", display_name: "GPT-5.6-Sol", context_window: 258_400 }],
-    }));
-    environment.stamps.set(models, { modifiedAt: now, size: environment.files.get(models)!.length });
-    let settingsReads = 0;
-    environment.codexSettingsCatalog = async () => {
-      settingsReads += 1;
-      return { models: [], permissionProfiles: [] };
-    };
     const provider = new CodexProvider(environment);
     const sessions = await provider.discover();
-    expect(settingsReads).toBe(0);
-    await provider.chatSettings(sessions[0]!);
-    await provider.chatSettings(sessions[0]!);
-    expect(settingsReads).toBe(1);
 
     expect(sessions[0]).toMatchObject({
       id: "codex-1",
@@ -1493,23 +1451,9 @@ describe("live provider adapters", () => {
       provider: "codex",
       sessionClass: "interactive",
       owner: "Codex",
-      canEnterChat: true,
-      modelCatalog: {
-        "gpt-5.6-sol": { displayName: "GPT-5.6-Sol", contextWindow: 258_400 },
-      },
       messageTransport: "codex_app_server",
       controlTarget: { kind: "url", url: "codex://threads/codex-1" },
     });
-
-    environment.files.set(models, JSON.stringify({
-      models: [{
-        slug: "gpt-oversized", display_name: "x".repeat(300), context_window: 100_000,
-      }],
-    }));
-    environment.stamps.set(models, {
-      modifiedAt: new Date(now.valueOf() + 1_000), size: environment.files.get(models)!.length,
-    });
-    expect((await provider.discover())[0]?.modelCatalog).toBeUndefined();
 
     environment.sqliteRows.set(database, [{
       id: "codex-1",
@@ -1524,55 +1468,15 @@ describe("live provider adapters", () => {
       modifiedAt: new Date(now.valueOf() - 3_600_000),
       size: 100,
     });
-    expect((await new CodexProvider(environment).discover())[0]?.canEnterChat).toBe(true);
-  });
-
-  it("bounds and expires the lazy Codex settings CWD cache", async () => {
-    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
-    try {
-      const environment = new FixtureEnvironment();
-      let settingsReads = 0;
-      const catalog = { models: [], permissionProfiles: [] };
-      environment.codexSettingsCatalog = async () => {
-        settingsReads += 1;
-        return catalog;
-      };
-      const provider = new CodexProvider(environment);
-      const session = (cwd: string): DiscoveredProviderSession => ({
-        id: `codex-${cwd}`,
-        provider: "codex",
-        cwd,
-        owner: "Codex",
-        section: "history",
-        updatedAt: now.toISOString(),
-        canOpenOwner: true,
-        canEnterChat: true,
-        chatPath: `${cwd}/rollout.jsonl`,
-        messageTransport: "codex_app_server",
-      });
-
-      await provider.chatSettings(session(`${home}/Codes/expired`));
-      clock.mockReturnValue(61_001);
-      await provider.chatSettings(session(`${home}/Codes/next`));
-      await provider.chatSettings(session(`${home}/Codes/expired`));
-      expect(settingsReads).toBe(3);
-
-      clock.mockReturnValue(62_000);
-      for (let index = 0; index < 65; index += 1) {
-        await provider.chatSettings(session(`${home}/Codes/cache-${index}`));
-      }
-      expect(settingsReads).toBe(68);
-      await provider.chatSettings(session(`${home}/Codes/cache-0`));
-      expect(settingsReads).toBe(69);
-    } finally {
-      clock.mockRestore();
-    }
+    expect((await new CodexProvider(environment).discover())[0]).toMatchObject({
+      id: "codex-1", transcriptPath: rollout, messageTransport: "codex_app_server",
+    });
   });
 
   it.each([120_000, 121_000, 720_000, 3_600_000, 24 * 3_600_000, 41 * 3_600_000])(
     "keeps an old unarchived Codex conversation distinct from archival after %i ms idle",
     async (ageMs) => {
-      const directory = mkdtempSync(path.join(tmpdir(), "codex-history-chat-"));
+      const directory = mkdtempSync(path.join(tmpdir(), "codex-history-"));
       const rollout = path.join(directory, "rollout.jsonl");
       writeFileSync(rollout, `${JSON.stringify({
         type: "response_item",
@@ -1597,16 +1501,9 @@ describe("live provider adapters", () => {
 
         const snapshot = await repository.refresh();
         expect(snapshot.sessions).toMatchObject([{
-          id: "history-codex", section: "history", canOpenOwner: true, canEnterChat: true,
+          id: "history-codex", section: "history", canOpenOwner: true,
         }]);
-        const page = await repository.chatPage("history-codex");
-        expect(page.items).toMatchObject([{ kind: "user", text: "Existing conversation" }]);
-        expect(page.capabilities).toMatchObject({
-          canSendText: false, canSendImages: false, canCancel: false,
-          canApprove: false, canAnswer: false,
-          unavailableReason: "provider_unavailable",
-          readOnlyReason: "The conversation status is unavailable. Chat is read only until detection recovers.",
-        });
+        expect(repository.transcriptRecord("history-codex")?.transcriptPath).toBe(rollout);
         expect((await repository.refresh()).sessions).toEqual(snapshot.sessions);
 
         environment.stamps.delete(rollout);
@@ -1623,7 +1520,7 @@ describe("live provider adapters", () => {
     { section: "ready", event: "Stop", status: "waiting_for_input", ageMs: 41 * 3_600_000 },
     { section: "working", event: "UserPromptSubmit", status: "working", ageMs: 3_600_000 },
     { section: "needs_you", event: "PermissionRequest", status: "approval", ageMs: 3_600_000 },
-  ])("keeps Open Chat available for tracked Codex $section after $ageMs ms idle", async ({
+  ])("keeps Open available for tracked Codex $section after $ageMs ms idle", async ({
     section, event, status, ageMs,
   }) => {
     const environment = new FixtureEnvironment();
@@ -1640,7 +1537,7 @@ describe("live provider adapters", () => {
       now: () => now,
     });
     expect((await repository.refresh()).sessions).toMatchObject([{
-      id: "ready-codex", section: "history", canOpenOwner: true, canEnterChat: true,
+      id: "ready-codex", section: "history", canOpenOwner: true,
     }]);
 
     const completed = repository.applyHook({
@@ -1649,7 +1546,7 @@ describe("live provider adapters", () => {
     });
 
     expect(completed.sessions).toMatchObject([{
-      id: "ready-codex", section, canOpenOwner: true, canEnterChat: true,
+      id: "ready-codex", section, canOpenOwner: true,
     }]);
     expect((await repository.refresh()).sessions).toEqual(completed.sessions);
 
@@ -1657,7 +1554,7 @@ describe("live provider adapters", () => {
       sessionId: "ready-codex", provider: "codex", cwd,
       event: "SessionEnd", status: "ended", receivedAt: now.toISOString(),
     }).sessions).toMatchObject([{
-      id: "ready-codex", section: "history", canOpenOwner: true, canEnterChat: true,
+      id: "ready-codex", section: "history", canOpenOwner: true,
     }]);
 
     environment.stamps.delete(rollout);
@@ -1782,11 +1679,11 @@ describe("live provider adapters", () => {
     const opened = vi.fn(async () => {});
     const repository = new SessionRepository([new CursorProvider(environment)], { now: () => now });
     repository.setControls(new NativeSessionControls(
-      new FakeNativeHelper(), undefined, undefined, undefined, undefined, undefined, undefined, opened,
+      new FakeNativeHelper(), undefined, undefined, opened,
     ));
     await repository.refresh();
     const snapshot = repository.current();
-    expect(snapshot.sessions[0]).toMatchObject({ canOpenOwner: exists, canEnterChat: true });
+    expect(snapshot.sessions[0]).toMatchObject({ canOpenOwner: exists });
     const presentation = menuPresentation(snapshot, [], now.valueOf());
     const effects = vi.fn();
     if (exists) {
@@ -1827,7 +1724,6 @@ describe("live provider adapters", () => {
       section: "working",
       updatedAt: now.toISOString(),
       canOpenOwner: true,
-      canEnterChat: true,
       presence: { state: "open", evidence: "frontend", observedAt: now.toISOString() },
       conversationState: "open",
       turnState: "working",
@@ -1842,12 +1738,12 @@ describe("live provider adapters", () => {
     expect(mixedCursor).toMatchObject({
       owner: "Cursor",
       canOpenOwner: false,
-      canEnterChat: true,
       lifecycleStatus: "saved",
       presence: { state: "unknown", evidence: "catalog" },
     });
     expect(groupSessions(mixed.sessions).map(({ id }) => id)).toEqual(["working"]);
-    expect(sessionAction(mixedCursor)).toBe("chat");
+    // Saved source history without an exact owner route has no primary action.
+    expect(sessionAction(mixedCursor)).toBeUndefined();
     const mixedMenu = menuPresentation(mixed, [], now.valueOf());
     expect(mixedMenu.pills.map(({ id }) => id)).not.toContain(mixedCursor.id);
     expect(mixedMenu.navigatorPills.find(({ id }) => id === mixedCursor.id)).toBeUndefined();
@@ -2051,7 +1947,6 @@ describe("live provider adapters", () => {
       section: "working",
       updatedAt: now.toISOString(),
       canOpenOwner: true,
-      canEnterChat: true,
       presence: { state: "open", evidence: "frontend", observedAt: now.toISOString() },
       conversationState: "open",
       turnState: "working",
@@ -2065,7 +1960,6 @@ describe("live provider adapters", () => {
     const mixedZed = mixed.sessions.find(({ owner }) => owner === "Zed")!;
     expect(mixedZed).toMatchObject({
       canOpenOwner: true,
-      canEnterChat: true,
       lifecycleStatus: "saved",
       presence: { state: "unknown", evidence: "catalog" },
     });

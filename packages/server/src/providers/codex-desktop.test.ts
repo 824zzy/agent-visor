@@ -44,7 +44,6 @@ class DesktopEnvironment extends LiveProviderEnvironment {
           : "p9001\0\n" + this.writableRollouts.map((file, index) => `f${80 + index}\0au\0tREG\0n${file}\0\n`).join("") }),
     });
   }
-  override async codexSettingsCatalog() { return undefined; }
   override async directory() { return []; }
   override async read() { return undefined; }
   override async stamp(file: string) {
@@ -108,7 +107,7 @@ describe("Codex Desktop live presence", () => {
       repository.setControls(new NativeSessionControls(helper));
       const snapshot = await repository.refresh();
       if (scenario !== "recovered") {
-        expect(repository.chatRecord(current)?.controlTarget?.kind).not.toBe("codex_thread");
+        expect(repository.transcriptRecord(current)?.controlTarget?.kind).not.toBe("codex_thread");
         expect(snapshot.sessions.find(row => row.id === current)?.owner).not.toBe("Codex");
         return;
       }
@@ -135,7 +134,7 @@ describe("Codex Desktop live presence", () => {
     expect(menuPresentation(snapshot, [], environment.now().valueOf()).pills.map(pill => pill.id)).toContain(saved);
     repository.acknowledgeReady(saved);
     expect(menuPresentation(repository.current(), [], environment.clock).pills.map(pill => pill.id)).not.toContain(saved);
-    expect(repository.chatRecord(current)?.controlTarget).toEqual({ kind: "codex_thread",
+    expect(repository.transcriptRecord(current)?.controlTarget).toEqual({ kind: "codex_thread",
       target: { pid: 9000, home: path.join(environment.home, ".codex"), threadId: current } });
   });
 
@@ -145,9 +144,9 @@ describe("Codex Desktop live presence", () => {
     environment.originator = "codex-tui";
     const repository = new SessionRepository([new CodexProvider(environment)], { now: () => environment.now() });
     await repository.refresh();
-    expect(repository.chatRecord(current)).toMatchObject({ owner: "Codex", sessionClass: "interactive",
+    expect(repository.transcriptRecord(current)).toMatchObject({ owner: "Codex", sessionClass: "interactive",
       presence: { state: "open", evidence: "runtime" }, controlTarget: { kind: "codex_thread", target: { pid: 9000, threadId: current } } });
-    expect(repository.chatRecord(saved)?.controlTarget).toBeUndefined();
+    expect(repository.transcriptRecord(saved)?.controlTarget).toBeUndefined();
   });
 
   it("does not retain live presence after the Desktop backend releases the conversation", async () => {
@@ -177,7 +176,7 @@ describe("Codex Desktop live presence", () => {
     provider.noteHook({ provider: "codex", sessionId: current, event: "UserPromptSubmit", status: "working",
       cwd: "/project", pid: 42, tty: "ttys001", receivedAt: environment.now().toISOString(), sessionFile: rollout(current) });
     const snapshot = await repository.refresh();
-    expect(repository.chatRecord(current)).toMatchObject({ owner: "Ghostty", sessionClass: "terminal",
+    expect(repository.transcriptRecord(current)).toMatchObject({ owner: "Ghostty", sessionClass: "terminal",
       controlTarget: { kind: "terminal", target: { pid: 42, application: "Ghostty" } } });
     expect(snapshot.sessions.find(row => row.id === current)?.presence).toMatchObject({ state: "open", evidence: "frontend" });
   });
@@ -218,15 +217,15 @@ describe("Codex Desktop live presence", () => {
     const provider = new CodexProvider(environment);
     const repository = new SessionRepository([provider], { now: () => environment.now() });
     await repository.refresh();
-    const observedAt = repository.chatRecord(current)?.presence?.observedAt;
+    const observedAt = repository.transcriptRecord(current)?.presence?.observedAt;
     environment.clock += 1_000;
     expect((await provider.resolve(current))?.presence?.observedAt).toBe(observedAt);
     environment.writableRollouts = [];
     environment.failCatalog = true;
     environment.clock += 3_600_000;
     await repository.refresh();
-    await repository.chatOpened(current, "fixture-view");
-    expect(repository.chatRecord(current)?.presence?.state).not.toBe("open");
+    expect((await provider.resolve(current))?.presence?.state).not.toBe("open");
+    expect(repository.transcriptRecord(current)?.presence?.state).not.toBe("open");
     expect(environment.desktopProbeCalls).toBe(1);
   });
 
@@ -261,18 +260,18 @@ describe("Codex Desktop live presence", () => {
     Object.defineProperty(environment, "codexTuiTransportCapability", { value: async () => "unknown" });
     const repository = new SessionRepository([new CodexProvider(environment)], { now: () => environment.now() });
     await repository.refresh();
-    expect(repository.chatRecord(current)?.controlTarget?.kind).toBe("terminal");
+    expect(repository.transcriptRecord(current)?.controlTarget?.kind).toBe("terminal");
     known = false;
     await repository.refresh();
-    expect(repository.chatRecord(current)?.owner).toBe("Codex CLI");
-    expect(repository.chatRecord(current)?.controlTarget).toBeUndefined();
+    expect(repository.transcriptRecord(current)?.owner).toBe("Codex CLI");
+    expect(repository.transcriptRecord(current)?.controlTarget).toBeUndefined();
     partial = true;
     await repository.refresh();
-    expect(repository.chatRecord(current)?.owner).toBe("Codex CLI");
-    expect(repository.chatRecord(current)?.controlTarget).toBeUndefined();
+    expect(repository.transcriptRecord(current)?.owner).toBe("Codex CLI");
+    expect(repository.transcriptRecord(current)?.controlTarget).toBeUndefined();
     live = false;
     await repository.refresh();
-    expect(repository.chatRecord(current)?.controlTarget?.kind).toBe("codex_thread");
+    expect(repository.transcriptRecord(current)?.controlTarget?.kind).toBe("codex_thread");
   });
 
   it("keeps same-UUID CLI provenance inside its own Codex home", async () => {
@@ -299,10 +298,10 @@ describe("Codex Desktop live presence", () => {
     Object.defineProperty(environment, "codexTuiTransportCapability", { value: async () => "unknown" });
     const repository = new SessionRepository([new CodexProvider(environment, () => [{ path: customHome, label: "Profile two" }])], { now: () => environment.now() });
     const snapshot = await repository.refresh();
-    expect(repository.chatRecord(current)?.controlTarget?.kind).toBe("terminal");
+    expect(repository.transcriptRecord(current)?.controlTarget?.kind).toBe("terminal");
     const copy = snapshot.sessions.find(row => row.title === "Desktop copy")!;
     expect(copy.presence).toMatchObject({ state: "open", evidence: "runtime" });
-    expect(repository.chatRecord(copy.id)?.controlTarget).toMatchObject({ kind: "codex_thread", target: { pid: 9002, home: customHome, threadId: current } });
+    expect(repository.transcriptRecord(copy.id)?.controlTarget).toMatchObject({ kind: "codex_thread", target: { pid: 9002, home: customHome, threadId: current } });
   });
 
   it("does not let an older discovery restore proof after a newer failed discovery", async () => {
@@ -328,7 +327,7 @@ describe("Codex Desktop live presence", () => {
     expect((await provider.resolve(current))?.presence?.state).not.toBe("open");
   });
 
-  it("does not publish an in-flight Chat read's Desktop proof after discovery invalidates it", async () => {
+  it("does not publish an in-flight exact read's Desktop proof after discovery invalidates it", async () => {
     const environment = new DesktopEnvironment();
     const provider = new CodexProvider(environment);
     const repository = new SessionRepository([provider], { now: () => environment.now() });
@@ -341,12 +340,13 @@ describe("Codex Desktop live presence", () => {
       if (file === rollout(current) && ++reads === 2) { enter(); await gate; }
       return stamp(file);
     };
-    const opening = repository.chatOpened(current, "overlap-view");
+    const opening = provider.resolve(current);
     await entered;
     environment.failCatalog = true;
     await repository.refresh();
-    release(); await opening;
-    expect(repository.chatRecord(current)?.presence?.state).not.toBe("open");
+    release();
+    expect((await opening)?.presence?.state).not.toBe("open");
+    expect(repository.transcriptRecord(current)?.presence?.state).not.toBe("open");
   });
 
 });

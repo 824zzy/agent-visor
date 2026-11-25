@@ -12,7 +12,7 @@ const completed: DiscoveredProviderSession = {
   id: "finished", provider: "codex", title: "Finished task", cwd: "/project", owner: "Codex",
   section: "ready", turnState: "ready", turnId: "turn-1", updatedAt: completedAt,
   codexLifecycle: { phase: "ready", observedAt: completedAt, turnId: "turn-1" },
-  conversationState: "open", canOpenOwner: true, canEnterChat: true,
+  conversationState: "open", canOpenOwner: true,
   controlTarget: { kind: "application", target: { pid: 42 } },
 };
 
@@ -37,7 +37,7 @@ it("preserves a known unopened completion beyond seven days and a repository res
     expect(repository.current().sessions[0]?.completionUnseen).toBe(true);
     row = { ...row, canOpenOwner: true };
     expect(menuPresentation(await repository.refresh(), [], now.valueOf()).pills.map(p => p.id)).toEqual([row.id]);
-    repository.setControls({ focus: async () => undefined, send: async () => undefined });
+    repository.setControls({ focus: async () => undefined });
     expect(await repository.focusSession(row.id)).toBeUndefined();
     await repository.close();
     repository = new SessionRepository([provider], options);
@@ -84,7 +84,7 @@ it("keeps a safely openable unloaded completion in pills without claiming live p
   expect(presentation.pills).toMatchObject([{ id: "finished", completionUnseen: true,
     attentionTier: "ready", lifecycleStatus: "saved", defaultOverflowEligible: true,
     inspector: { status: "Saved", detailRows: [{ label: "Review", value: "Unopened" }] } }]);
-  repository.setControls({ focus: async () => undefined, send: async () => undefined });
+  repository.setControls({ focus: async () => undefined });
   expect(await repository.focusSession(row.id)).toBeUndefined();
   expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toEqual([]);
 });
@@ -95,12 +95,12 @@ it("acknowledges an openable closed completion only after its exact navigation s
     presence: { state: "closed" as const, evidence: "authoritative_inventory" as const, observedAt: now.toISOString() } };
   const repository = new SessionRepository([{ id: "codex", discover: async () => [row] }], { now: () => now });
   await repository.refresh();
-  repository.setControls({ focus: async () => { throw new Error("fixture focus failed"); }, send: async () => undefined });
+  repository.setControls({ focus: async () => { throw new Error("fixture focus failed"); } });
   expect(await repository.focusSession(row.id)).toBe("fixture focus failed");
   expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toMatchObject([
     { id: row.id, lifecycleStatus: "closed", completionUnseen: true, attentionTier: "ready" },
   ]);
-  repository.setControls({ focus: async () => undefined, send: async () => undefined });
+  repository.setControls({ focus: async () => undefined });
   expect(await repository.focusSession(row.id)).toBeUndefined();
   expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toEqual([]);
   expect(repository.current().sessions[0]?.completionUnseen).not.toBe(true);
@@ -123,7 +123,7 @@ it("keeps an unopened completion ahead of working across age and restart, then k
     repository = new SessionRepository([provider], options);
     expect((await repository.refresh()).sessions.find((row) => row.id === completed.id)?.attentionTier).toBe("ready");
     expect(menuPresentation(repository.current(), [], options.now().valueOf()).pills.map((pill) => pill.id)).toEqual(["finished", "running"]);
-    repository.setControls({ focus: async () => undefined, send: async () => undefined });
+    repository.setControls({ focus: async () => undefined });
     expect(await repository.focusSession("finished")).toBeUndefined();
     repository = new SessionRepository([provider], options);
     expect((await repository.refresh()).sessions.find((row) => row.id === completed.id)?.attentionTier).toBe("history");

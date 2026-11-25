@@ -5,8 +5,9 @@ describe("browser shortcuts", () => {
   it("maps keyboard navigation and capability actions", () => {
     expect(browserCommand({ key: "ArrowDown" })).toEqual({ type: "move", offset: 1 });
     expect(browserCommand({ key: "ArrowUp" })).toEqual({ type: "move", offset: -1 });
-    expect(browserCommand({ key: "Enter" })).toEqual({ type: "activate", alternate: false });
-    expect(browserCommand({ key: "Enter", shiftKey: true })).toEqual({ type: "activate", alternate: true });
+    expect(browserCommand({ key: "Enter" })).toEqual({ type: "activate" });
+    // Shift no longer selects an alternate action; it activates the primary one.
+    expect(browserCommand({ key: "Enter", shiftKey: true })).toEqual({ type: "activate" });
     expect(browserCommand({ key: "7", metaKey: true })).toEqual({ type: "hotkey", position: 6 });
     expect(browserCommand({ key: "f", metaKey: true })).toEqual({ type: "focus_search" });
     expect(browserCommand({ key: ",", metaKey: true })).toEqual({ type: "open_settings" });

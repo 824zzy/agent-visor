@@ -8,7 +8,6 @@ import { saveNativeHelperDiagnostic } from "./native-helper-diagnostics.js";
 import { navigationRecorder } from "./navigation-diagnostics.js";
 import {
   NATIVE_HELPER_MAX_FRAME_BYTES,
-  NATIVE_HELPER_MAX_TEXT_BYTES,
   nativeHelperResponseSchema,
   type AppSettings,
   type NativeHelperFocusTarget,
@@ -74,10 +73,6 @@ export interface NativeHelperAdapter {
   openGhosttyResume(target: NativeHelperGhosttyResumeTarget): Promise<NativeHelperGhosttyResumeDispatch>;
   readProcessProvenance(target: NativeHelperProcessProvenanceTarget): Promise<NativeHelperProcessProvenanceResult>;
   focusTerminal(target: NativeHelperTerminalTarget, conversationOnly?: boolean): Promise<void>;
-  sendTerminal(target: NativeHelperTerminalTarget, text: string, submit: boolean): Promise<void>;
-  cancelTerminal(target: NativeHelperTerminalTarget): Promise<void>;
-  /** Send Claude Code's provider-native Shift+Tab to the exact terminal. */
-  cyclePermissionMode(target: NativeHelperTerminalTarget): Promise<void>;
 }
 
 export type NativeHelperEvent = Extract<NativeHelperResponse, { type: "event" }>;
@@ -107,8 +102,8 @@ export class NativeHelperRequestError extends Error {
 /**
  * Serialize one helper request completely before touching the socket. The
  * helper protocol uses a four-byte length prefix around a JSON payload; doing
- * both bounds checks here makes an oversized terminal send fail atomically
- * instead of writing a partial request. The caller owns the generated id so
+ * the bounds check here makes an oversized request fail atomically instead
+ * of writing a partial request. The caller owns the generated id so
  * it can use the same identity for pending/error handling.
  */
 export function serializeNativeHelperRequest(
@@ -116,14 +111,6 @@ export function serializeNativeHelperRequest(
   params?: unknown,
   id = randomUUID(),
 ): { id: string; frame: Buffer } {
-  if (method === "send_terminal" && isRecord(params) && typeof params.text === "string") {
-    const textBytes = Buffer.byteLength(params.text, "utf8");
-    if (textBytes > NATIVE_HELPER_MAX_TEXT_BYTES) {
-      throw new NativeHelperRequestTooLargeError(
-        `Terminal text exceeds the ${NATIVE_HELPER_MAX_TEXT_BYTES}-byte helper limit.`,
-      );
-    }
-  }
   const body = Buffer.from(JSON.stringify({
     version: 1,
     id,
@@ -182,9 +169,6 @@ export class FakeNativeHelper implements NativeHelperAdapter {
   ghosttyResumeError?: Error;
   processProvenanceResult?: NativeHelperProcessProvenanceResult;
   readonly terminalFocusRequests: NativeHelperTerminalTarget[] = [];
-  readonly terminalSendRequests: Array<{ target: NativeHelperTerminalTarget; text: string; submit: boolean }> = [];
-  readonly terminalCancelRequests: NativeHelperTerminalTarget[] = [];
-  readonly cyclePermissionModeRequests: NativeHelperTerminalTarget[] = [];
   presentedPills: NativeHelperPill[] = [];
   presentedNotifications: NativeHelperNotification[] = [];
   presentedNewNotifications = false;
@@ -345,18 +329,6 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     this.terminalFocusRequests.push(structuredClone(target));
     this.terminalFocusPolicies.push(conversationOnly);
   }
-
-  async sendTerminal(target: NativeHelperTerminalTarget, text: string, submit: boolean): Promise<void> {
-    this.terminalSendRequests.push(structuredClone({ target, text, submit }));
-  }
-
-  async cancelTerminal(target: NativeHelperTerminalTarget): Promise<void> {
-    this.terminalCancelRequests.push(structuredClone(target));
-  }
-
-  async cyclePermissionMode(target: NativeHelperTerminalTarget): Promise<void> {
-    this.cyclePermissionModeRequests.push(structuredClone(target));
-  }
 }
 
 export class UnavailableNativeHelper implements NativeHelperAdapter {
@@ -380,9 +352,6 @@ export class UnavailableNativeHelper implements NativeHelperAdapter {
     throw new Error("The signed native helper is unavailable.");
   }
   async focusTerminal(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
-  async sendTerminal(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
-  async cancelTerminal(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
-  async cyclePermissionMode(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
 }
 
 export async function retryNativeHelperStart<T>(start: () => Promise<T>): Promise<T> {
@@ -616,18 +585,6 @@ export class NativeHelperProcess implements NativeHelperAdapter {
 
   async focusTerminal(target: NativeHelperTerminalTarget, conversationOnly?: boolean): Promise<void> {
     await this.accepted("focus_terminal", { target, ...(conversationOnly !== undefined ? { conversationOnly } : {}) });
-  }
-
-  async sendTerminal(target: NativeHelperTerminalTarget, text: string, submit: boolean): Promise<void> {
-    await this.accepted("send_terminal", { target, text, submit });
-  }
-
-  async cancelTerminal(target: NativeHelperTerminalTarget): Promise<void> {
-    await this.accepted("cancel_terminal", { target });
-  }
-
-  async cyclePermissionMode(target: NativeHelperTerminalTarget): Promise<void> {
-    await this.accepted("cycle_permission_mode", { target });
   }
 
   async close(): Promise<void> {

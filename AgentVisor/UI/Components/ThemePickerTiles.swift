@@ -105,7 +105,7 @@ private struct ThemeTile: View {
     /// at a glance that picking it follows the OS.
     private var preview: some View {
         ZStack {
-            // Body canvas (mantle == ChatTheme.headerBg)
+            // Body canvas (mantle == AppTheme.headerBg)
             palette.mantle
 
             HStack(spacing: 0) {

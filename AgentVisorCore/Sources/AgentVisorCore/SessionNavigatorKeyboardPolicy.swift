@@ -3,7 +3,7 @@ import Foundation
 public enum SessionNavigatorKeyboardEvent: Equatable, Sendable {
     case opened
     case move(offset: Int)
-    case activate(modifierIntent: PillClickModifierIntent)
+    case activate
     case focusSearch
     case insertText(String)
     case deleteBackward
@@ -21,10 +21,9 @@ public enum SessionNavigatorKeyboardInputPolicy {
             return .move(offset: 1)
         case (126, []):
             return .move(offset: -1)
-        case (36, []), (76, []):
-            return .activate(modifierIntent: .standard)
-        case (36, .option), (76, .option):
-            return .activate(modifierIntent: .forceAgentVisor)
+        case (36, []), (76, []), (36, .option), (76, .option):
+            // Option-Return opens like Return; there is no alternate destination.
+            return .activate
         case (3, .command):
             return .focusSearch
         case (51, []):
@@ -47,7 +46,7 @@ public enum SessionNavigatorKeyboardInputPolicy {
 
 public enum SessionNavigatorKeyboardAction: Equatable, Sendable {
     case none
-    case open(sessionID: String, modifierIntent: PillClickModifierIntent)
+    case open(sessionID: String)
     case focusSearch
     case dismiss
 }
@@ -107,15 +106,12 @@ public enum SessionNavigatorKeyboardPolicy {
                 query: query,
                 action: .none
             )
-        case .activate(let modifierIntent):
+        case .activate:
             let cursorSessionID = currentCursorID.flatMap { currentID in
                 visibleSessionIDs.contains(currentID) ? currentID : nil
             } ?? visibleSessionIDs.first
             let action = cursorSessionID.map {
-                SessionNavigatorKeyboardAction.open(
-                    sessionID: $0,
-                    modifierIntent: modifierIntent
-                )
+                SessionNavigatorKeyboardAction.open(sessionID: $0)
             } ?? .none
             return SessionNavigatorKeyboardDecision(
                 cursorSessionID: cursorSessionID,

@@ -8,7 +8,7 @@ export type BrowserKeyInput = {
 
 export type BrowserCommand =
   | { type: "move"; offset: -1 | 1 }
-  | { type: "activate"; alternate: boolean }
+  | { type: "activate" }
   | { type: "hotkey"; position: number }
   | { type: "focus_search" }
   | { type: "clear_search" }
@@ -30,7 +30,7 @@ export function browserCommand(input: BrowserKeyInput): BrowserCommand | undefin
   if (!input.metaKey && !input.altKey && !input.ctrlKey) {
     if (input.key === "ArrowDown") return { type: "move", offset: 1 };
     if (input.key === "ArrowUp") return { type: "move", offset: -1 };
-    if (input.key === "Enter") return { type: "activate", alternate: Boolean(input.shiftKey) };
+    if (input.key === "Enter") return { type: "activate" };
     if (input.key === "Escape") return { type: "clear_search" };
   }
   return undefined;

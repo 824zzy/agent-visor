@@ -17,7 +17,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowManager: WindowManager?
     private var screenObserver: ScreenObserver?
     private var updateCheckTimer: Timer?
-    /// The Sessions browser, Chat, Settings, and Updates window.
+    /// The Sessions browser, Settings, and Updates window.
     private var mainWindowController: MainWindowController?
 
     static var shared: AppDelegate?
@@ -130,7 +130,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         HookInstaller.installIfNeeded()
-        ImagePasteSender.cleanupStaleFiles()
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(workspaceWillPowerOff(_:)),
@@ -219,7 +218,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalSessionShortcutManager.shared.onNavigate = { session in
             SessionNavigationRecencyStore.shared.record(session)
             PillFlashStore.shared.flash(session.stableId)
-            SessionOpenRouter.smartOpen(session, modifierIntent: .standard)
+            SessionOpenRouter.smartOpen(session)
         }
         GlobalSessionShortcutManager.shared.apply(AppSettings.sessionShortcutModifierFamily)
 

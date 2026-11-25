@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  NATIVE_HELPER_MAX_TEXT_BYTES,
   nativeHelperRequestSchema,
   nativeHelperResponseSchema,
   nativeHelperUsageGlanceSchema,
@@ -46,13 +45,11 @@ it("retains a bounded Claude conversation identity across terminal navigation re
   }
 });
 
-it("preserves terminal input payloads when the shared target carries navigation identity", () => {
-  const target = { application: "Ghostty", pid: 42, processStartToken: "start-a", tty: "ttys001",
-    cwd: "/project", claudeSessionId: "11111111-2222-4333-8444-555555555555" };
+it("rejects the retired terminal input requests", () => {
+  const target = { application: "Ghostty", tty: "ttys001", cwd: "/project" };
   for (const method of ["send_terminal", "cancel_terminal", "cycle_permission_mode"]) {
     const params = { target, ...(method === "send_terminal" ? { text: "fixture", submit: true } : {}) };
-    const request = { version: 1, id: "input", method, params };
-    expect(nativeHelperRequestSchema.parse(request)).toEqual(request);
+    expect(nativeHelperRequestSchema.safeParse({ version: 1, id: "input", method, params }).success).toBe(false);
   }
 });
 
@@ -177,11 +174,11 @@ const requests = [
         },
       ],
       navigatorPills: [{
-        id: "chat-history",
-        title: "Chat history",
+        id: "transcript-history",
+        title: "Transcript history",
         phase: "history",
         priority: 3,
-        accessibilityLabel: "Chat history, recent session",
+        accessibilityLabel: "Transcript history, recent session",
       }],
       shortcutModifierFamily: "controlCommand",
       pillScreen: { mode: "specific", displayId: 5, name: "XZ322QU V3" },
@@ -285,28 +282,6 @@ const requests = [
     method: "open_claude_attach",
     params: { target: { cwd: "/tmp/project", executable: "/Users/me/.local/bin/claude", jobId: "62c740e7" } },
   },
-  {
-    version: 1,
-    id: "send-terminal",
-    method: "send_terminal",
-    params: {
-      target: { application: "Ghostty", tty: "/dev/ttys012", cwd: "/tmp/project" },
-      text: "Continue",
-      submit: true,
-    },
-  },
-  {
-    version: 1,
-    id: "cancel-terminal",
-    method: "cancel_terminal",
-    params: { target: { application: "Ghostty", tty: "/dev/ttys012", cwd: "/tmp/project" } },
-  },
-  {
-    version: 1,
-    id: "cycle-permission",
-    method: "cycle_permission_mode",
-    params: { target: { application: "Ghostty", tty: "/dev/ttys012", cwd: "/tmp/project" } },
-  },
 ] as const;
 
 describe("native helper protocol", () => {
@@ -361,39 +336,6 @@ describe("native helper protocol", () => {
       params: { target: { ...binding, extra: true } },
     }).success).toBe(false);
   });
-  it("accepts the terminal text boundary but rejects one more UTF-16 unit", () => {
-    const base = {
-      version: 1 as const,
-      id: "send-boundary",
-      method: "send_terminal" as const,
-      params: {
-        target: { application: "Ghostty" as const, tty: "ttys012", cwd: "/tmp/project" },
-        text: "x".repeat(NATIVE_HELPER_MAX_TEXT_BYTES),
-        submit: true,
-      },
-    };
-    expect(nativeHelperRequestSchema.safeParse(base).success).toBe(true);
-    expect(nativeHelperRequestSchema.safeParse({
-      ...base,
-      params: { ...base.params, text: `${base.params.text}x` },
-    }).success).toBe(false);
-  });
-
-  it("rejects multibyte terminal text when its UTF-8 bytes exceed the limit", () => {
-    const boundary = "😀".repeat(NATIVE_HELPER_MAX_TEXT_BYTES / 4);
-    const result = nativeHelperRequestSchema.safeParse({
-      version: 1,
-      id: "multibyte-overflow",
-      method: "send_terminal",
-      params: {
-        target: { application: "Ghostty", tty: "ttys012", cwd: "/tmp/project" },
-        text: `${boundary}x`,
-        submit: true,
-      },
-    });
-    expect(result.success).toBe(false);
-  });
-
   it("validates every supported request", () => {
     for (const request of requests) {
       expect(nativeHelperRequestSchema.parse(request)).toEqual(request);
@@ -427,8 +369,8 @@ describe("native helper protocol", () => {
     ).toBe(false);
     expect(nativeHelperRequestSchema.safeParse({
       version: 1,
-      id: "unsafe-cancel-terminal",
-      method: "cancel_terminal",
+      id: "unsafe-focus-terminal",
+      method: "focus_terminal",
       params: { target: { application: "Ghostty", tty: "ttys012", cwd: "/", extra: true } },
     }).success).toBe(false);
     expect(nativeHelperRequestSchema.safeParse({
@@ -509,8 +451,16 @@ describe("native helper protocol", () => {
       type: "event",
       event: "activate_pill",
       sessionId: "session-1",
-      intent: "chat",
+      intent: "dismiss",
     }).success).toBe(true);
+    // The retired in-app transcript intent is rejected, not reinterpreted.
+    expect(nativeHelperResponseSchema.safeParse({
+      version: 1,
+      type: "event",
+      event: "activate_pill",
+      sessionId: "session-1",
+      intent: "chat",
+    }).success).toBe(false);
     expect(nativeHelperResponseSchema.safeParse({
       version: 1,
       type: "event",

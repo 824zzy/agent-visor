@@ -175,11 +175,10 @@ function shouldPreferRetainedHistory(history: SessionSummary, live: SessionSumma
     || history.sessionClass !== "terminal" || history.ambientEligible !== false
     || history.canOpenOwner) return false;
   if (live.source !== "Codex" || hasExactLiveTerminalRoute(live)) return false;
-  // A Codex catalog row is a non-terminal, unowned projection even when a
-  // configured home gives it a presentation label such as "Codex · Copilot".
-  // Route ownership is the source fact; labels never transfer provenance.
-  const catalogOnly = (live.sessionClass !== "terminal" && live.canOpenOwner
-    && live.sessionState?.routeOwnership !== "owned")
+  // A Codex catalog row is a non-terminal projection even when a configured
+  // home gives it a presentation label such as "Codex · Copilot". The session
+  // class is the source fact; labels never transfer provenance.
+  const catalogOnly = (live.sessionClass !== "terminal" && live.canOpenOwner)
     || (live.owner === "Codex CLI" && !live.canOpenOwner);
   if (!catalogOnly) return false;
   return true;

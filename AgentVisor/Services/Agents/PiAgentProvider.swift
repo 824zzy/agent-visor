@@ -29,7 +29,6 @@ struct PiAgentProvider: AgentProvider {
     nonisolated let id: AgentID = .pi
     nonisolated let displayName: String = "Pi"
     nonisolated let processNameFilter: String = "pi"
-    nonisolated let canRenderChat = true
     nonisolated let transcriptTitleAuthority: SessionTranscriptTitlePolicy.Authority = .authoritative
 
     nonisolated init() {}

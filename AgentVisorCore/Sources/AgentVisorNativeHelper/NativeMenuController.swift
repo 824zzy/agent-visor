@@ -706,19 +706,18 @@ final class NativeMenuController: NSObject {
             if event.window is NativePillPanel {
                 self?.updateLayoutFrames()
             } else {
-                self?.handleClick(at: NSEvent.mouseLocation, modifiers: event.modifierFlags)
+                self?.handleClick(at: NSEvent.mouseLocation)
             }
             return event
         }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) {
             [weak self] event in
             let point = NSEvent.mouseLocation
-            let modifiers = event.modifierFlags
-            Task { @MainActor in self?.handleClick(at: point, modifiers: modifiers) }
+            Task { @MainActor in self?.handleClick(at: point) }
         }
     }
 
-    private func handleClick(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
+    private func handleClick(at point: CGPoint) {
         let isInsidePopover = popover(overflowPopover, contains: point)
             || popover(usagePopover, contains: point)
         guard presentationIsVisible else { return }
@@ -740,7 +739,7 @@ final class NativeMenuController: NSObject {
             usageFrames: panelHitSnapshot.usageFrames,
             frontToBack: layoutFrontToBack
         ) {
-        case .session(let id): activateSession(id, intent: activationIntent(for: modifiers))
+        case .session(let id): activateSession(id)
         case .overflow: activateOverflow()
         case .usage(let id): activateUsage(id)
         case .none:
@@ -831,12 +830,6 @@ final class NativeMenuController: NSObject {
         updatePresentationVisibility()
     }
 
-    private func activationIntent(
-        for modifiers: NSEvent.ModifierFlags
-    ) -> NativeHelperPillActivationIntent {
-        modifiers.contains(.option) ? .chat : .standard
-    }
-
     private func activateSession(
         _ id: String,
         intent: NativeHelperPillActivationIntent = .standard
@@ -901,10 +894,6 @@ final class NativeMenuController: NSObject {
             onSelect: { [weak self] id in
                 self?.dismissOverflowPopover()
                 self?.activateSession(id)
-            },
-            onSelectChat: { [weak self] id in
-                self?.dismissOverflowPopover()
-                self?.activateSession(id, intent: .chat)
             },
             onOpenSessions: { [weak self] in
                 self?.dismissOverflowPopover()
@@ -1598,12 +1587,7 @@ final class NativeMenuController: NSObject {
             identifier: pill.id,
             backgroundAlpha: isRecent ? 0.24 : 0.35,
             borderAlpha: isRecent ? 0.07 : 0,
-            onActivate: { [weak self] modifiers in
-                self?.activateSession(
-                    pill.id,
-                    intent: self?.activationIntent(for: modifiers) ?? .standard
-                )
-            },
+            onActivate: { [weak self] _ in self?.activateSession(pill.id) },
             accessibilityLabel: pill.accessibilityLabel,
             accessibilityHelp: "Open session in source app",
             accessibilityAction: { [weak self] in self?.activateSession(pill.id) },

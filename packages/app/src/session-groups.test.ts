@@ -32,7 +32,6 @@ const session = (
   section,
   updatedAt,
   canOpenOwner: true,
-  canEnterChat: true,
 });
 
 describe("groupSessions", () => {
@@ -108,7 +107,7 @@ describe("groupSessions", () => {
     const approval = session("approval", "needs_you", "2026-06-01T10:00:00.000Z");
     expect(groupSessions([working, approval]).map(({ id }) => id)).toEqual(["needs_you", "working"]);
     for (const turn of ["working", "needs_you"] as const) {
-      const row = { ...working, section: "ready" as const, sessionState: { conversation: "open", turn, route: "waiting" } as const };
+      const row = { ...working, section: "ready" as const, sessionState: { conversation: "open", turn } as const };
       expect(sessionPresentation(row).section).toBe("ready");
     }
   });
@@ -147,7 +146,7 @@ describe("groupSessions", () => {
         subtitle: "Provider status pending",
         attentionTier: "history" as const,
         sessionClass: "automation" as const,
-        sessionState: { conversation: "open", turn, route: "waiting" } as const,
+        sessionState: { conversation: "open", turn } as const,
       };
       expect(sessionPresentation(automation).subtitle).toBe("Provider status pending");
     }
@@ -158,7 +157,7 @@ describe("groupSessions", () => {
       ...session("old-conversation", "ready", "2026-08-15T09:59:59.999Z"),
       subtitle: "Ready to continue",
       attentionTier: "ready" as const,
-      sessionState: { conversation: "open", turn: "ready", route: "available" } as const,
+      sessionState: { conversation: "open", turn: "ready" } as const,
     };
     const boundary = session("boundary", "ready", "2026-08-15T10:00:00.000Z");
     const selection = selectSessions([old, boundary], "");
@@ -167,8 +166,7 @@ describe("groupSessions", () => {
     expect(selection.orderedSessions[1]).toBe(old);
     expect(selectSessions([old], "old-conversation").orderedSessions).toEqual([old]);
     expect(sessionAction(old)).toBe("owner");
-    expect(sessionAction(old, true)).toBe("chat");
-    expect(old.sessionState).toEqual({ conversation: "open", turn: "ready", route: "available" });
+    expect(old.sessionState).toEqual({ conversation: "open", turn: "ready" });
     expect(old.section).toBe("ready");
   });
 
@@ -177,7 +175,7 @@ describe("groupSessions", () => {
       ...session("old-ready", "ready", "2026-08-14T10:00:00.000Z"),
       subtitle: "Ready to continue",
       attentionTier: "acknowledged_ready" as const,
-      sessionState: { conversation: "open", turn: "ready", route: "available" } as const,
+      sessionState: { conversation: "open", turn: "ready" } as const,
     };
 
     expect(sessionPresentation(old)).toEqual({
@@ -300,15 +298,10 @@ describe("groupSessions", () => {
   });
 
   it("uses source-first actions with capability-safe fallbacks", () => {
-    const both = session("both", "working", "2026-08-22T10:00:00.000Z");
-    const chatOnly = { ...both, canOpenOwner: false };
-    const ownerOnly = { ...both, canEnterChat: false };
+    const ownerOnly = session("owner", "working", "2026-08-22T10:00:00.000Z");
     const neither = { ...ownerOnly, canOpenOwner: false };
 
-    expect(sessionAction(both)).toBe("owner");
-    expect(sessionAction(both, true)).toBe("chat");
-    expect(sessionAction(chatOnly)).toBe("chat");
-    expect(sessionAction(ownerOnly, true)).toBe("owner");
+    expect(sessionAction(ownerOnly)).toBe("owner");
     expect(sessionAction(neither)).toBeUndefined();
   });
 
@@ -355,7 +348,6 @@ describe("groupSessions", () => {
       sessionState: {
         conversation: "archived" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
     };
 
@@ -372,7 +364,7 @@ describe("groupSessions", () => {
         evidence: "frontend" as const,
         observedAt: "2026-08-22T10:00:00.000Z",
       },
-      sessionState: { conversation: "archived" as const, turn: "ready" as const, route: "available" as const },
+      sessionState: { conversation: "archived" as const, turn: "ready" as const },
     };
     const closed = {
       ...session("closed-now", "working", "2026-08-22T09:59:00.000Z"),
@@ -382,7 +374,7 @@ describe("groupSessions", () => {
         evidence: "authoritative_inventory" as const,
         observedAt: "2026-08-22T10:00:00.000Z",
       },
-      sessionState: { conversation: "open" as const, turn: "working" as const, route: "waiting" as const },
+      sessionState: { conversation: "open" as const, turn: "working" as const },
     };
     const unavailable = {
       ...session("unknown", "history", "2026-08-22T09:58:00.000Z"),
@@ -391,7 +383,7 @@ describe("groupSessions", () => {
         evidence: "unavailable" as const,
         observedAt: "2026-08-22T10:00:00.000Z",
       },
-      sessionState: { conversation: "unknown" as const, turn: "ready" as const, route: "unavailable" as const },
+      sessionState: { conversation: "unknown" as const, turn: "ready" as const },
     };
 
     expect(sessionPresentation(open)).toEqual({
@@ -411,7 +403,7 @@ describe("groupSessions", () => {
     ]);
   });
 
-  it("makes unavailable rows retryable while preserving supported Chat as the alternate", () => {
+  it("makes unavailable rows without an owner route retryable", () => {
     const unavailable = {
       ...session("unavailable-action", "history", "2026-08-22T09:58:00.000Z"),
       presence: {
@@ -422,17 +414,15 @@ describe("groupSessions", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
       canOpenOwner: false,
-      canEnterChat: true,
     };
 
     expect(sessionAction(unavailable)).toBe("retry");
-    expect(sessionAction(unavailable, true)).toBe("chat");
+    expect(sessionAction({ ...unavailable, canOpenOwner: true })).toBe("owner");
   });
 
-  it("keeps catalog-only rows quiet in Saved while preserving their useful route", () => {
+  it("keeps catalog-only rows quiet in Saved without inventing an action", () => {
     const catalog = {
       ...session("catalog-only", "ready", "2026-08-22T09:58:00.000Z"),
       subtitle: "Transcript preview",
@@ -444,10 +434,8 @@ describe("groupSessions", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
       canOpenOwner: false,
-      canEnterChat: true,
     };
 
     expect(sessionPresentation(catalog)).toEqual({
@@ -455,8 +443,7 @@ describe("groupSessions", () => {
       title: "Saved",
       subtitle: "Transcript preview",
     });
-    expect(sessionAction(catalog)).toBe("chat");
-    expect(sessionAction(catalog, true)).toBe("chat");
+    expect(sessionAction(catalog)).toBeUndefined();
   });
 
   it("keeps Saved context useful when stored turn text is stale or unopened", () => {
@@ -472,7 +459,6 @@ describe("groupSessions", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
     };
 
@@ -493,11 +479,10 @@ describe("groupSessions", () => {
 
   it("shows only usable Sessions results while retaining current requests and explicit Resume", () => {
     const available = session("same-title-open", "ready", "2026-08-22T09:59:00.000Z");
-    const hiddenChat = {
+    const hiddenUnroutable = {
       ...available,
-      id: "same-title-chat-only",
+      id: "same-title-unroutable",
       canOpenOwner: false,
-      canEnterChat: true,
       presence: {
         state: "unknown" as const,
         evidence: "catalog" as const,
@@ -505,10 +490,9 @@ describe("groupSessions", () => {
       },
     };
     const resume = {
-      ...hiddenChat,
+      ...hiddenUnroutable,
       id: "closed-resume",
       title: "closed resume",
-      canEnterChat: false,
       resumeState: "eligible" as const,
       presence: {
         state: "closed" as const,
@@ -517,7 +501,7 @@ describe("groupSessions", () => {
       },
     };
     const request = {
-      ...hiddenChat,
+      ...hiddenUnroutable,
       id: "unroutable-question",
       title: "needs input",
       section: "needs_you" as const,
@@ -529,13 +513,13 @@ describe("groupSessions", () => {
       },
     };
 
-    expect(groupSessions([available, hiddenChat, resume, request]).flatMap(({ sessions }) =>
+    expect(groupSessions([available, hiddenUnroutable, resume, request]).flatMap(({ sessions }) =>
       sessions.map(({ id }) => id))).toEqual([
       "unroutable-question", "same-title-open", "closed-resume",
     ]);
-    expect(selectSessions([available, hiddenChat, resume, request], "same-title")
+    expect(selectSessions([available, hiddenUnroutable, resume, request], "same-title")
       .orderedSessions.map(({ id }) => id)).toEqual(["same-title-open"]);
-    expect(selectSessions([available, hiddenChat, resume, request], "needs input")
+    expect(selectSessions([available, hiddenUnroutable, resume, request], "needs input")
       .orderedSessions.map(({ id }) => id)).toEqual(["unroutable-question"]);
   });
 
@@ -543,7 +527,6 @@ describe("groupSessions", () => {
     const hidden = {
       ...session("resume-reconcile", "history", "2026-08-22T09:59:00.000Z"),
       canOpenOwner: false,
-      canEnterChat: false,
       resumeState: "unavailable" as const,
     };
     for (const state of ["reopening", "uncertain"] as const) {
@@ -568,10 +551,8 @@ describe("groupSessions", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "unknown" as const,
-        route: "unavailable" as const,
       },
       canOpenOwner: false,
-      canEnterChat: false,
     };
 
     expect(selectSessions([retained], "").groups.map(({ id }) => id)).toEqual([]);
@@ -589,7 +570,6 @@ describe("groupSessions", () => {
       sessionState: {
         conversation: "open" as const,
         turn: "unknown" as const,
-        route: "available" as const,
       },
     };
 
@@ -613,7 +593,7 @@ describe("groupSessions", () => {
         evidence: "frontend" as const,
         observedAt: "2026-08-22T10:00:00.000Z",
       },
-      sessionState: { conversation: "open" as const, turn: "working" as const, route: "waiting" as const },
+      sessionState: { conversation: "open" as const, turn: "working" as const },
     };
     const legacy = session("legacy", "ready", "2026-08-22T09:00:00.000Z");
     const groups = groupSessions([legacy, open]);

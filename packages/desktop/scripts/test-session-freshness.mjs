@@ -17,15 +17,13 @@ const statusDotProbe = `
         && style.borderRadius === '4px' && style.backgroundColor !== 'rgba(0, 0, 0, 0)';
     });
 `;
-const readyState = { conversation: "open", turn: "ready", route: "available" };
+const readyState = { conversation: "open", turn: "ready" };
 const makeSession = (id, section, age) => ({
   id, title: id, subtitle: section === "ready" ? "Ready to continue" : "Agent is working",
   source: "Codex", project: "agent-visor", owner: "Codex", cwd: "/fixture/freshness",
   section, updatedAt: new Date(now - age).toISOString(),
-  canOpenOwner: true, canEnterChat: true,
-  sessionState: section === "ready" ? readyState : {
-    conversation: "open", turn: section, route: "waiting",
-  },
+  canOpenOwner: true,
+  sessionState: section === "ready" ? readyState : { conversation: "open", turn: section },
 });
 const sessions = [
   makeSession("Expiring completion", "ready", 7 * day - 60_000),
@@ -33,16 +31,16 @@ const sessions = [
   makeSession("Pending approval", "needs_you", 30 * day),
   { ...makeSession("Closed terminal", "history", 2 * day),
     subtitle: "Closed terminal conversation", lifecycleStatus: "closed",
-    sessionState: { conversation: "archived", turn: "unknown", route: "unavailable", unavailableReason: "archived" },
-    canOpenOwner: false, canEnterChat: false },
+    sessionState: { conversation: "archived", turn: "unknown" },
+    canOpenOwner: false },
   { ...makeSession("Unverified state", "history", 3 * day),
     subtitle: "Terminal state unavailable", lifecycleStatus: "unavailable",
-    sessionState: { conversation: "unknown", turn: "unknown", route: "unavailable", unavailableReason: "unknown" },
-    canOpenOwner: false, canEnterChat: false },
+    sessionState: { conversation: "unknown", turn: "unknown" },
+    canOpenOwner: false },
   { ...makeSession("Historical record", "history", 4 * day),
     subtitle: "Historical provider record", lifecycleStatus: "historical",
-    sessionState: { conversation: "unknown", turn: "unknown", route: "unavailable", unavailableReason: "unknown" },
-    canOpenOwner: false, canEnterChat: false },
+    sessionState: { conversation: "unknown", turn: "unknown" },
+    canOpenOwner: false },
   { ...makeSession("Claude title unavailable", "working", 0), source: "Claude Code",
     owner: "Ghostty", ambientEligible: false, claudePresence: "unrecognized_title" },
   ...Array.from({ length: 30 }, (_, index) => makeSession(`Working ${index}`, "working", index * day)),
@@ -66,11 +64,6 @@ try {
     current: () => structuredClone(snapshot),
     subscribe: listener => { subscribers.add(listener); return () => subscribers.delete(listener); },
     focusSession: async (sessionId) => { ownerActions.push(sessionId); },
-    chatPage: async (sessionId) => ({
-      type: "chat_page", sessionId, items: [], hasMoreBefore: false,
-      sessionState: readyState, stateRevision: 1, pendingAction: null,
-      capabilities: { canSendText: true, canSendImages: false, canCancel: false, canApprove: false, canAnswer: false },
-    }),
   } });
   window = new BrowserWindow({ show: false, width: 1040, height: 760, webPreferences: {
     additionalArguments: [`--agent-visor-daemon=${server.url}`],
@@ -116,7 +109,7 @@ try {
   assert(await evaluate(`!document.querySelector('[aria-label^="Closed terminal,"]')
     && !document.querySelector('[aria-label^="Unverified state,"]')
     && !document.querySelector('[aria-label^="Historical record,"]')`),
-    "historical rows without an owner, Chat, Resume, or current request stay hidden");
+    "historical rows without an owner, Resume, or current request stay hidden");
   const renderedStatuses = await evaluate(`(() => {
     ${statusDotProbe}
     const read = (id) => {
@@ -191,17 +184,10 @@ try {
     return dot ? getComputedStyle(dot).backgroundColor : undefined;
   })()`);
   assert(neutral.includes(color), `aged reviewed Ready has an inactive gray status dot in History (${color})`);
-  await evaluate(`document.querySelector('[aria-label="Open Chat for Expired completion"]').click()`);
-  await waitFor(`document.querySelector('[aria-label="Conversation status: Ready"]')`);
-  await waitFor(`document.querySelector('[aria-label="Chat message"]')`);
-  await setInput("Chat message", "Keep this unsent draft");
   await evaluate(`window.pauseAgeTimer = true; window.fixtureNow += ${day}; window.dispatchEvent(new Event('focus'))`);
   await waitFor(`document.getElementById('session-row-Expired%20completion').textContent.includes('10d')`);
-  assert(await evaluate(`document.querySelector('[aria-label="Chat message"]').value === 'Keep this unsent draft' && document.querySelector('[aria-label="Send"]').getAttribute('aria-disabled') !== 'true'`),
-    "clock/focus updates preserve an open conversation's draft and send capability");
-  await evaluate(`document.querySelector('[aria-label="Back to Sessions"]').click()`);
-  await waitFor(`getComputedStyle(document.querySelector('[aria-label="Search sessions"]')).visibility === 'visible'`);
-  assert.equal(await evaluate(`document.querySelector('[aria-label="Search sessions"]').value`), "Expired completion");
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Search sessions"]').value`), "Expired completion",
+    "clock/focus updates preserve the active search");
   await evaluate(`window.fixtureNow += ${day}; document.dispatchEvent(new Event('visibilitychange'))`);
   await waitFor(`document.getElementById('session-row-Expired%20completion').textContent.includes('11d')`);
   // Modern explicit-presence rows stay Current while their reviewed idle
@@ -216,7 +202,7 @@ try {
     updatedAt: new Date(modernUpdatedAt).toISOString(),
     presence: { state: "open", evidence: "frontend", observedAt: new Date(modernUpdatedAt).toISOString() },
     lifecycleStatus: "ready",
-    sessionState: { conversation: "open", turn: "ready", route: "available" },
+    sessionState: { conversation: "open", turn: "ready" },
   }];
   for (const subscriber of subscribers) subscriber(snapshot);
   await evaluate(`window.dispatchEvent(new Event('focus'))`);
@@ -242,7 +228,7 @@ try {
     return dot ? getComputedStyle(dot).backgroundColor : undefined;
   })()`);
   assert(neutral.includes(modernInactiveColor), `exactly-thirty-minute explicit Ready becomes gray (${modernInactiveColor})`);
-  console.log("Session freshness PASS: consistent rows/search, time-only expiry, reading position, keyboard target, wake/focus and Chat draft/capabilities.");
+  console.log("Session freshness PASS: consistent rows/search, time-only expiry, reading position, keyboard target, and wake/focus.");
 } catch (error) {
   console.error(error);
   exitCode = 1;

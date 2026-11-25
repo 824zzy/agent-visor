@@ -1,17 +1,11 @@
 import Foundation
 
-public enum PillClickModifierIntent: Equatable, Sendable {
-    case standard
-    case forceAgentVisor
-}
-
 public enum PillClickNavigationAction: Equatable, Sendable {
     case openAgentVisor
     case openOriginal
 }
 
 public struct PillClickMenuModel: Equatable, Sendable {
-    public let openAgentVisorTitle: String
     public let openOriginalTitle: String
     public let canOpenOriginal: Bool
 
@@ -20,7 +14,6 @@ public struct PillClickMenuModel: Equatable, Sendable {
         ownership: AgentControlSessionOwnership
     ) -> PillClickMenuModel {
         return PillClickMenuModel(
-            openAgentVisorTitle: "Open in Agent Visor",
             openOriginalTitle: originalTitle(agentID: agentID, ownership: ownership),
             canOpenOriginal: ownership != .agentVisorAppServer
         )
@@ -64,14 +57,8 @@ public struct PillClickOverflowMenuModel: Equatable, Sendable {
 
 public enum PillClickNavigationPolicy {
     public static func action(
-        ownership: AgentControlSessionOwnership,
-        modifierIntent: PillClickModifierIntent = .standard,
-        agentVisorDetailAvailable: Bool = true
+        ownership: AgentControlSessionOwnership
     ) -> PillClickNavigationAction {
-        if modifierIntent == .forceAgentVisor {
-            return agentVisorDetailAvailable ? .openAgentVisor : .openOriginal
-        }
-
         switch ownership {
         case .agentVisorAppServer:
             return .openAgentVisor

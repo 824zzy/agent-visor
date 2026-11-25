@@ -30,7 +30,7 @@ export async function activateMenuPill(
   event: Extract<NativeHelperEvent, { event: "activate_pill" }>,
   source: Pick<SessionSnapshotSource, "current" | "focusSession" | "acknowledgeFailure">,
   dispatch: (message: NonNullable<ReturnType<typeof nativeActionFor>> | {
-    type: "native_effect"; action: "session_focus_failed"; message: string; chatSessionId?: string;
+    type: "native_effect"; action: "session_focus_failed"; message: string;
   }) => void,
 ): Promise<void> {
   if (event.intent === "dismiss") {
@@ -41,7 +41,7 @@ export async function activateMenuPill(
   }
   const action = nativeActionFor(event, source.current());
   if (action) {
-    navigationStep(action.action === "open_chat" ? "chat" : "completed");
+    navigationStep("completed");
     dispatch(action);
     return;
   }
@@ -54,58 +54,36 @@ export async function activateMenuPill(
   });
 }
 
-/** Banner activation uses the same exact owner route as a normal pill click. */
+/**
+ * Banner activation uses the same exact owner route as a normal pill click:
+ * it always attempts to open the session in its owner and reports a failure.
+ */
 export async function activateSessionNotification(
   event: Extract<NativeHelperEvent, { event: "notification_action" }>,
   source: Parameters<typeof activateMenuPill>[1],
   dispatch: Parameters<typeof activateMenuPill>[2],
 ): Promise<void> {
   if (event.action !== "activate") return;
-  const action = nativeActionFor(event, source.current());
-  if (action) {
-    navigationStep("chat");
-    dispatch(action);
-    return;
-  }
-  await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: event.sessionId }, source, message => {
-    const session = source.current().sessions.find(({ id }) => id === event.sessionId);
-    dispatch(message.type === "native_effect" && session?.canEnterChat
-      ? { ...message, chatSessionId: session.id } : message);
-  });
+  await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: event.sessionId },
+    source, dispatch);
 }
 
 export function nativeActionFor(event: NativeHelperEvent, snapshot: SessionSnapshot) {
-  if (event.event === "notification_permission") return undefined;
-  if (event.event === "notification_action") {
-    if (event.action !== "activate") return undefined;
-    const session = snapshot.sessions.find((candidate) => candidate.id === event.sessionId);
-    return session?.owner !== "Herdr" && session?.canEnterChat
-      && (!session.canOpenOwner || session.sessionState?.routeOwnership === "owned")
-      ? { type: "native_action", action: "open_chat", sessionId: session.id } as const
-      : undefined;
-  }
+  if (event.event === "notification_permission" || event.event === "notification_action") return undefined;
   if (!("sessionId" in event)) {
     return { type: "native_action", action: event.event } as const;
   }
   const session = snapshot.sessions.find((candidate) => candidate.id === event.sessionId);
   if (!session) return undefined;
   if (event.intent === "dismiss") return undefined;
-  if (event.intent === "chat") {
-    return session.canEnterChat
-      ? { type: "native_action", action: "open_chat", sessionId: session.id } as const
-      : undefined;
-  }
   // A genuinely unavailable row without an exact owner route must stay on the
   // safe Sessions surface, where the user can explicitly retry detection.
-  // Successful Saved evidence still has its supported read-only Chat route.
   if (session.presence?.state === "unknown"
     && sessionPresencePresentation(session).group === "unavailable"
     && !session.canOpenOwner) {
     return { type: "native_action", action: "open_sessions" } as const;
   }
-  // Normal native launcher activation is Open-only. An ownerless Chat route is
-  // an explicit `intent: "chat"` action above (or a Sessions-browser action),
-  // never a fallback for a stale/default pill activation.
+  // Normal native launcher activation is Open-only.
   return undefined;
 }
 

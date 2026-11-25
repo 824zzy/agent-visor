@@ -6,7 +6,7 @@
 //  the flavor change into SwiftUI. Source of truth is
 //  `AppSettings.appearance`. Views that observe this object re-render
 //  when `mode` (or the resolved system flavor) changes, which causes
-//  downstream `ChatTheme.*` reads (which go through `Catppuccin.*` →
+//  downstream `AppTheme.*` reads (which go through `Catppuccin.*` →
 //  `CatppuccinPalette.active`) to return the new palette's tokens.
 //
 
@@ -52,10 +52,6 @@ final class AppearanceSelector: ObservableObject {
         AppSettings.appearance = newMode
         mode = newMode
         refreshResolved()
-        // The Highlightr cache holds NSAttributedStrings with the old
-        // flavor's NSColors baked in. Flush so the next render re-
-        // highlights against the active palette.
-        SyntaxHighlighterCache.shared.invalidate()
     }
 
     /// KVO `NSApp.effectiveAppearance` so users on `.system` mode see
@@ -78,6 +74,5 @@ final class AppearanceSelector: ObservableObject {
         let next = mode.resolved
         guard next != resolvedAppearance else { return }
         resolvedAppearance = next
-        SyntaxHighlighterCache.shared.invalidate()
     }
 }

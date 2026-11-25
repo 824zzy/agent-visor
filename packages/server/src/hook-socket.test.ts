@@ -73,10 +73,10 @@ describe("hook socket", () => {
       agent: "claude", tty: "/dev/ttys999", tool: "Read", tool_use_id: "sibling",
     });
     expect(repository.current().sessions[0]?.section).toBe("needs_you");
-    expect(await repository.chatAction({ type: "respond_chat", id: "skip", sessionId: "claude-question",
+    expect(await repository.respondToPendingAction({ sessionId: "claude-question",
       toolUseId: "question-1", decision: "allow" })).toMatch(/answer/i);
-    expect(await repository.chatAction({
-      type: "respond_chat", id: "answer", sessionId: "claude-question",
+    expect(await repository.respondToPendingAction({
+      sessionId: "claude-question",
       toolUseId: "question-1", decision: "answer", answers: { "Which strategy?": "Minimal" },
     })).toBeUndefined();
     expect(JSON.parse(await output)).toMatchObject({ hookSpecificOutput: {
@@ -117,7 +117,7 @@ describe("hook socket", () => {
       tool_name: "AskUserQuestion", tool_use_id: "large", tool_input: { questions: [{ question: "Explain", options: [] }] } });
     await expect.poll(() => repository.pendingAction("large-answer")?.type).toBe("question");
     const answer = "a".repeat(9000);
-    expect(await repository.chatAction({ type: "respond_chat", id: "large", sessionId: "large-answer",
+    expect(await repository.respondToPendingAction({ sessionId: "large-answer",
       toolUseId: "large", decision: "answer", answers: { Explain: answer } })).toBeUndefined();
     expect(JSON.parse(await output).hookSpecificOutput.updatedInput.answers.Explain).toBe(answer);
   });
@@ -132,7 +132,7 @@ describe("hook socket", () => {
     const output = pythonHook(socketPath, { session_id: "permission", cwd: root, hook_event_name: "PermissionRequest",
       tool_name: "Bash", tool_input: { command: "true" } });
     await expect.poll(() => repository.pendingAction("permission")?.toolUseId).toBe("exact");
-    expect(await repository.chatAction({ type: "respond_chat", id: "allow", sessionId: "permission",
+    expect(await repository.respondToPendingAction({ sessionId: "permission",
       toolUseId: "exact", decision: "allow" })).toBeUndefined();
     expect(JSON.parse(await output)).toMatchObject({ hookSpecificOutput: { decision: { behavior: "allow" } } });
     // A consumed match, another session, or ambiguous identical calls must
@@ -148,7 +148,7 @@ describe("hook socket", () => {
     expect(repository.pendingAction("ambiguous")).toBeUndefined();
   });
 
-  it("keeps Claude permission sockets open for Chat responses", async () => {
+  it("keeps Claude permission sockets open for in-app approval responses", async () => {
     root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-hooks-"));
     const socketPath = path.join(root, "hooks.sock");
     const repository = new SessionRepository([]);
@@ -171,11 +171,9 @@ describe("hook socket", () => {
       socket.once("error", reject);
     });
 
-    await expect.poll(async () => (await repository.chatPage("claude-1")).pendingAction)
+    await expect.poll(() => repository.pendingAction("claude-1"))
       .toMatchObject({ type: "approval", toolUseId: "tool-1", canPersist: true });
-    const error = await repository.chatAction({
-      type: "respond_chat",
-      id: "response-1",
+    const error = await repository.respondToPendingAction({
       sessionId: "claude-1",
       toolUseId: "tool-1",
       decision: "allow_always",

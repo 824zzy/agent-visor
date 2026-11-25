@@ -7,7 +7,7 @@ import {
   nativeHelperRetriedAfterSchema,
 } from "@agent-visor/protocol";
 
-type Stage = "received" | "dismissed" | "chat" | "target" | "helper_request"
+type Stage = "received" | "dismissed" | "target" | "helper_request"
   | "helper_response" | "failed" | "completed" | "superseded"
   | "cmux_focus" | "cmux_readback" | "route_prepared" | "route_recovery" | "herdr_readback"
   | "route_queued" | "route_dequeued" | "process_validated" | "herdr_rpc_request" | "herdr_rpc_response" | "lease_released"
@@ -56,7 +56,7 @@ export class NavigationDiagnostics {
 
   constructor(private readonly dataRoot: string) {}
 
-  run<T>(sessionId: string, intent: "standard" | "chat" | "dismiss", action: () => Promise<T>,
+  run<T>(sessionId: string, intent: "standard" | "dismiss", action: () => Promise<T>,
     origin: "pill" | "sessions" | "notification" = "pill", activatedAt?: number): Promise<T> {
     const clickId = randomUUID();
     const started = performance.now();

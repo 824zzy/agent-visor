@@ -9,7 +9,7 @@ import { CodexProvider } from "./codex.js";
 import { LiveProviderEnvironment } from "./environment.js";
 
 describe("Codex unarchived catalog", () => {
-  it("keeps attached Codex chats searchable without giving them a pill or default overflow entry", async () => {
+  it("keeps attached Codex threads searchable without giving them a pill or default overflow entry", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "visor-attached-codex-"));
     const parent = "00000000-0000-4000-8000-000000000001";
     const child = "00000000-0000-4000-8000-000000000002";
@@ -25,7 +25,6 @@ describe("Codex unarchived catalog", () => {
       override async processesFresh() { return this.processes(); }
       override async codexDesktopCommand() { return app; }
       override async codexDesktopRollouts() { return files; }
-      override async codexSettingsCatalog() { return undefined; }
     }
     try {
       const database = path.join(home, ".codex/state_5.sqlite");
@@ -65,7 +64,6 @@ describe("Codex unarchived catalog", () => {
       scans = 0;
       fail = false;
       override async processes() { return []; }
-      override async codexSettingsCatalog() { return undefined; }
       override async sqlite(file: string, query: string) {
         if (this.fail) throw new Error("temporary database failure");
         return super.sqlite(file, query);
@@ -145,7 +143,6 @@ describe("Codex unarchived catalog", () => {
       sql(`insert into threads values ('${threadID}', '${rollout}', '/project', 'Missing database', ${updated}, 0, 'vscode')`);
       class Environment extends LiveProviderEnvironment {
         override async processes() { return []; }
-        override async codexSettingsCatalog() { return undefined; }
       }
       const environment = new Environment(home);
       const repository = new SessionRepository([new CodexProvider(environment)]);
@@ -184,7 +181,6 @@ describe("Codex unarchived catalog", () => {
       class Environment extends LiveProviderEnvironment {
         malformed = false;
         override async processes() { return []; }
-        override async codexSettingsCatalog() { return undefined; }
         override async sqlite(file: string, query: string) {
           if (this.malformed && query.includes("from threads")) {
             return [{ id: threadID, rollout_path: rollout, updated_at: updated, archived: 0, source: "vscode" }];
@@ -242,7 +238,6 @@ describe("Codex unarchived catalog", () => {
         turnState: "ready" as const,
         updatedAt: "2026-10-21T18:00:00.000Z",
         canOpenOwner: false,
-        canEnterChat: false,
         historyIdentity: {
           verified: true,
           current: true,
@@ -297,7 +292,6 @@ describe("Codex unarchived catalog", () => {
         turnState: "ready" as const,
         updatedAt: "2026-10-21T18:00:00.000Z",
         canOpenOwner: false,
-        canEnterChat: false,
         historyIdentity: {
           verified: true,
           current: true,
@@ -335,7 +329,6 @@ describe("Codex unarchived catalog", () => {
       fail = false;
 
       override async processes() { return []; }
-      override async codexSettingsCatalog() { return undefined; }
       override async sqlite(file: string, query: string) {
         if (this.fail) throw new Error("temporary database failure");
         return super.sqlite(file, query);
@@ -358,7 +351,6 @@ describe("Codex unarchived catalog", () => {
         turnState: "ready" as const,
         updatedAt: "2026-10-21T18:00:00.000Z",
         canOpenOwner: false,
-        canEnterChat: false,
         historyIdentity: {
           verified: true,
           current: true,

@@ -74,14 +74,9 @@ describe("settings repository", () => {
       observedWindowHours: 72,
       pillScreen: { mode: "specific", displayId: 5, name: "XZ322QU V3" },
       fullScreenPolicy: "alwaysHide",
-      chatVisibility: {
-        showUserMessage: true,
-        showThinking: false,
-        collapseClaudeTurns: true,
-        collapseCodexTurns: true,
-        collapsePiTurns: false,
-      },
     });
+    // The retired transcript visibility default stays only in the preserved legacy record.
+    expect(repository.current()).not.toHaveProperty("chatVisibility");
     expect(JSON.parse(await readFile(path.join(root, "settings.json"), "utf8")))
       .toMatchObject({ legacy });
   });
@@ -187,8 +182,32 @@ describe("settings repository", () => {
     expect(repository.current()).toMatchObject({
       pillScreen: { mode: "specific", displayId: 9, name: "Studio Display" },
       fullScreenPolicy: "alwaysShow",
-      chatVisibility: { showUserMessage: true, showThinking: false },
     });
+    expect(repository.current()).not.toHaveProperty("chatVisibility");
+  });
+
+  it("opens a settings file that still stores the retired transcript visibility", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-settings-"));
+    roots.push(root);
+    const file = path.join(root, "settings.json");
+    await writeFile(file, JSON.stringify({
+      version: 1,
+      settings: {
+        appearance: "light", contentScale: 1.3,
+        chatVisibility: { showUserMessage: false, showThinking: true },
+      },
+      legacy: {},
+    }));
+
+    const repository = await SettingsRepository.open({ root, readLegacy: async () => ({}) });
+
+    expect(repository.current()).toMatchObject({ appearance: "light", contentScale: 1.3 });
+    expect(repository.current()).not.toHaveProperty("chatVisibility");
+    const saved = JSON.parse(await readFile(file, "utf8")).settings;
+    expect(saved).toMatchObject({ appearance: "light", contentScale: 1.3 });
+    expect(saved).not.toHaveProperty("chatVisibility");
+    await repository.update({ appearance: "dark" });
+    expect(repository.current().appearance).toBe("dark");
   });
 
   it("does not overwrite an unreadable settings file", async () => {

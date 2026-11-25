@@ -839,11 +839,6 @@ actor ConversationParser {
         return incrementalState[sessionId]?.currentMode
     }
 
-    /// Reset incremental state for a session (call when reloading)
-    func resetState(for sessionId: String) {
-        incrementalState.removeValue(forKey: sessionId)
-    }
-
     /// Check if a /clear command was detected during the last parse
     /// Returns true once and consumes the pending flag
     func checkAndConsumeClearDetected(for sessionId: String) -> Bool {

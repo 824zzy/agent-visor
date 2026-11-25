@@ -18,7 +18,7 @@ const greeting: SessionSnapshot = {
   type: "session_snapshot", revision: 1, sessions: [{
     id: "greeting", title: "Greeting", subtitle: "Agent is working", source: "Claude Code",
     project: "Codes", owner: "Claude", cwd: "/repo", section: "working",
-    updatedAt: "2026-09-09T20:00:00.000Z", canOpenOwner: true, canEnterChat: true,
+    updatedAt: "2026-09-09T20:00:00.000Z", canOpenOwner: true
   }],
 };
 
@@ -292,12 +292,12 @@ describe("native helper framed connection", () => {
     await expect(helper.focus(target)).resolves.toBeUndefined();
   });
 
-  it("fails an uncorrelatable reply once and never replays terminal input", async () => {
+  it("fails an uncorrelatable reply once and never replays the request", async () => {
     helper = await NativeHelperProcess.start("/fixture/Helper.app/Contents/MacOS/helper", () => undefined);
-    respond = request => peer.write(request.method === "send_terminal" ? frame(Buffer.from("{invalid")) : frame(accepted(request)));
-    await expect(helper.sendTerminal({ application: "Terminal", tty: "ttys001", cwd: "/repo" }, "private prompt", true)).rejects.toThrow("invalid JSON");
+    respond = request => peer.write(request.method === "focus_terminal" ? frame(Buffer.from("{invalid")) : frame(accepted(request)));
+    await expect(helper.focusTerminal({ application: "Terminal", tty: "ttys001", cwd: "/repo" })).rejects.toThrow("invalid JSON");
     await expect(helper.focus(target)).resolves.toBeUndefined();
-    expect(requests.filter(request => request.method === "send_terminal")).toHaveLength(1);
+    expect(requests.filter(request => request.method === "focus_terminal")).toHaveLength(1);
   });
 
   it("saves the first bounded diagnostic without payload strings or identifiers", async () => {

@@ -41,7 +41,7 @@ export class AuggieProvider implements ProviderAdapter {
       if (!target) continue;
       sessions.push({ id: event.sessionId, provider: this.id, cwd: event.cwd,
         owner: ownerForProcess(process.pid, processes), section: "history", turnState: "unknown",
-        updatedAt: event.activityAt ?? event.receivedAt, canOpenOwner: true, canEnterChat: false,
+        updatedAt: event.activityAt ?? event.receivedAt, canOpenOwner: true,
         sessionClass: "terminal", conversationState: "open",
         presence: { state: "open", evidence: "runtime", observedAt: this.environment.now().toISOString() },
         controlTarget: { kind: "terminal", target },

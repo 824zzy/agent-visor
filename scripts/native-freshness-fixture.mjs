@@ -294,7 +294,7 @@ const repository = new SessionRepository([provider, ...(packagedApp
   discover: async () => stallDiscovery ? stalledReconciliation : [] }], { now: () => environment.now() });
 // Run the real control reconciliation with fixture app controls. Physical
 // presentation uses the packaged client/helper; navigation never reaches a user app.
-const fixtureControls = new NativeSessionControls(new FakeNativeHelper(), path.join(root, "chat-images"));
+const fixtureControls = new NativeSessionControls(new FakeNativeHelper());
 repository.setControls(fixtureControls);
 let helper;
 const deliveries = new Map();
@@ -359,10 +359,9 @@ function present(snapshot, correlationId = null, commandPhase = null) {
     sessionId: pill.id,
     phase: pill.phase,
     commandPhase,
-    // SessionSnapshot intentionally exposes the bounded state revision rather
-    // than transcript file stamps. It is the renderer's exact lifecycle
-    // revision and remains stable across title/index metadata.
-    revision: String(session.stateRevision ?? 0),
+    // The snapshot revision is an opaque, monotonic publication identity; it
+    // never exposes transcript file stamps.
+    revision: String(snapshot.revision),
     turnId: session.turnId ?? "",
     pillPhase: pill.phase,
     pillTitle: pill.title,
@@ -511,7 +510,6 @@ try {
   releaseReconciliation();
   await hookServer?.close();
   await repository.close();
-  await fixtureControls.close();
   await Promise.allSettled(deliveries.values());
   await helper?.close();
   if (paseoServer) await new Promise(resolve => paseoServer.close(resolve));

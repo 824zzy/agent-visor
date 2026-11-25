@@ -212,7 +212,7 @@ it("accepts a current background completion when its idle metadata is written ju
 it("keeps a successfully opened observed Claude completion acknowledged through reconciliation", async () => {
   const f = await fixture();
   const repository = new SessionRepository([new ClaudeProvider(f.environment)]);
-  repository.setControls({ focus: async () => {}, send: async () => {} });
+  repository.setControls({ focus: async () => {} });
   try {
     await repository.refresh(); await f.status("busy");
     await expect.poll(() => repository.current().sessions[0]?.section, { interval: 5, timeout: 300 }).toBe("working");

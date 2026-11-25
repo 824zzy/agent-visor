@@ -34,7 +34,6 @@
      surface, and the selector below makes that rule visible after parsing. */
   .surface { display: none !important; width: 100%; height: 100%; }
   .surface[data-fixture-visible="true"] { display: block !important; }
-  #chat.surface[data-fixture-visible="true"] { display: flex !important; }
 
   /* Menu bar ------------------------------------------------------------- */
   #menubar {
@@ -114,7 +113,7 @@
   .session-groups { max-width: 1500px; margin: 0 auto; }
   .section-header { display: flex; min-height: 35px; align-items: center; gap: calc(8px * var(--content-scale)); padding: calc(7px * var(--content-scale)) calc(10px * var(--content-scale)) calc(4px * var(--content-scale)); color: #6b748b; font-size: calc(14px * var(--content-scale)); font-weight: 720; }
   .count { display: inline-flex; min-width: calc(24px * var(--content-scale)); min-height: calc(23px * var(--content-scale)); align-items: center; justify-content: center; padding: 0 calc(7px * var(--content-scale)); border-radius: calc(12px * var(--content-scale)); background: #dce1eb; color: #69748b; font-size: calc(11px * var(--content-scale)); font-variant-numeric: tabular-nums; }
-  .session-row { display: grid; grid-template-columns: 12px 38px minmax(0, 1fr) 54px 38px 153px 132px; align-items: center; gap: 12px; min-height: 70px; padding: 8px 14px; border: 1px solid transparent; border-radius: 12px; }
+  .session-row { display: grid; grid-template-columns: 12px 38px minmax(0, 1fr) 54px 38px 153px; align-items: center; gap: 12px; min-height: 70px; padding: 8px 14px; border: 1px solid transparent; border-radius: 12px; }
   .session-row.selected { border-color: #8fa9ec; background: var(--selected); }
   .session-row + .session-row { margin-top: 2px; }
   .status-mark { width: 9px; height: 9px; border-radius: 50%; background: var(--history); }
@@ -136,54 +135,11 @@
   .session-subtitle { margin-top: 3px; overflow: hidden; color: #7c869a; font-size: calc(13px * var(--content-scale)); line-height: calc(18px * var(--content-scale)); text-overflow: ellipsis; white-space: nowrap; }
   .age, .hotkey { color: #7c869b; font-size: calc(12px * var(--content-scale)); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   .hotkey { color: #63708a; text-align: center; }
-  .owner-action, .chat-action { display: flex; min-width: 0; min-height: 34px; align-items: center; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: #64718b; font-size: calc(13px * var(--content-scale)); font-weight: 650; text-align: left; white-space: nowrap; }
-  .chat-action { padding: 0 10px; color: #68738a; }
-  .owner-action:hover, .chat-action:hover { background: rgba(77,115,216,.11); color: var(--accent); }
+  .owner-action { display: flex; min-width: 0; min-height: 34px; align-items: center; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: #64718b; font-size: calc(13px * var(--content-scale)); font-weight: 650; text-align: left; white-space: nowrap; }
+  .owner-action:hover { background: rgba(77,115,216,.11); color: var(--accent); }
   .browser-footer { display: flex; min-height: 52px; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 18px; padding: 8px 46px; border-top: 1px solid var(--line); background: #f2f4f9; color: #727d94; font-size: calc(12px * var(--content-scale)); font-weight: 600; }
   .footer-group { display: flex; flex-wrap: wrap; align-items: center; gap: calc(17px * var(--content-scale)); }
   .footer-keys { color: #606c84; font-variant-numeric: tabular-nums; }
-
-  /* Chat ----------------------------------------------------------------- */
-  #chat { flex-direction: column; background: #f6f7fb; }
-  .chat-header { display: flex; height: 58px; flex: 0 0 auto; align-items: center; border-bottom: 1px solid var(--line); background: #f6f7fb; }
-  .chat-header-rail { display: flex; width: min(1180px, calc(100% - 72px)); height: 100%; margin: 0 auto; align-items: center; gap: 16px; }
-  .back-link, .chat-owner, .chat-details { border: 0; background: transparent; color: #5678cf; font-size: 14px; font-weight: 650; white-space: nowrap; }
-  .chat-owner { margin-left: auto; color: #6b768d; font-weight: 600; }
-  .chat-details { color: #7a849a; font-size: 18px; letter-spacing: 1px; }
-  .chat-status { width: 9px; height: 9px; flex: 0 0 auto; border-radius: 50%; background: var(--ready); }
-  .chat-title { max-width: 320px; overflow: hidden; color: #4c5872; font-size: 16px; font-weight: 720; text-overflow: ellipsis; white-space: nowrap; }
-  .chat-content-scale { --content-scale: 1; display: flex; min-height: 0; flex: 1; flex-direction: column; }
-  body[data-scale="250"] .chat-content-scale { --content-scale: 2.5; }
-  .chat-scroll { min-height: 0; flex: 1; overflow: hidden; }
-  .chat-stream { width: min(1000px, calc(100% - 88px)); height: 100%; margin: 0 auto; padding: 24px 0 30px; overflow: hidden; }
-  .chat-history-label { margin-bottom: 16px; color: #8791a5; font-size: calc(12px * var(--content-scale)); font-weight: 650; letter-spacing: .02em; }
-  .chat-message { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; margin-bottom: 16px; }
-  .message-avatar { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 9px; background: #dfe6fb; color: #5571c8; font-size: 12px; font-weight: 800; }
-  .message-avatar.user { background: #e7e9ee; color: #687389; }
-  .message-card { min-width: 0; padding: calc(16px * var(--content-scale)); border: 1px solid var(--line); border-radius: 13px; background: var(--card); box-shadow: 0 2px 6px rgba(42, 52, 76, .035); }
-  .message-card.user { background: #eef1f7; box-shadow: none; }
-  .message-label { display: flex; align-items: center; gap: 10px; margin-bottom: calc(10px * var(--content-scale)); color: #61708d; font-size: calc(12px * var(--content-scale)); font-weight: 700; }
-  .ready-chip { padding: 3px 8px; border-radius: 9px; background: #e3f3e6; color: #42975a; font-size: calc(10px * var(--content-scale)); }
-  .rich-content { color: #3f4b64; font-size: calc(16px * var(--content-scale)); line-height: calc(24px * var(--content-scale)); }
-  .rich-content p { margin: 0 0 calc(14px * var(--content-scale)); }
-  .rich-content p:last-child { margin-bottom: 0; }
-  .rich-content h2 { margin: 0 0 calc(8px * var(--content-scale)); color: #3d4963; font-size: calc(19px * var(--content-scale)); line-height: calc(27px * var(--content-scale)); }
-  .rich-content code { padding: 2px 5px; border-radius: 4px; background: #eef1f6; color: #566988; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88em; }
-  .rich-list { display: grid; gap: calc(8px * var(--content-scale)); margin: calc(10px * var(--content-scale)) 0 calc(16px * var(--content-scale)); padding: 0; list-style: none; }
-  .rich-item { display: grid; grid-template-columns: calc(24px * var(--content-scale)) minmax(0, 1fr); column-gap: calc(10px * var(--content-scale)); align-items: start; }
-  .rich-marker { color: #76839b; font-weight: 700; line-height: calc(24px * var(--content-scale)); text-align: center; }
-  .rich-marker.ordered { padding-right: 3px; text-align: right; }
-  .rich-item-text { min-width: 0; }
-  .code-card { margin: calc(13px * var(--content-scale)) 0 calc(16px * var(--content-scale)); padding: calc(12px * var(--content-scale)) calc(14px * var(--content-scale)); overflow: hidden; border: 1px solid #d8deeb; border-radius: 9px; background: #f0f3f8; }
-  .code-language { display: block; margin-bottom: calc(6px * var(--content-scale)); color: #5875c8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(11px * var(--content-scale)); font-weight: 700; }
-  .code-card pre { margin: 0; overflow: hidden; color: #4d5c76; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(12px * var(--content-scale)); line-height: calc(18px * var(--content-scale)); white-space: pre-wrap; }
-  .work-row { display: flex; width: max-content; max-width: 100%; align-items: center; gap: 8px; margin: 3px 0 0 46px; padding: 8px 12px; border-radius: 8px; background: #edf0f5; color: #6d7890; font-size: calc(12px * var(--content-scale)); font-weight: 650; }
-  .composer { display: flex; min-height: 82px; flex: 0 0 auto; align-items: center; border-top: 1px solid var(--line); background: #f6f7fb; }
-  .composer-rail { display: flex; width: min(1000px, calc(100% - 88px)); margin: 0 auto; align-items: center; gap: 12px; }
-  .composer-shell { display: flex; min-height: 48px; flex: 1; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid #d7dce7; border-radius: 12px; background: #fff; }
-  .composer-plus { color: #6a7690; font-size: 21px; }
-  .composer-placeholder { color: #9099aa; font-size: calc(14px * var(--content-scale)); }
-  .send-button { min-width: 66px; min-height: 38px; border: 0; border-radius: 9px; background: #dfe6fa; color: #5e77c4; font-size: calc(13px * var(--content-scale)); font-weight: 700; }
 
   /* Settings ------------------------------------------------------------- */
   #settings { background: #f5f6fa; }
@@ -215,14 +171,14 @@
   @media (max-width: 1120px) {
     .menubar-row { grid-template-columns: 250px minmax(0, 1fr) 210px; }
     .menu-brand .menu-link { display: none; }
-    .session-row { grid-template-columns: 12px 38px minmax(0, 1fr) 50px 34px 130px 112px; gap: 8px; }
+    .session-row { grid-template-columns: 12px 38px minmax(0, 1fr) 50px 34px 130px; gap: 8px; }
     .session-title, .session-subtitle { white-space: normal; }
     .settings-sidebar { width: 205px; }
   }
   @media (max-width: 840px) {
     .menubar-row { grid-template-columns: 1fr; }
     .menu-brand, .menu-right { display: none; }
-    .session-row { grid-template-columns: 12px 34px minmax(0, 1fr) 45px 100px; }
+    .session-row { grid-template-columns: 12px 34px minmax(0, 1fr) 45px; }
     .hotkey, .owner-action { display: none; }
     .browser-footer { align-items: flex-start; flex-direction: column; }
     .settings-sidebar { width: 170px; }
@@ -254,56 +210,26 @@
       <header class="browser-header"><div class="toolbar"><div class="search" role="searchbox"><span class="search-icon">⌕</span><span>Search all sessions</span><span class="search-hint">⌘F</span></div><button class="settings-button" aria-label="Settings">⚙</button></div></header>
       <div class="session-list"><div class="session-groups">
         <div class="section-header">Needs you <span class="count">1</span></div>
-        <div class="session-row"><i class="status-mark attention"></i><span class="brand-mark">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Review changes</span><span class="chip">Codex</span><span class="chip project">Demo</span></div><div class="session-subtitle">Approval needed before continuing.</div></div><span class="age">1m</span><span class="hotkey">⌘1</span><button class="owner-action">↗ Open in Codex</button><button class="chat-action">▢ Open Chat</button></div>
+        <div class="session-row"><i class="status-mark attention"></i><span class="brand-mark">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Review changes</span><span class="chip">Codex</span><span class="chip project">Demo</span></div><div class="session-subtitle">Approval needed before continuing.</div></div><span class="age">1m</span><span class="hotkey">⌘1</span><button class="owner-action">↗ Open in Codex</button></div>
 
         <div class="section-header">Ready to continue <span class="count">2</span></div>
-        <div class="session-row selected"><i class="status-mark ready"></i><span class="brand-mark">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Build handoff</span><span class="chip">Codex</span><span class="chip project">Sample</span></div><div class="session-subtitle">The release checklist is ready for review.</div></div><span class="age">3m</span><span class="hotkey">⌘2</span><button class="owner-action">↗ Open in Codex</button><button class="chat-action">▢ Open Chat</button></div>
-        <div class="session-row"><i class="status-mark ready"></i><span class="brand-mark claude">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Refresh examples</span><span class="chip claude">Claude Code</span><span class="chip project">Fixture</span></div><div class="session-subtitle">The examples match the current response shape.</div></div><span class="age">6m</span><span class="hotkey">⌘3</span><button class="owner-action">↗ Open in Claude Code</button><button class="chat-action">▢ Open Chat</button></div>
+        <div class="session-row selected"><i class="status-mark ready"></i><span class="brand-mark">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Build handoff</span><span class="chip">Codex</span><span class="chip project">Sample</span></div><div class="session-subtitle">The release checklist is ready for review.</div></div><span class="age">3m</span><span class="hotkey">⌘2</span><button class="owner-action">↗ Open in Codex</button></div>
+        <div class="session-row"><i class="status-mark ready"></i><span class="brand-mark claude">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Refresh examples</span><span class="chip claude">Claude Code</span><span class="chip project">Fixture</span></div><div class="session-subtitle">The examples match the current response shape.</div></div><span class="age">6m</span><span class="hotkey">⌘3</span><button class="owner-action">↗ Open in Claude Code</button></div>
 
         <div class="section-header">In progress <span class="count">2</span></div>
-        <div class="session-row"><i class="status-mark working"></i><span class="brand-mark cursor">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Trace integration</span><span class="chip cursor">Cursor</span><span class="chip project">Demo</span></div><div class="session-subtitle">Comparing two timing signals now…</div></div><span class="age">now</span><span class="hotkey">⌘4</span><button class="owner-action">↗ Open in Cursor</button><button class="chat-action">▢ Open Chat</button></div>
-        <div class="session-row"><i class="status-mark working"></i><span class="brand-mark pi">P</span><div class="session-copy"><div class="session-heading"><span class="session-title">Run local checks</span><span class="chip pi">Pi</span><span class="chip project">Sample</span></div><div class="session-subtitle">The focused checks are still running.</div></div><span class="age">2m</span><span class="hotkey">⌘5</span><button class="owner-action">↗ Open in Pi</button><button class="chat-action">▢ Open Chat</button></div>
+        <div class="session-row"><i class="status-mark working"></i><span class="brand-mark cursor">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Trace integration</span><span class="chip cursor">Cursor</span><span class="chip project">Demo</span></div><div class="session-subtitle">Comparing two timing signals now…</div></div><span class="age">now</span><span class="hotkey">⌘4</span><button class="owner-action">↗ Open in Cursor</button></div>
+        <div class="session-row"><i class="status-mark working"></i><span class="brand-mark pi">P</span><div class="session-copy"><div class="session-heading"><span class="session-title">Run local checks</span><span class="chip pi">Pi</span><span class="chip project">Sample</span></div><div class="session-subtitle">The focused checks are still running.</div></div><span class="age">2m</span><span class="hotkey">⌘5</span><button class="owner-action">↗ Open in Pi</button></div>
 
         <div class="section-header">History <span class="count">2</span></div>
-        <div class="session-row"><i class="status-mark"></i><span class="brand-mark">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Plan next step</span><span class="chip">Codex</span><span class="chip project">Fixture</span></div><div class="session-subtitle">A short handoff is available in Chat.</div></div><span class="age">42m</span><span class="hotkey">⌘6</span><button class="owner-action">↗ Open in Codex</button><button class="chat-action">▢ Open Chat</button></div>
-        <div class="session-row"><i class="status-mark"></i><span class="brand-mark cursor">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Review test notes</span><span class="chip cursor">Cursor</span><span class="chip project">Demo</span></div><div class="session-subtitle">The investigation is saved for later.</div></div><span class="age">2h</span><span class="hotkey">⌘7</span><button class="owner-action">↗ Open in Cursor</button><button class="chat-action">▢ Open Chat</button></div>
+        <div class="session-row"><i class="status-mark"></i><span class="brand-mark">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Plan next step</span><span class="chip">Codex</span><span class="chip project">Fixture</span></div><div class="session-subtitle">A short handoff is ready for review.</div></div><span class="age">42m</span><span class="hotkey">⌘6</span><button class="owner-action">↗ Open in Codex</button></div>
+        <div class="session-row"><i class="status-mark"></i><span class="brand-mark cursor">C</span><div class="session-copy"><div class="session-heading"><span class="session-title">Review test notes</span><span class="chip cursor">Cursor</span><span class="chip project">Demo</span></div><div class="session-subtitle">The investigation is saved for later.</div></div><span class="age">2h</span><span class="hotkey">⌘7</span><button class="owner-action">↗ Open in Cursor</button></div>
       </div></div>
-      <footer class="browser-footer"><div class="footer-group"><span>↑↓ Navigate</span><span>↩ Open source app</span><span>⇧↩ Open Chat</span></div><div class="footer-group footer-keys"><span>⌥⌘1-9&nbsp; Switch sessions</span><span>⌥⌘0&nbsp; Session menu</span></div></footer>
-    </div>
-  </main>
-
-  <main id="chat" class="surface" aria-label="Agent Visor Chat">
-    <header class="chat-header"><div class="chat-header-rail"><button class="back-link">‹ Back to Sessions</button><i class="chat-status"></i><span class="chat-title">Build handoff</span><button class="chat-owner">↗ Open in Codex</button><button class="chat-details" aria-label="Chat Details">•••</button></div></header>
-    <div class="chat-content-scale"><div class="chat-scroll"><div class="chat-stream">
-      <div class="chat-history-label">Live Chat&nbsp; · &nbsp;Ready</div>
-      <div class="chat-message"><div class="message-avatar user">You</div><div class="message-card user rich-content"><p>Review the release checklist and call out anything that still needs attention.</p></div></div>
-      <div class="chat-message"><div class="message-avatar">AV</div><div class="message-card rich-content">
-        <div class="message-label"><span>Agent Visor</span><span class="ready-chip">Ready</span></div>
-        <p>The checklist is ready. The next handoff can stay small and easy to verify.</p>
-        <h2>Release snapshot</h2>
-        <ul class="rich-list">
-          <li class="rich-item"><span class="rich-marker">•</span><span class="rich-item-text">Build output is present and the local checks are green.</span></li>
-          <li class="rich-item"><span class="rich-marker">•</span><span class="rich-item-text">The owner action remains available beside <code>Open Chat</code>.</span></li>
-          <li class="rich-item"><span class="rich-marker">•</span><span class="rich-item-text">Settings show the required permissions and provider state.</span></li>
-        </ul>
-        <div class="code-card"><span class="code-language">summary</span><pre>surface: ready
-checks: 3 passed
-handoff: clear</pre></div>
-        <p>Suggested order:</p>
-        <ol class="rich-list">
-          <li class="rich-item"><span class="rich-marker ordered">1.</span><span class="rich-item-text">Open the owner when source context is needed.</span></li>
-          <li class="rich-item"><span class="rich-marker ordered">2.</span><span class="rich-item-text">Use Chat for a quick read of the handoff.</span></li>
-          <li class="rich-item"><span class="rich-marker ordered">3.</span><span class="rich-item-text">Return to Sessions to choose another surface.</span></li>
-        </ol>
-      </div></div>
-      <div class="work-row">⌄&nbsp; Worked · 3 steps</div>
-    </div></div>
-    <div class="composer"><div class="composer-rail"><div class="composer-shell"><span class="composer-plus">+</span><span class="composer-placeholder">Message agent…</span></div><button class="send-button">Send</button></div></div>
+      <footer class="browser-footer"><div class="footer-group"><span>↑↓ Navigate</span><span>↩ Open source app</span></div><div class="footer-group footer-keys"><span>⌥⌘1-9&nbsp; Switch sessions</span><span>⌥⌘0&nbsp; Session menu</span></div></footer>
     </div>
   </main>
 
   <main id="settings" class="surface" aria-label="Settings">
-    <div class="settings-shell"><aside class="settings-sidebar"><div class="settings-back">← Back to app</div><button class="settings-category selected">General</button><button class="settings-category">Appearance</button><button class="settings-category">Chat</button><button class="settings-category">Pills</button><button class="settings-category">Notifications</button><button class="settings-category">Agents</button></aside>
+    <div class="settings-shell"><aside class="settings-sidebar"><div class="settings-back">← Back to app</div><button class="settings-category selected">General</button><button class="settings-category">Appearance</button><button class="settings-category">Pills</button><button class="settings-category">Notifications</button><button class="settings-category">Agents</button></aside>
       <section class="settings-content"><div class="settings-heading"><span class="settings-title">Settings</span><span class="settings-version">Agent Visor 2.7.0</span></div><p class="settings-subtitle">How Agent Visor starts up and stays accessible</p>
         <div class="settings-grid">
           <div class="settings-card"><div class="settings-card-heading">Permissions</div><div class="settings-card-subtitle">Required for native focus and alerts</div><div class="setting-row"><span class="setting-label">Accessibility</span><span class="setting-detail allowed">Allowed</span></div><div class="setting-row"><span class="setting-label">Notifications</span><span class="setting-detail allowed">Allowed</span></div><div class="setting-row"><span class="setting-label">Updates</span><span class="setting-detail">Agent Visor is up to date</span></div></div>
@@ -318,7 +244,7 @@ handoff: clear</pre></div>
   <script>
     const requested = location.hash.slice(1).split("-")[0] || "sessions";
     const surface = requested === "browser" ? "sessions" : requested;
-    const knownSurfaces = ["menubar", "sessions", "chat", "settings"];
+    const knownSurfaces = ["menubar", "sessions", "settings"];
     const valid = knownSurfaces.includes(surface);
     const surfaces = [...document.querySelectorAll(".surface")];
     for (const element of surfaces) element.dataset.fixtureVisible = String(valid && element.id === surface);

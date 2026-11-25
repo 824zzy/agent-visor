@@ -168,14 +168,13 @@ it("discards native preparation that completes after its session is forgotten", 
   const helper = new FakeNativeHelper();
   Object.assign(helper, f.native, { prepareGhosttyBinding: async () => { began(); await gate; } });
   let preparation!: Promise<string>;
-  const controls = new NativeSessionControls(helper, f.root, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined,
+  const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
     (target, isCurrent) => f.herdr.focus(target, helper, isCurrent), (target, isCurrent) => {
       const pending = f.herdr.prepare(target, helper, isCurrent);
       preparation = pending.then(() => "prepared", () => "discarded"); return pending;
     });
   controls.reconcile({ id: ids[0]!, provider: "claude_code", cwd: "/fixture/Codes", owner: "Herdr",
-    section: "ready", updatedAt: now.toISOString(), canOpenOwner: true, canEnterChat: true,
+    section: "ready", updatedAt: now.toISOString(), canOpenOwner: true,
     controlTarget: { kind: "herdr_surface", target: f.routes[0]! } });
   await entered;
   controls.forget(ids[0]!); release();
@@ -213,8 +212,7 @@ it("drops a forgotten session's queued preparation before it acquires a shared b
     began(); await gate; return f.native.resolveGhosttyBinding(nonce);
   } });
   const pending: Promise<void>[] = [];
-  const controls = new NativeSessionControls(helper, f.root, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined,
+  const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
     (target, isCurrent) => f.herdr.focus(target, helper, isCurrent), (target, isCurrent) => {
       const preparation = f.herdr.prepare(target, helper, isCurrent); pending.push(preparation);
       if (target.sessionId === ids[1]) admitted(); return preparation;
@@ -222,7 +220,7 @@ it("drops a forgotten session's queued preparation before it acquires a shared b
   cleanups.push(async () => { release(); await Promise.allSettled(pending); });
   const session = (index: number) => ({ id: ids[index]!, provider: "claude_code" as const,
     cwd: "/fixture/Codes", owner: "Herdr", section: "ready" as const, updatedAt: now.toISOString(),
-    canOpenOwner: true, canEnterChat: true, controlTarget: { kind: "herdr_surface" as const, target: f.routes[index]! } });
+    canOpenOwner: true, controlTarget: { kind: "herdr_surface" as const, target: f.routes[index]! } });
   controls.reconcile(session(0)); await entered;
   controls.reconcile(session(1)); await queued;
   controls.forget(ids[1]!); release();
@@ -245,8 +243,7 @@ it("keeps replacement preparation current when a forgotten instance settles late
     if (first) { first = false; began(); await gate; }
   } });
   const outcomes: Promise<string>[] = [];
-  const controls = new NativeSessionControls(helper, f.root, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined,
+  const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
     (target, isCurrent) => f.herdr.focus(target, helper, isCurrent), (target, isCurrent) => {
       const pending = f.herdr.prepare(target, helper, isCurrent);
       outcomes.push(pending.then(() => "prepared", () => "discarded"));
@@ -254,7 +251,7 @@ it("keeps replacement preparation current when a forgotten instance settles late
     });
   cleanups.push(async () => { release(); await Promise.allSettled(outcomes); });
   const session = { id: ids[0]!, provider: "claude_code" as const, cwd: "/fixture/Codes", owner: "Herdr",
-    section: "ready" as const, updatedAt: now.toISOString(), canOpenOwner: true, canEnterChat: true,
+    section: "ready" as const, updatedAt: now.toISOString(), canOpenOwner: true,
     controlTarget: { kind: "herdr_surface" as const, target: f.routes[0]! } };
   controls.reconcile(session); await entered;
   controls.forget(session.id); controls.reconcile(session); release();
@@ -310,8 +307,7 @@ it("discovers two Claude pills and opens each exact pane on cold and prepared cl
   const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
   await repository.refresh();
   const helper = new FakeNativeHelper(); Object.assign(helper, f.native);
-  repository.setControls(new NativeSessionControls(helper, f.root, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined,
+  repository.setControls(new NativeSessionControls(helper, undefined, undefined, undefined, undefined,
     (target, isCurrent) => f.herdr.focus(target, helper, isCurrent),
     (target, isCurrent) => f.herdr.prepare(target, helper, isCurrent)));
   expect(menuPresentation(repository.current(), [], now.valueOf()).pills.map(pill => pill.id))

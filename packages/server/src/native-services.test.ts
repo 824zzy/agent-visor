@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { ChatPendingAction, NativeHelperPiRestorationUpdate } from "@agent-visor/protocol";
+import type { PendingAction, NativeHelperPiRestorationUpdate } from "@agent-visor/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { AgentConnectionsRepository } from "./agent-connections.js";
 import { FakeNativeHelper } from "./native-helper.js";
@@ -16,11 +16,11 @@ const session = {
   id: "session-1", title: "Review migration", subtitle: "Agent is working",
   source: "Claude Code", project: "agent-visor", owner: "Ghostty", cwd: "/repo",
   section: "working" as const, updatedAt: "2026-08-22T10:00:00.000Z",
-  canOpenOwner: true, canEnterChat: true,
+  canOpenOwner: true
 };
 
 async function notificationFixture(
-  pendingAction?: () => ChatPendingAction | undefined,
+  pendingAction?: () => PendingAction | undefined,
   piRestorationUpdate?: () => NativeHelperPiRestorationUpdate,
 ): Promise<{
   services: NativeServicesRepository;

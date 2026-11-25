@@ -442,7 +442,6 @@ export class ClaudeProvider implements ProviderAdapter {
           ?? (turnState === "ready" ? idleActivityAt : claudeLifecycle?.observedAt)
           ?? iso(transcriptStamp?.modifiedAt ?? metadataStamp?.modifiedAt ?? this.environment.now()),
         canOpenOwner: controlTarget !== undefined,
-        canEnterChat: true,
         sessionClass: terminalTarget || backgroundTarget || owner === "Herdr" ? "terminal" : "interactive",
         ...(kind === "bg" ? { ambientEligible: false } : {}),
         // The interactive metadata/process binding is exact conversation
@@ -457,7 +456,7 @@ export class ClaudeProvider implements ProviderAdapter {
         turnState,
         ...(claudeLifecycle ? { claudeLifecycle } : {}),
         ...(completionAt ? { completionAt } : {}),
-        chatPath: transcript,
+        transcriptPath: transcript,
         ...(controlTarget ? { controlTarget } : {}),
         ...(terminalTarget ? { messageTransport: "terminal" as const } : {}),
         ...(desktopSession && desktopProfile ? { historyIdentity: {
@@ -652,8 +651,8 @@ export class ClaudeProvider implements ProviderAdapter {
           cwd: tab.workspace, owner: "Cursor", section: "history", lifecycleStatus: "saved",
           sessionClass: "interactive", turnState: "unknown", ambientEligible: true,
           presence: { state: "unknown", evidence: "catalog", observedAt: this.environment.now().toISOString() },
-          updatedAt: iso(stamp?.modifiedAt ?? cursor.startedAt), canOpenOwner: true, canEnterChat: !!stamp,
-          ...(stamp ? { chatPath: transcript } : {}),
+          updatedAt: iso(stamp?.modifiedAt ?? cursor.startedAt), canOpenOwner: true,
+          ...(stamp ? { transcriptPath: transcript } : {}),
           controlTarget: { kind: "cursor_claude_tab", restored: true, ...cursor.binding, tab },
         };
         restoredRows.set(sessionId, row);
@@ -721,12 +720,12 @@ export class ClaudeProvider implements ProviderAdapter {
         this.knownDesktop.set(id, {
           id, provider: "claude_code", cwd: retained.cwd, owner: "Claude",
           title: desktop.title, section: "history", updatedAt: retained.updatedAt,
-          canOpenOwner: true, canEnterChat: Boolean(retained.transcriptPath), sessionClass: "interactive",
+          canOpenOwner: true, sessionClass: "interactive",
           conversationState: "open", turnState: completed ? "ready" : "unknown",
           ...(completed && completedAt ? { completionAt: completedAt } : {}),
           ...(retained.completionIdentity ? { retainedCompletionIdentity: retained.completionIdentity } : {}),
           ...(retained.completionUnseen !== undefined ? { completionUnseen: retained.completionUnseen } : {}),
-          ...(retained.transcriptPath ? { chatPath: retained.transcriptPath } : {}),
+          ...(retained.transcriptPath ? { transcriptPath: retained.transcriptPath } : {}),
           controlTarget: { kind: "url", url: desktop.url },
           historyIdentity: { verified: true, current: false, canonicalId: id,
             desktop: { profile, localSessionId: desktop.localSessionId } },
@@ -741,8 +740,8 @@ export class ClaudeProvider implements ProviderAdapter {
       if (!desktopProfiles.has(profile)) desktopProfiles.set(profile, this.desktopSessions.read(profile));
       const desktop = (await desktopProfiles.get(profile))?.get(id);
       if (!desktop || known.controlTarget?.kind !== "url" || desktop.url !== known.controlTarget.url) continue;
-      const summary = known.chatPath
-        ? await this.transcriptSummary(known.chatPath, await this.environment.stamp(known.chatPath)) : emptySummary;
+      const summary = known.transcriptPath
+        ? await this.transcriptSummary(known.transcriptPath, await this.environment.stamp(known.transcriptPath)) : emptySummary;
       const newerInput = !summary.completed && summary.activityAt !== undefined
         && Date.parse(summary.activityAt) > Date.parse(known.updatedAt);
       const completedAt = summary.completed && summary.lifecycle?.phase === "ready"
@@ -812,11 +811,11 @@ export class ClaudeProvider implements ProviderAdapter {
         : undefined;
       const jobPath = job?.id && /^[a-zA-Z0-9_-]{1,128}$/.test(job.id)
         ? path.join(this.environment.home, ".claude/jobs", job.id, "state.json") : undefined;
-      if ((!metadataPath && !jobPath) || !session.chatPath || session.presence?.state !== "open") continue;
+      if ((!metadataPath && !jobPath) || !session.transcriptPath || session.presence?.state !== "open") continue;
       retained.add(session.id);
       session.claudeRevision = revision;
       const previous = this.observations.get(session.id);
-      if (previous && !previous.needsRebind && previous.metadataPath === metadataPath && previous.jobPath === jobPath && previous.session.chatPath === session.chatPath) {
+      if (previous && !previous.needsRebind && previous.metadataPath === metadataPath && previous.jobPath === jobPath && previous.session.transcriptPath === session.transcriptPath) {
         previous.session = { ...session, ...(previous.session.claudeRevision! > revision ? {
           section: previous.session.section, turnState: previous.session.turnState,
           updatedAt: previous.session.updatedAt, subtitle: previous.session.subtitle,
@@ -835,7 +834,7 @@ export class ClaudeProvider implements ProviderAdapter {
         // Normal discovery replaces all handles once the source recovers.
         observation.needsRebind = true;
       };
-      const stops = [metadataPath, session.chatPath, jobPath].filter((file): file is string => Boolean(file)).map(file =>
+      const stops = [metadataPath, session.transcriptPath, jobPath].filter((file): file is string => Boolean(file)).map(file =>
         this.environment.watchLifecycleFile!(file, () => { void this.readLifecycle(observation); }, unavailable));
       observation.stop = () => { for (const stop of stops) stop(); };
     }
@@ -873,7 +872,7 @@ export class ClaudeProvider implements ProviderAdapter {
               : Date.parse(source.claudeLifecycle?.observedAt ?? "") || source.claudeInventoryState?.observedAt || 0)) {
             phase = "ready"; observedAt = new Date(job.updatedAt).toISOString();
           } else if (phase === "ready" || !phase) {
-            const summary = await this.transcriptSummary(source.chatPath!, await this.environment.stamp(source.chatPath!));
+            const summary = await this.transcriptSummary(source.transcriptPath!, await this.environment.stamp(source.transcriptPath!));
             // A partial assistant response cannot finish a busy background worker.
             // Idle metadata must corroborate the current completed transcript.
             phase = phase === "ready" && summary.completed ? "ready"
@@ -881,13 +880,13 @@ export class ClaudeProvider implements ProviderAdapter {
             observedAt = summary.lifecycle?.observedAt;
           }
         } else if (!status && isRecord(metadata) && string(metadata.entrypoint).startsWith("claude-desktop")) {
-          const summary = await this.transcriptSummary(source.chatPath!, await this.environment.stamp(source.chatPath!));
+          const summary = await this.transcriptSummary(source.transcriptPath!, await this.environment.stamp(source.transcriptPath!));
           phase = summary.lifecycle?.phase;
           observedAt = summary.lifecycle?.observedAt;
         }
         // Idle metadata can follow the main reply while subagents still work.
         const runningAgents = !observation.jobPath && phase
-          ? await this.runningAgents(source.chatPath!, this.agentProcessStarts.get(source.id)) : undefined;
+          ? await this.runningAgents(source.transcriptPath!, this.agentProcessStarts.get(source.id)) : undefined;
         if (runningAgents) phase = "working";
         if (observation.session !== source || observation.dirty) {
           observation.dirty = true; continue;
@@ -903,7 +902,7 @@ export class ClaudeProvider implements ProviderAdapter {
         if (phase === source.turnState && (phase === "ready"
           || observedAt <= (source.claudeLifecycle?.observedAt ?? source.updatedAt))) continue;
         const completed = phase === "ready"
-          ? await this.transcriptSummary(source.chatPath!, await this.environment.stamp(source.chatPath!)) : undefined;
+          ? await this.transcriptSummary(source.transcriptPath!, await this.environment.stamp(source.transcriptPath!)) : undefined;
         if (observation.session !== source || observation.dirty) { observation.dirty = true; continue; }
         const activityAt = phase === "ready"
           ? completed?.activityAt ?? (isRecord(metadata) && typeof metadata.startedAt === "number"
@@ -1105,7 +1104,7 @@ export class ClaudeProvider implements ProviderAdapter {
   ): Promise<DiscoveredProviderSession | undefined> {
     // Do not publish a temporary public ID for a row whose UUID is absent.
     // The next inventory refresh can safely promote it once identity is
-    // available without creating a second pill or breaking open-chat links.
+    // available without creating a second pill or breaking open-session links.
     const sessionID = authoritative
       ? fullSessionID(row.sessionId) ?? fullSessionID(metadata?.sessionID)
       : fullSessionID(metadata?.sessionID) ?? fullSessionID(row.sessionId);
@@ -1188,7 +1187,6 @@ export class ClaudeProvider implements ProviderAdapter {
         ? summary.activityAt ?? iso(new Date(row.startedAt)) : updatedAt,
       ...(state === "ready" && lifecycle?.phase === "ready" ? { completionAt: lifecycle.observedAt } : {}),
       canOpenOwner: target !== undefined,
-      canEnterChat: true,
       sessionClass: "terminal",
       // A worker, attach argv, or parked overview is not an open conversation.
       // Current interactive metadata or a unique current Ghostty conversation
@@ -1199,7 +1197,7 @@ export class ClaudeProvider implements ProviderAdapter {
       turnState: state === "history" ? "unknown" : state,
       ...(state === "ready" || state === "working" ? { claudeLifecycle: summary.lifecycle?.phase === state
         ? summary.lifecycle : { phase: state, observedAt: new Date(observedAt).toISOString() } } : {}),
-      chatPath: transcript,
+      transcriptPath: transcript,
       ...(target ? { controlTarget: { kind: "claude_background" as const, target } } : {}),
       claudeInventoryState: { authoritative, observedAt, checkedAt },
       ...(failurePresentation?.failureAlert !== undefined

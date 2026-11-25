@@ -304,39 +304,11 @@ class HookSocketServer {
         }
     }
 
-    /// Respond to permission by sessionId (finds the most recent pending for that session).
-    /// See `respondToPermission(toolUseId:decision:reason:updatedInput:updatedPermissions:)`
-    /// for `updatedInput` and `updatedPermissions` semantics.
-    func respondToPermissionBySession(
-        sessionId: String,
-        decision: String,
-        reason: String? = nil,
-        updatedInput: [String: AnyCodable]? = nil,
-        updatedPermissions: [AnyCodable]? = nil
-    ) {
-        queue.async { [weak self] in
-            self?.sendPermissionResponseBySession(
-                sessionId: sessionId,
-                decision: decision,
-                reason: reason,
-                updatedInput: updatedInput,
-                updatedPermissions: updatedPermissions
-            )
-        }
-    }
-
     /// Cancel all pending permissions for a session (when Claude stops waiting)
     func cancelPendingPermissions(sessionId: String) {
         queue.async { [weak self] in
             self?.cleanupPendingPermissions(sessionId: sessionId)
         }
-    }
-
-    /// Check if there's a pending permission request for a session
-    func hasPendingPermission(sessionId: String) -> Bool {
-        permissionsLock.lock()
-        defer { permissionsLock.unlock() }
-        return pendingPermissions.values.contains { $0.sessionId == sessionId }
     }
 
     /// Get the pending permission details for a session (if any)

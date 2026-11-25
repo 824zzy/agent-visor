@@ -13,7 +13,6 @@ const session = (overrides: Partial<SessionSummary> = {}): SessionSummary => ({
   section: "ready",
   updatedAt: "2026-08-15T10:00:00.000Z",
   canOpenOwner: true,
-  canEnterChat: true,
   ...overrides,
 });
 
@@ -22,7 +21,7 @@ describe("session lifecycle presentation", () => {
     const updatedAt = Date.parse("2026-08-22T09:30:00.000Z");
     const ready = session({
       updatedAt: new Date(updatedAt).toISOString(),
-      sessionState: { conversation: "open", turn: "ready", route: "available" },
+      sessionState: { conversation: "open", turn: "ready" },
     });
     expect(sessionIsInactive(ready, updatedAt + 30 * 60 * 1_000 - 1)).toBe(false);
     expect(sessionIsInactive(ready, updatedAt + 30 * 60 * 1_000)).toBe(true);
@@ -37,7 +36,7 @@ describe("session lifecycle presentation", () => {
         evidence: "frontend",
         observedAt: "2026-08-22T10:00:00.000Z",
       },
-      sessionState: { conversation: "archived", turn: "ready", route: "available" },
+      sessionState: { conversation: "archived", turn: "ready" },
     }))).toEqual({
       group: "current",
       subgroup: "ready",
@@ -54,7 +53,7 @@ describe("session lifecycle presentation", () => {
         evidence: "runtime",
         observedAt: "2026-08-22T10:00:00.000Z",
       },
-      sessionState: { conversation: "open", turn: "unknown", route: "available" },
+      sessionState: { conversation: "open", turn: "unknown" },
     }))).toEqual({
       group: "current",
       status: "unavailable",
@@ -71,7 +70,7 @@ describe("session lifecycle presentation", () => {
         evidence: "catalog",
         observedAt: "2026-08-22T10:00:00.000Z",
       },
-      sessionState: { conversation: "unknown", turn: "ready", route: "unavailable" },
+      sessionState: { conversation: "unknown", turn: "ready" },
     });
 
     expect(sessionLifecyclePresentation(catalog)).toEqual({
@@ -95,7 +94,7 @@ describe("session lifecycle presentation", () => {
         evidence: "current",
         observedAt: "2026-08-22T10:00:00.000Z",
       },
-      sessionState: { conversation: "unknown", turn: "needs_you", route: "unavailable" },
+      sessionState: { conversation: "unknown", turn: "needs_you" },
     });
 
     expect(sessionPresencePresentation(catalogQuestion)).toMatchObject({
@@ -115,7 +114,7 @@ describe("session lifecycle presentation", () => {
     (_name, section, turn, label, tone) => {
       expect(sessionLifecyclePresentation(session({
         section,
-        sessionState: { conversation: "open", turn, route: turn === "ready" ? "available" : "waiting" },
+        sessionState: { conversation: "open", turn },
       }))).toEqual({
         status: turn === "needs_you" ? "needs_you" : turn,
         label,
@@ -127,14 +126,14 @@ describe("session lifecycle presentation", () => {
   it("keeps an acknowledged Ready conversation green when recency moves it to History", () => {
     expect(sessionLifecyclePresentation(session({
       attentionTier: "history",
-      sessionState: { conversation: "open", turn: "ready", route: "available" },
+      sessionState: { conversation: "open", turn: "ready" },
     }))).toEqual({ status: "ready", label: "Ready", tone: "ready" });
   });
 
   it("keeps known Ready status when browser placement crosses its History boundary", () => {
     expect(sessionLifecyclePresentation(session({
       section: "history",
-      sessionState: { conversation: "open", turn: "ready", route: "available" },
+      sessionState: { conversation: "open", turn: "ready" },
     }))).toEqual({ status: "ready", label: "Ready", tone: "ready" });
   });
 
@@ -155,8 +154,6 @@ describe("session lifecycle presentation", () => {
       sessionState: {
         conversation: "open",
         turn: "unknown",
-        route: "unavailable",
-        unavailableReason: "unknown",
       },
     }), { lifecycleStatus: status });
 
@@ -166,7 +163,7 @@ describe("session lifecycle presentation", () => {
   it("keeps a known Ready lifecycle green when its placement is History", () => {
     const retained = Object.assign(session({
       section: "history",
-      sessionState: { conversation: "open", turn: "ready", route: "available" },
+      sessionState: { conversation: "open", turn: "ready" },
     }), { lifecycleStatus: "ready" as const });
 
     expect(sessionLifecyclePresentation(retained)).toEqual({
@@ -184,7 +181,6 @@ describe("session lifecycle presentation", () => {
       sessionState: {
         conversation: "open" as const,
         turn: "working" as const,
-        route: "unavailable" as const,
       },
     }), {
       attention: {
@@ -231,7 +227,6 @@ describe("session lifecycle presentation", () => {
       sessionState: {
         conversation: "open",
         turn: "needs_you",
-        route: "unavailable",
       },
       attention: {
         kind: "question",

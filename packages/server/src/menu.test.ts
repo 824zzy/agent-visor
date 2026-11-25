@@ -32,7 +32,6 @@ const snapshot: SessionSnapshot = {
       section: "working",
       updatedAt: "2026-08-22T21:00:00.000Z",
       canOpenOwner: true,
-      canEnterChat: true,
     },
     {
       id: "history",
@@ -45,10 +44,9 @@ const snapshot: SessionSnapshot = {
       section: "history",
       updatedAt: "2026-08-22T20:00:00.000Z",
       canOpenOwner: true,
-      canEnterChat: false,
     },
     {
-      id: "history-chat-only",
+      id: "history-transcript-only",
       title: "Old Pi transcript",
       subtitle: "From Pi history",
       source: "Pi",
@@ -58,7 +56,6 @@ const snapshot: SessionSnapshot = {
       section: "history",
       updatedAt: "2026-08-22T19:00:00.000Z",
       canOpenOwner: false,
-      canEnterChat: true,
     },
     {
       id: "approval",
@@ -71,7 +68,6 @@ const snapshot: SessionSnapshot = {
       section: "needs_you",
       updatedAt: "2026-08-22T21:01:00.000Z",
       canOpenOwner: true,
-      canEnterChat: true,
     },
     {
       id: "ready",
@@ -84,7 +80,6 @@ const snapshot: SessionSnapshot = {
       section: "ready",
       updatedAt: "2026-08-22T21:42:00.000Z",
       canOpenOwner: true,
-      canEnterChat: true,
     },
   ],
 };
@@ -113,7 +108,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown",
         turn: "ready",
-        route: "unavailable",
       },
     });
     const presentation = menuPresentation(snapshot, []);
@@ -137,7 +131,6 @@ describe("menu presentation", () => {
         sessionState: {
           conversation: "open",
           turn,
-          route: turn === "ready" ? "available" : "waiting",
         },
       } satisfies SessionSnapshot["sessions"][number];
       const presentation = menuPresentation({ ...snapshot, sessions: [session] }, []);
@@ -167,13 +160,10 @@ describe("menu presentation", () => {
           subtitle,
           section: "history" as const,
           canOpenOwner: false,
-          canEnterChat: true,
           ambientEligible: false,
           sessionState: {
             conversation: "open" as const,
             turn: "unknown" as const,
-            route: "unavailable" as const,
-            unavailableReason: "unknown" as const,
           },
         }, { lifecycleStatus: status })),
       ],
@@ -200,7 +190,6 @@ describe("menu presentation", () => {
         sessionState: {
           conversation: "archived" as const,
           turn: "ready" as const,
-          route: "available" as const,
         },
         ambientEligible: true,
         updatedAt: "2026-08-22T21:00:00.000Z",
@@ -220,7 +209,6 @@ describe("menu presentation", () => {
         sessionState: {
           conversation: "open" as const,
           turn: "working" as const,
-          route: "waiting" as const,
         },
         ambientEligible: true,
       },
@@ -238,7 +226,6 @@ describe("menu presentation", () => {
         sessionState: {
           conversation: "unknown" as const,
           turn: "ready" as const,
-          route: "unavailable" as const,
         },
         ambientEligible: false,
       },
@@ -280,7 +267,6 @@ describe("menu presentation", () => {
       sourceProfile: "work",
       cwd: "/Users/test/Codes/unavailable",
       canOpenOwner: false,
-      canEnterChat: true,
       section: "ready" as const,
       presence: {
         state: "unknown" as const,
@@ -290,7 +276,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
     };
     const pending = {
@@ -305,7 +290,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "needs_you" as const,
-        route: "unavailable" as const,
       },
     };
 
@@ -346,10 +330,8 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
       canOpenOwner: true,
-      canEnterChat: true,
       ambientEligible: false,
     } satisfies SessionSnapshot["sessions"][number];
 
@@ -385,14 +367,11 @@ describe("menu presentation", () => {
       sessionState: presenceState === "closed" ? {
         conversation: "archived" as const,
         turn: "unknown" as const,
-        route: "unavailable" as const,
       } : presenceState ? {
         conversation: "unknown" as const,
         turn: "unknown" as const,
-        route: "unavailable" as const,
       } : undefined,
       canOpenOwner: true,
-      canEnterChat: true,
       ambientEligible: false,
     } satisfies SessionSnapshot["sessions"][number];
 
@@ -413,10 +392,8 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
       canOpenOwner: false,
-      canEnterChat: false,
       ambientEligible: true,
     } satisfies SessionSnapshot["sessions"][number];
     const presented = menuPresentation({ ...snapshot, sessions: [unknown] }, []);
@@ -449,7 +426,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "open" as const,
         turn: "working" as const,
-        route: "waiting" as const,
       },
     };
     const legacy = {
@@ -573,13 +549,17 @@ describe("menu presentation", () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
-  it("keeps explicit Chat activation out of owner focus", async () => {
+  it("acknowledges a dismissed failure pill without focusing its owner", async () => {
+    const failed = { ...snapshot, sessions: [{ ...snapshot.sessions[0]!, failureAlert: true }] };
+    const acknowledgeFailure = vi.fn();
+    const focusSession = vi.fn(async () => undefined);
     const dispatched: unknown[] = [];
-    await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: "work", intent: "chat" }, {
-      current: () => snapshot,
-      focusSession: async () => { throw new Error("Unexpected owner focus"); },
-    }, (message) => dispatched.push(message));
-    expect(dispatched).toEqual([{ type: "native_action", action: "open_chat", sessionId: "work" }]);
+    await activateMenuPill({
+      version: 1, type: "event", event: "activate_pill", sessionId: failed.sessions[0]!.id, intent: "dismiss",
+    }, { current: () => failed, focusSession, acknowledgeFailure }, (message) => dispatched.push(message));
+    expect(acknowledgeFailure).toHaveBeenCalledExactlyOnceWith(failed.sessions[0]!.id);
+    expect(focusSession).not.toHaveBeenCalled();
+    expect(dispatched).toEqual([]);
   });
 
   it("orders active pills by attention", () => {
@@ -788,7 +768,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "open",
         turn: "ready",
-        route: "available",
       },
     };
     const recentHistory: SessionSnapshot["sessions"][number] = {
@@ -915,7 +894,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "open" as const,
         turn: "ready" as const,
-        route: "available" as const,
       },
     };
     expect(menuPresentation({ ...snapshot, sessions: [ready, neutral] }, []).pills.map(({ id }) => id)).toEqual([
@@ -981,7 +959,6 @@ describe("menu presentation", () => {
         project: "agent-visor",
         sessionClass: "automation",
         section: "ready",
-        canEnterChat: true,
         updatedAt: "2026-08-22T22:00:00.000Z",
       }],
     }, []);
@@ -1030,11 +1007,11 @@ describe("menu presentation", () => {
     ]);
   });
 
-  it("hides Chat-only history from the native navigator and menu bar", () => {
+  it("hides ownerless transcript history from the native navigator and menu bar", () => {
     const presentation = menuPresentation(snapshot, []);
 
-    expect(presentation.pills.map(({ id }) => id)).not.toContain("history-chat-only");
-    expect(presentation.navigatorPills.map(({ id }) => id)).not.toContain("history-chat-only");
+    expect(presentation.pills.map(({ id }) => id)).not.toContain("history-transcript-only");
+    expect(presentation.navigatorPills.map(({ id }) => id)).not.toContain("history-transcript-only");
   });
 
   it("builds the Swift inspector content from authoritative session fields", () => {
@@ -1049,24 +1026,13 @@ describe("menu presentation", () => {
     });
   });
 
-  it("routes owner actions first and explicit Chat actions when requested", () => {
+  it("routes pill and banner activation to the owner instead of a native action", () => {
     expect(nativeActionFor({
       version: 1,
       type: "event",
       event: "activate_pill",
       sessionId: "approval",
     }, snapshot)).toBeUndefined();
-    expect(nativeActionFor({
-      version: 1,
-      type: "event",
-      event: "activate_pill",
-      sessionId: "approval",
-      intent: "chat",
-    }, snapshot)).toEqual({
-      type: "native_action",
-      action: "open_chat",
-      sessionId: "approval",
-    });
     expect(nativeActionFor({
       version: 1,
       type: "event",
@@ -1074,27 +1040,16 @@ describe("menu presentation", () => {
       action: "activate",
       sessionId: "approval",
     }, snapshot)).toBeUndefined();
-    const chatOnly = {
+    const ownerless = {
       ...snapshot,
-      sessions: [{ ...snapshot.sessions[0], id: "chat-only", canOpenOwner: false }],
+      sessions: [{ ...snapshot.sessions[0], id: "ownerless", canOpenOwner: false }],
     };
     expect(nativeActionFor({
       version: 1,
       type: "event",
       event: "activate_pill",
-      sessionId: "chat-only",
-    }, chatOnly)).toBeUndefined();
-    expect(nativeActionFor({
-      version: 1,
-      type: "event",
-      event: "activate_pill",
-      sessionId: "chat-only",
-      intent: "chat",
-    }, chatOnly)).toEqual({
-      type: "native_action",
-      action: "open_chat",
-      sessionId: "chat-only",
-    });
+      sessionId: "ownerless",
+    }, ownerless)).toBeUndefined();
     expect(nativeActionFor({
       version: 1,
       type: "event",
@@ -1112,10 +1067,10 @@ describe("menu presentation", () => {
     }, snapshot)).toEqual({ type: "native_action", action: "open_settings" });
   });
 
-  it("routes ownerless Saved catalog rows to read-only Chat", () => {
+  it("leaves ownerless Saved catalog rows without a native action", () => {
     const saved = {
       ...snapshot.sessions[0]!,
-      id: "saved-catalog-chat",
+      id: "saved-catalog",
       section: "history" as const,
       presence: {
         state: "unknown" as const,
@@ -1123,7 +1078,6 @@ describe("menu presentation", () => {
         observedAt: "2026-08-22T21:59:00.000Z",
       },
       canOpenOwner: false,
-      canEnterChat: true,
       ambientEligible: false,
     } satisfies SessionSnapshot["sessions"][number];
 
@@ -1133,27 +1087,15 @@ describe("menu presentation", () => {
       event: "activate_pill",
       sessionId: saved.id,
     }, { ...snapshot, sessions: [saved] })).toBeUndefined();
-    expect(nativeActionFor({
-      version: 1,
-      type: "event",
-      event: "activate_pill",
-      sessionId: saved.id,
-      intent: "chat",
-    }, { ...snapshot, sessions: [saved] })).toEqual({
-      type: "native_action",
-      action: "open_chat",
-      sessionId: saved.id,
-    });
   });
 
   it("fails closed when a stale normal click has no owner route", async () => {
-    const chatOnly = {
+    const ownerless = {
       ...snapshot,
       sessions: [{
         ...snapshot.sessions[2]!,
-        id: "chat-only-normal-click",
+        id: "ownerless-normal-click",
         canOpenOwner: false,
-        canEnterChat: true,
       }],
     };
 
@@ -1161,19 +1103,8 @@ describe("menu presentation", () => {
       version: 1,
       type: "event",
       event: "activate_pill",
-      sessionId: "chat-only-normal-click",
-    }, chatOnly)).toBeUndefined();
-    expect(nativeActionFor({
-      version: 1,
-      type: "event",
-      event: "activate_pill",
-      sessionId: "chat-only-normal-click",
-      intent: "chat",
-    }, chatOnly)).toEqual({
-      type: "native_action",
-      action: "open_chat",
-      sessionId: "chat-only-normal-click",
-    });
+      sessionId: "ownerless-normal-click",
+    }, ownerless)).toBeUndefined();
 
     const dispatch = vi.fn();
     const error = "The original app for this session is no longer available. Search again.";
@@ -1182,12 +1113,12 @@ describe("menu presentation", () => {
       version: 1,
       type: "event",
       event: "activate_pill",
-      sessionId: "chat-only-normal-click",
+      sessionId: "ownerless-normal-click",
     }, {
-      current: () => chatOnly,
+      current: () => ownerless,
       focusSession,
     }, dispatch);
-    expect(focusSession).toHaveBeenCalledExactlyOnceWith("chat-only-normal-click");
+    expect(focusSession).toHaveBeenCalledExactlyOnceWith("ownerless-normal-click");
     expect(dispatch).toHaveBeenCalledWith({
       type: "native_effect",
       action: "session_focus_failed",

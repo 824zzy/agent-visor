@@ -9,20 +9,6 @@ struct TerminalAppAdapter: TerminalAdapter {
 
     nonisolated init() {}
 
-    func sendText(_ text: String, toSession session: SessionState) -> Bool {
-        guard TerminalProcessIdentityResolver.isVerified(session),
-              TerminalTextPolicy.canSend(text) else { return false }
-        guard let ttyName = ttyName(for: session) else { return false }
-        let script = TerminalAppSessionLocator.sendTextScript(
-            ttyName: ttyName,
-            text: text
-        )
-        return runAppleScript(
-            script,
-            operationID: ProcessExecutor.currentOperationID
-        ) == "ok"
-    }
-
     /// Terminal.app has no per-tab AppleScript key verb. Use its exact TTY
     /// selection route followed by System Events' Escape key code; never
     /// fall through to Ghostty for a Terminal.app session. The caller's

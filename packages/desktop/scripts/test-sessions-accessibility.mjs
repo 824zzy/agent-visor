@@ -31,12 +31,10 @@ const sessions = [
     sessionState: {
       conversation: "open",
       turn: index === 3 || index === 158 ? "unknown" : index % 4 === 0 ? "needs_you" : index % 4 === 1 ? "ready" : "working",
-      route: index % 4 === 0 || index % 4 === 1 ? "available" : "waiting",
     },
     attentionTier: index % 8 === 1 ? "acknowledged_ready" : undefined,
     updatedAt: new Date(now - index * 60_000).toISOString(),
     canOpenOwner: true,
-    canEnterChat: index !== 5 && index !== 29,
   })),
   {
     id: "saved-pi-owner",
@@ -48,15 +46,14 @@ const sessions = [
     cwd: "/tmp/agent-visor",
     section: "history",
     presence: { state: "unknown", evidence: "catalog", observedAt: new Date(now).toISOString() },
-    sessionState: { conversation: "unknown", turn: "ready", route: "unavailable" },
+    sessionState: { conversation: "unknown", turn: "ready" },
     updatedAt: new Date(now - 2 * 60_000).toISOString(),
     canOpenOwner: true,
-    canEnterChat: true,
     ambientEligible: false,
   },
   {
-    id: "saved-pi-chat",
-    title: "Saved Pi read-only Chat",
+    id: "saved-pi-ownerless",
+    title: "Saved Pi ownerless",
     subtitle: "Saved transcript from Pi",
     source: "Pi",
     project: "agent-visor",
@@ -64,10 +61,9 @@ const sessions = [
     cwd: "/tmp/agent-visor",
     section: "history",
     presence: { state: "unknown", evidence: "catalog", observedAt: new Date(now).toISOString() },
-    sessionState: { conversation: "unknown", turn: "unknown", route: "unavailable" },
+    sessionState: { conversation: "unknown", turn: "unknown" },
     updatedAt: new Date(now - 3 * 60_000).toISOString(),
     canOpenOwner: false,
-    canEnterChat: true,
     ambientEligible: false,
   },
   {
@@ -80,10 +76,9 @@ const sessions = [
     cwd: "/tmp/agent-visor",
     section: "history",
     presence: { state: "unknown", evidence: "catalog", observedAt: new Date(now).toISOString() },
-    sessionState: { conversation: "unknown", turn: "unknown", route: "unavailable" },
+    sessionState: { conversation: "unknown", turn: "unknown" },
     updatedAt: new Date(now - 4 * 60_000).toISOString(),
     canOpenOwner: false,
-    canEnterChat: false,
     ambientEligible: false,
   },
   {
@@ -96,11 +91,10 @@ const sessions = [
     cwd: "/tmp/agent-visor",
     section: "history",
     presence: { state: "unknown", evidence: "unavailable", observedAt: new Date(now).toISOString() },
-    sessionState: { conversation: "unknown", turn: "ready", route: "unavailable" },
+    sessionState: { conversation: "unknown", turn: "ready" },
     resumeState: "uncertain",
     updatedAt: new Date(now - 31 * 60_000).toISOString(),
     canOpenOwner: false,
-    canEnterChat: true,
     ambientEligible: true,
   },
 ];
@@ -118,8 +112,6 @@ async function run() {
   const expectedReadyNames = Array.from({ length: baseSessionCount }, (_, index) => index)
     .filter((index) => index % 4 === 1)
     .map((index) => `Agent session ${index}`);
-  const expectedVisibleChatCount = sessions.slice(0, baseSessionCount)
-    .filter(({ canEnterChat }) => canEnterChat).length + 2;
   const expectedSearchCount = baseSessionCount + 2;
   let snapshot = { type: "session_snapshot", revision: 1, sessions };
   const subscribers = new Set();
@@ -152,7 +144,7 @@ async function run() {
           ? {
             ...session,
             presence: { state: "open", evidence: "frontend", observedAt },
-            sessionState: { conversation: "open", turn: "ready", route: "available" },
+            sessionState: { conversation: "open", turn: "ready" },
             updatedAt: observedAt,
           }
           : session),
@@ -208,7 +200,7 @@ async function run() {
     `Boolean(document.querySelector('[aria-label^="Saved Pi no action,"]'))`,
   );
   assert(!savedNoActionRow,
-    "Saved rows without supported actions stay hidden instead of advertising a disabled Chat or owner route");
+    "Saved rows without supported actions stay hidden instead of advertising a disabled owner route");
   await waitFor(window, `Boolean(document.querySelector('[aria-label="Load more Saved"]'))`);
   assert(!await window.webContents.executeJavaScript(
     `Boolean(document.querySelector('[aria-label="Load more History"]'))`,
@@ -247,19 +239,6 @@ async function run() {
   assert(await window.webContents.executeJavaScript(
     `Boolean(document.querySelector('[aria-label^="Agent session 158, Status unavailable,"]'))`,
   ), "a verified open row with unknown turn status stays rendered and included in Current");
-  const chatTexts = await window.webContents.executeJavaScript(`[
-    ...document.querySelectorAll('[aria-label^="Open Chat for"], [aria-label^="Read chat for"]')
-  ].map((button) => button.textContent.trim())`);
-  assert(chatTexts.includes("Open Chat") && chatTexts.includes("Read chat")
-    && chatTexts.every((text) => text === "Open Chat" || text === "Read chat"),
-  `Chat actions use plain text while preserving read-only labels: ${JSON.stringify([...new Set(chatTexts)])}`);
-  assert(await window.webContents.executeJavaScript(`(() => {
-    const chat = document.querySelector('[aria-label^="Open Chat for"]');
-    chat.focus();
-    const focused = document.activeElement === chat;
-    document.querySelector('[aria-label="Search sessions"]').focus();
-    return focused;
-  })()`), "plain Open Chat remains focusable without moving focus to the host app");
   const readyLabels = `[...document.querySelectorAll('[aria-label*="Open in"]')]
     .map(element => element.getAttribute('aria-label')).filter(label => label.includes(', Ready,'))`;
   snapshot = {
@@ -285,41 +264,32 @@ async function run() {
 
   const frames = await window.webContents.executeJavaScript(`(() => {
     const primary = [...document.querySelectorAll('[aria-label*="Open in"]')];
-    const chat = [...document.querySelectorAll('[aria-label^="Open Chat for"], [aria-label^="Read chat for"]')];
     const rows = [...document.querySelectorAll('[id^="session-row-"]')].map((row) => {
       const primaryButton = row.querySelector('[aria-label*="Open in"]');
-      const chatButton = row.querySelector('[aria-label^="Open Chat for"], [aria-label^="Read chat for"]');
       const moreButton = row.querySelector('[aria-label^="More actions for"]');
       const primaryRect = primaryButton?.getBoundingClientRect();
-      const chatRect = chatButton?.getBoundingClientRect();
       const moreRect = moreButton?.getBoundingClientRect();
       return {
         primaryWidth: primaryRect ? Math.round(primaryRect.width) : undefined,
         retrySource: Boolean(row.querySelector('[aria-label^="Retry detection for"]')),
-        chatLeft: chatRect ? Math.round(chatRect.left) : undefined,
         moreLeft: moreRect ? Math.round(moreRect.left) : undefined,
-        disjoint: !chatRect || !primaryRect || primaryRect.right <= chatRect.left,
+        disjoint: !moreRect || !primaryRect || primaryRect.right <= moreRect.left,
       };
     });
     return {
       primaryCount: primary.length,
-      chatCount: chat.length,
       primaryWidths: rows.map(({ primaryWidth }) => primaryWidth),
       ownerPrimaryWidths: rows
         .filter(({ primaryWidth, retrySource }) => primaryWidth !== undefined && !retrySource)
         .map(({ primaryWidth }) => primaryWidth),
-      chatLefts: rows.flatMap(({ chatLeft }) => chatLeft === undefined ? [] : [chatLeft]),
       moreLefts: rows.flatMap(({ moreLeft }) => moreLeft === undefined ? [] : [moreLeft]),
       disjoint: rows.every(({ disjoint }) => disjoint),
     };
   })()`);
   assert(frames.primaryCount === baseSessionCount + 1, "all owner-routed rows expose their primary action");
-  assert(frames.chatCount === expectedVisibleChatCount,
-    `only visible Chat-capable rows expose the fixed Chat action (${frames.chatCount} rendered, ${expectedVisibleChatCount} expected)`);
   assert(new Set(frames.ownerPrimaryWidths).size === 1, "ordinary owner rows keep one fixed frame");
-  assert(new Set(frames.chatLefts).size === 1, "Chat actions keep one aligned column");
   assert(frames.moreLefts.length === 0, "rows without secondary actions reserve an empty More slot");
-  assert(frames.disjoint, "owner and Chat actions do not overlap");
+  assert(frames.disjoint, "owner and More actions do not overlap");
   assert(!await window.webContents.executeJavaScript(
     `Boolean(document.querySelector('[aria-hidden="true"][tabindex="0"]'))`,
   ), "the source slot has no hidden focusable duplicate control");
@@ -328,16 +298,14 @@ async function run() {
   ), "unsupported Saved rows do not consume a result slot or leave a hidden action control");
   const retryLayout = await window.webContents.executeJavaScript(`(() => {
     const retry = document.querySelector('[aria-label^="Retry detection for Agent retryable"]');
-    const chat = retry?.closest('[id^="session-row-"]')?.querySelector('[aria-label^="Read chat for"], [aria-label^="Open Chat for"]');
+    const row = retry?.closest('[id^="session-row-"]');
     return {
       retry: retry?.getAttribute('aria-label'),
-      chat: chat?.getAttribute('aria-label'),
-      separated: Boolean(retry && chat)
-        && retry.getBoundingClientRect().right <= chat.getBoundingClientRect().left,
+      inRow: Boolean(row && row.contains(retry)),
     };
   })()`);
-  assert(retryLayout.separated,
-    `Retry detection occupies the source slot before fixed Chat (${JSON.stringify(retryLayout)})`);
+  assert(retryLayout.retry && retryLayout.inRow,
+    `Retry detection occupies the row's source slot (${JSON.stringify(retryLayout)})`);
   assert(await window.webContents.executeJavaScript(`(() => {
     const row = document.querySelector('[aria-label^="Agent session 3,"]')?.closest('[id^="session-row-"]');
     const retry = row?.querySelector('[aria-label^="Retry detection for Agent session 3"]');
@@ -357,35 +325,22 @@ async function run() {
   const savedOwnerRow = await window.webContents.executeJavaScript(
     `document.querySelector('[aria-label^="Saved Pi owner route,"]')?.getAttribute('aria-label')`,
   );
-  const savedOwnerChat = await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label^="Read chat for Saved Pi owner route"]')?.getAttribute('aria-label')`,
-  );
-  const savedChatRow = await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label^="Saved Pi read-only Chat,"]')?.getAttribute('aria-label')`,
+  const savedOwnerlessRow = await window.webContents.executeJavaScript(
+    `document.querySelector('[aria-label^="Saved Pi ownerless,"]')?.getAttribute('aria-label')`,
   );
   assert((savedOwnerRow ?? "").includes("Saved") && (savedOwnerRow ?? "").includes("Open in Ghostty"),
     "Saved catalog rows preserve an exact owner route");
-  assert(savedOwnerChat?.includes("(read-only transcript") === true,
-    "Saved catalog Chat remains explicitly read-only beside an exact owner route");
-  const savedChatButton = await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label^="Read chat for Saved Pi read-only Chat"]')?.getAttribute('aria-label')`,
-  );
-  assert(savedChatButton === undefined && savedChatRow === undefined,
+  assert(savedOwnerlessRow === undefined,
     "ownerless Saved catalog rows without a supported action stay hidden");
   assert(!await window.webContents.executeJavaScript(
     `Boolean(document.querySelector('[aria-label^="Retry detection for Saved Pi"]'))`,
   ), "Saved catalog rows do not expose detection Retry");
 
   const retryRow = `[aria-label^="Agent retryable,"]`;
-  const retryChat = `[aria-label^="Read chat for Agent retryable"]`;
   const retrySourceAction = `[aria-label^="Retry detection for Agent retryable"]`;
   assert(await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(retryRow)})?.getAttribute('aria-label')
     .includes('Retry detection') && Boolean(document.querySelector(${JSON.stringify(retrySourceAction)}))`),
   "unavailable no-route rows expose an explicit source-slot Retry detection action");
-  assert(await window.webContents.executeJavaScript(
-    `document.querySelector(${JSON.stringify(retryChat)})?.getAttribute('aria-label')
-      .includes('(read-only transcript')`,
-  ), "unavailable Chat access is clearly labelled read-only");
   await window.webContents.executeJavaScript(`window.alert = () => {};
     document.querySelector(${JSON.stringify(retrySourceAction)})?.click()`);
   await waitFor(window, `document.querySelector(${JSON.stringify(retryRow)})?.getAttribute('aria-label').includes(', Ready,')`);
@@ -417,15 +372,6 @@ async function run() {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true, bubbles: true }))`);
   await waitFor(window, `window.__focusError === 'Exact session focus is unavailable.'`);
   assert(ownerActions === 0, "keyboard owner activation also stays exact on focus failure");
-
-  await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Open Chat for"], [aria-label^="Read chat for"]')?.click()`);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="Back to Sessions"]'))`);
-  await window.webContents.executeJavaScript(`window.__focusError = null;
-    document.querySelector('[aria-label*="Open in Ghostty"]')?.click()`);
-  await waitFor(window, `window.__focusError === 'Exact session focus is unavailable.'`);
-  assert(ownerActions === 0, "the Chat owner action also stays exact on focus failure");
-  await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Back to Sessions"]')?.click()`);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="Search sessions"]'))`);
 
   await window.webContents.executeJavaScript(`(() => {
     const input = document.querySelector('[aria-label="Search sessions"]');
@@ -478,21 +424,15 @@ async function run() {
   assert(afterHover.cursor === before.cursor, "hover preserves the keyboard cursor");
   assert(afterHover.scrollTop === before.scrollTop, "hover preserves the Sessions viewport");
 
-  const lightSessionsCanvas = await window.webContents.executeJavaScript(
-    `getComputedStyle(document.getElementById('sessions-canvas')).backgroundColor`,
-  );
-  await window.webContents.executeJavaScript(`document.querySelectorAll('[aria-label^="Open Chat for"], [aria-label^="Read chat for"]')[27]?.click()`);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="Back to Sessions"]'))`);
-  const lightChatCanvas = await window.webContents.executeJavaScript(
-    `getComputedStyle(document.getElementById('chat-canvas')).backgroundColor`,
-  );
-  assert(lightChatCanvas === lightSessionsCanvas,
-    `Chat and Sessions share the light canvas (${lightSessionsCanvas} → ${lightChatCanvas})`);
+  await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Settings"]')?.click()`);
+  // This fixture daemon has no native services, so Settings stays on its
+  // loading state; it still covers the retained, hidden Sessions browser.
+  await waitFor(window, `document.body.textContent.includes('Loading settings…')`);
   assert(
     await window.webContents.executeJavaScript(`getComputedStyle(document.querySelector('[aria-label="Search sessions"]')).visibility === 'hidden'`),
-    "Chat hides the retained Sessions browser from accessibility",
+    "Settings hides the retained Sessions browser from accessibility",
   );
-  await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Back to Sessions"]')?.click()`);
+  await window.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await waitFor(window, `Boolean(document.querySelector('[aria-label="Search sessions"]'))`);
 
   const restored = await window.webContents.executeJavaScript(`(() => {
@@ -513,11 +453,6 @@ async function run() {
     `Back preserves the Sessions viewport (${before.scrollTop} → ${restored.scrollTop})`,
   );
 
-  await window.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }))`);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="Back to Sessions"]'))`);
-  await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Back to Sessions"]')?.click()`);
-  await waitFor(window, `getComputedStyle(document.querySelector('[aria-label="Search sessions"]')).visibility === 'visible'`);
-
   const beforeScale = await browserState(window);
   await window.webContents.executeJavaScript(`{
     for (let index = 0; index < 15; index += 1) {
@@ -529,17 +464,12 @@ async function run() {
   const scaled = await window.webContents.executeJavaScript(`(() => {
     const search = document.querySelector('[aria-label="Search sessions"]');
     const row = document.querySelector('[aria-label*="Open in"]');
-    const chat = document.querySelector('[aria-label^="Open Chat for"], [aria-label^="Read chat for"]');
     return {
       cursor: document.querySelector('[aria-selected="true"]')?.getAttribute('aria-label'),
       horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
       query: search?.value,
       searchHeight: search?.getBoundingClientRect().height,
       rowHeight: row?.getBoundingClientRect().height,
-      chatHeight: chat?.getBoundingClientRect().height,
-      chatText: chat?.textContent.trim(),
-      chatRole: chat?.getAttribute('role'),
-      chatTabIndex: chat?.tabIndex,
     };
   })()`);
   assert(scaled.cursor === beforeScale.cursor, "content scaling preserves the keyboard cursor");
@@ -547,31 +477,12 @@ async function run() {
   assert(!scaled.horizontalOverflow, "250% content scaling does not add horizontal scrolling");
   assert(scaled.searchHeight >= 40, "scaled search text is not clipped");
   assert(scaled.rowHeight >= 58, "scaled row text is not clipped");
-  assert(scaled.chatHeight >= 32, "scaled Chat action text is not clipped");
-  assert(scaled.chatText === "Chat", "compact Chat action stays plain text at large scale");
-  assert(scaled.chatRole === "button" && scaled.chatTabIndex >= 0,
-    "plain Chat actions remain keyboard-focusable buttons");
-
   assert(
     await window.webContents.executeJavaScript(`[...document.querySelectorAll('*')].some((item) => getComputedStyle(item).backgroundColor === 'rgb(239, 241, 245)')`),
     "light appearance uses the semantic light canvas",
   );
   nativeTheme.themeSource = "dark";
   await waitFor(window, `[...document.querySelectorAll('*')].some((item) => getComputedStyle(item).backgroundColor === 'rgb(30, 30, 46)')`);
-  const darkSessionsCanvas = await window.webContents.executeJavaScript(
-    `getComputedStyle(document.getElementById('sessions-canvas')).backgroundColor`,
-  );
-  await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label^="Open Chat for"], [aria-label^="Read chat for"]')?.click()`,
-  );
-  await waitFor(window, `Boolean(document.getElementById('chat-canvas'))`);
-  const darkChatCanvas = await window.webContents.executeJavaScript(
-    `getComputedStyle(document.getElementById('chat-canvas')).backgroundColor`,
-  );
-  assert(darkChatCanvas === darkSessionsCanvas,
-    `Chat and Sessions share the dark canvas (${darkSessionsCanvas} → ${darkChatCanvas})`);
-
-  await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Back to Sessions"]')?.click()`);
   await window.webContents.executeJavaScript(`(() => {
     const input = document.querySelector('[aria-label="Search sessions"]');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -588,9 +499,9 @@ async function run() {
       ...sessions[0], id: "unavailable-resume", title: "Agent unavailable resume",
       source: "Claude Code", owner: "Herdr", section: "history", managedBy: undefined,
       presence: { state: "closed", evidence: "authoritative_inventory", observedAt: new Date(now).toISOString() },
-      sessionState: { conversation: "archived", turn: "unknown", route: "unavailable" },
+      sessionState: { conversation: "archived", turn: "unknown" },
       subtitle: "Closed terminal conversation", lifecycleStatus: "closed",
-      canOpenOwner: false, canEnterChat: true, canRemoveHistory: true,
+      canOpenOwner: false, canRemoveHistory: true,
       resumeState: "unavailable",
       resumeReason: "Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.",
     }],
@@ -620,11 +531,10 @@ async function run() {
       owner: "Herdr",
       section: "history",
       presence: { state: "closed", evidence: "authoritative_inventory", observedAt: new Date(now).toISOString() },
-      sessionState: { conversation: "archived", turn: "unknown", route: "unavailable" },
+      sessionState: { conversation: "archived", turn: "unknown" },
       subtitle: "Closed terminal conversation",
       lifecycleStatus: "closed",
       canOpenOwner: false,
-      canEnterChat: true,
       canRemoveHistory: true,
       resumeState: "eligible",
     }],
@@ -643,7 +553,7 @@ async function run() {
   assert(!rejectedResume.row && !rejectedResume.retry,
     `definitive unavailable Resume rejection does not leave a local uncertain row visible (${JSON.stringify(rejectedResume)})`);
 
-  console.log("Sessions accessibility PASS: action labels, disjoint frames, aligned columns, shared canvas, and retained browser state.");
+  console.log("Sessions accessibility PASS: action labels, disjoint frames, aligned columns, and retained browser state.");
   } finally {
     nativeTheme.themeSource = "system";
     window.destroy();

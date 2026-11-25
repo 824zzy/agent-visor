@@ -151,7 +151,6 @@ describe("ClaudeResumeAdapter", () => {
       section: "ready",
       updatedAt: observedAt,
       canOpenOwner: true,
-      canEnterChat: false,
       conversationState: "open",
       controlTarget: {
         kind: "terminal",
@@ -233,7 +232,6 @@ describe("ClaudeResumeAdapter", () => {
       section: "ready" as const,
       updatedAt: now.toISOString(),
       canOpenOwner: true,
-      canEnterChat: true,
       conversationState: "open" as const,
       controlTarget: {
         kind: "terminal" as const,

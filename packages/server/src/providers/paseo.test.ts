@@ -211,7 +211,6 @@ describe("Paseo session pills", () => {
       { title: "Copilot work", owner: "Paseo", phase: "working" },
     ]);
     expect(await provider.resolveForFocus(snapshot.sessions[0]!.id)).toMatchObject({
-      canEnterChat: false,
       controlTarget: { kind: "url", url: "paseo://h/srv_local/agent/28a801ab-3b50-46ca-829c-783c202b79c4" },
     });
   });
@@ -443,7 +442,7 @@ describe("Paseo session pills", () => {
     const source = new SessionRepository([new PaseoProvider({ read: async () => ({
       serverId: "srv_local", providers: { "claude-copilot": "claude" }, agents: [row],
     }) })], { now: () => now });
-    source.setControls(new NativeSessionControls(helper, undefined, undefined, async url => { opened.push(url); }));
+    source.setControls(new NativeSessionControls(helper, async url => { opened.push(url); }));
     const id = (await source.refresh()).sessions[0]!.id;
     expect(await source.focusSession(id)).toBeUndefined();
     expect(opened).toEqual(["paseo://h/srv_local/agent/28a801ab-3b50-46ca-829c-783c202b79c4"]);

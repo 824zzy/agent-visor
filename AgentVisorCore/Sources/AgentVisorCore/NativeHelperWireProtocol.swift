@@ -1329,7 +1329,6 @@ public enum NativeHelperResponse {
 
 public enum NativeHelperPillActivationIntent: String, Encodable, Equatable {
     case standard
-    case chat
     case dismiss
 }
 

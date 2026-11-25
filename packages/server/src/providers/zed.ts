@@ -53,7 +53,6 @@ export class ZedProvider implements ProviderAdapter {
         section: "history",
         updatedAt: iso(touched),
         canOpenOwner: true,
-        canEnterChat: provider !== "auggie",
         sessionClass: "interactive",
         authority: 2,
         ...(applicationTarget ? {

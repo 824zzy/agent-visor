@@ -4,7 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDaemon } from "./daemon-lifetime.js";
 import { runBackground } from "./background-task.js";
-import { stopCodexTurns } from "./codex-turn.js";
 import { startHookSocket, type RunningHookSocket } from "./hook-socket.js";
 import { startAlfredSocket } from "./alfred.js";
 import { activateMenuPill, activateSessionNotification, menuPresentation, nativeActionFor } from "./menu.js";
@@ -25,7 +24,7 @@ import { startServer } from "./server.js";
 import { SessionRepository } from "./sessions.js";
 import { NativeSessionControls } from "./session-controls.js";
 import { readLegacyDefaults, SettingsRepository } from "./settings.js";
-import { chatUsageGlanceFromNative, readCodexUsage } from "./usage.js";
+import { readCodexUsage } from "./usage.js";
 import { readCopilotUsage } from "./copilot-usage.js";
 import { UsageGlances } from "./usage-glances.js";
 import { checkForUpdates } from "./updates.js";
@@ -70,10 +69,9 @@ await runDaemon(async (lifetime) => {
     unsubscribeNotifications?.();
     unsubscribePiRestoration?.();
     unsubscribeSettings?.();
-    stopCodexTurns();
     // A failed or slow close must not prevent closing the helper connection.
     const results = await Promise.allSettled([
-      repository?.close(), alfredSocket?.close(), sessionControls?.close(), hookSocket?.close(),
+      repository?.close(), alfredSocket?.close(), hookSocket?.close(),
       nativeHelper?.close(), running?.close(),
     ]);
     await flushNavigationDiagnostics();
@@ -126,15 +124,6 @@ await runDaemon(async (lifetime) => {
       completionAttentionPath: path.join(dataRoot, "completion-attention.json"),
       retainedHistoryPath: path.join(dataRoot, "retained-history.json"),
       bootSessionUUID: await macBootSessionUUID(),
-      chatUsageGlance: async (session) => {
-        // Claude usage remains absent until a provider-authoritative source is
-        // available. Do not show Codex quota data on another provider's chat.
-        if (session.provider !== "codex" || session.id.startsWith("codex:")
-          || !settings.current().codexUsageGlanceEnabled) {
-          return undefined;
-        }
-        return chatUsageGlanceFromNative(await readCodexUsage());
-      },
     },
   );
 
@@ -244,12 +233,7 @@ await runDaemon(async (lifetime) => {
   const helperAdapter = nativeHelper ?? new UnavailableNativeHelper();
   sessionControls = new NativeSessionControls(
     helperAdapter,
-    path.join(dataRoot, "chat-images"),
-    undefined,
     url => desktopNavigation.open(url),
-    (sessionId, pending, respond, generation) => repository.registerExternalAction(
-      sessionId, pending, respond, generation,
-    ),
   );
   repository.setControls(sessionControls);
   try {

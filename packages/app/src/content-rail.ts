@@ -1,4 +1,4 @@
-// ponytail: If Swift changes the shared Sessions and Chat rail contract, update these values together and retest wide and minimum windows.
+// ponytail: If Swift changes the shared Sessions rail contract, update these values together and retest wide and minimum windows.
 export const CONTENT_RAIL_MAX_WIDTH = 980;
 export const CONTENT_RAIL_INSET = 28;
 

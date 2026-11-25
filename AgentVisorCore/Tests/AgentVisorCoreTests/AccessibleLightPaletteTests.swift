@@ -11,7 +11,6 @@ final class AccessibleLightPaletteTests: XCTestCase {
             AccessibleLightPalette.statusPending,
             AccessibleLightPalette.statusSuccess,
             AccessibleLightPalette.link,
-            AccessibleLightPalette.heading,
         ]
 
         for token in tokens {
@@ -30,8 +29,8 @@ final class AccessibleLightPaletteWiringAuditTests: XCTestCase {
             .appendingPathComponent("AgentVisor/UI/Components/TerminalColors.swift"))
         let status = try String(contentsOf: root
             .appendingPathComponent("AgentVisor/UI/Components/SessionStatusDot.swift"))
-        let detail = try String(contentsOf: root
-            .appendingPathComponent("AgentVisor/UI/Window/SessionWorkspaceDetail.swift"))
+        let browser = try String(contentsOf: root
+            .appendingPathComponent("AgentVisor/UI/Window/MainSplitView.swift"))
 
         for token in [
             "AccessibleLightPalette.secondaryText",
@@ -40,16 +39,15 @@ final class AccessibleLightPaletteWiringAuditTests: XCTestCase {
             "AccessibleLightPalette.statusPending",
             "AccessibleLightPalette.statusSuccess",
             "AccessibleLightPalette.link",
-            "AccessibleLightPalette.heading",
         ] {
             XCTAssertTrue(colors.contains(token), "Missing light semantic token: \(token)")
         }
         XCTAssertTrue(status.contains("AccessibleLightPalette.statusRunning"))
         XCTAssertTrue(status.contains("AccessibleLightPalette.statusPending"))
         XCTAssertTrue(status.contains("AccessibleLightPalette.statusSuccess"))
-        XCTAssertTrue(detail.contains("ChatTheme.headerBg"))
-        XCTAssertTrue(detail.contains("ChatTheme.primary"))
-        XCTAssertTrue(detail.contains("ChatTheme.secondary"))
+        XCTAssertTrue(browser.contains("AppTheme.headerBg"))
+        XCTAssertTrue(browser.contains("AppTheme.primary"))
+        XCTAssertTrue(browser.contains("AppTheme.secondary"))
     }
 
     private func repoRoot(from testFile: URL) -> URL {

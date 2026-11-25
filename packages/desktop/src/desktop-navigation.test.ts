@@ -13,7 +13,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each(["Claude Desktop", "Agent Visor Chat"])("opens the next pill in %s with an earlier navigation warning open", async owner => {
+it("opens the next pill in Claude Desktop with an earlier navigation warning open", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-navigation-"));
   const desktopReady = Promise.withResolvers<void>();
   const spawned = Promise.withResolvers<void>();
@@ -23,14 +23,9 @@ it.each(["Claude Desktop", "Agent Visor Chat"])("opens the next pill in %s with 
   let warning: MessageBoxOptions | undefined;
   let warningVisible = false;
   let appModal = false;
-  let visibleChat: string | undefined;
   const send = vi.fn();
   const openExternal = vi.fn(async () => undefined);
-  const renderNavigation = (channel: string, navigation: { page: string; sessionId?: string }) => {
-    if (channel === "app:navigate" && navigation.page === "chat" && !warningVisible) {
-      visibleChat = navigation.sessionId;
-    }
-  };
+  const renderNavigation = vi.fn();
   const paths = new Map([["appData", root], ["userData", root]]);
   const app = Object.assign(new EventEmitter(), {
     isPackaged: false,
@@ -84,26 +79,19 @@ it.each(["Claude Desktop", "Agent Visor Chat"])("opens the next pill in %s with 
     await spawned.promise;
     child.emit("message", { type: "ready", url: "ws://127.0.0.1:1234/?token=fixture" });
     await desktopReady.promise;
-    const message = owner === "Claude Desktop"
-      ? "The tab opened in Cursor. Click the message field to type."
-      : "Agent Visor couldn’t verify selection of this Claude Code tab in Cursor.";
+    const message = "The tab opened in Cursor. Click the message field to type.";
     child.emit("message", { type: "native_effect", action: "session_focus_failed", message });
     expect(warning?.message).toBe(message);
+    // The focus warning only acknowledges the failure; it offers no in-app route.
+    expect(warning?.buttons).toEqual(["OK"]);
 
-    const sessionId = "agent-visor-chat";
-    const open = owner === "Claude Desktop"
-      ? { type: "native_action", action: "open_session_url", url, requestId }
-      : { type: "native_action", action: "open_chat", sessionId };
+    const open = { type: "native_action", action: "open_session_url", url, requestId };
     if (!appModal) child.emit("message", open);
     await setImmediate();
 
-    if (owner === "Claude Desktop") {
-      expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
-      expect(send.mock.calls.map(([message]) => message)).toEqual([{ type: "session_url_result", ok: true, requestId }]);
-      expect(warningVisible).toBe(true);
-    } else {
-      expect(visibleChat).toBe(sessionId);
-    }
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
+    expect(send.mock.calls.map(([message]) => message)).toEqual([{ type: "session_url_result", ok: true, requestId }]);
+    expect(warningVisible).toBe(true);
   } finally {
     dismissed.resolve({ response: 0 });
     child.removeAllListeners();

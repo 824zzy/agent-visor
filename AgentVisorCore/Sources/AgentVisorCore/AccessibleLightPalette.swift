@@ -20,7 +20,6 @@ public enum AccessibleLightPalette {
     public static let statusPending = SRGBColorComponents(red: 0xA0, green: 0x5A, blue: 0x00)
     public static let statusSuccess = SRGBColorComponents(red: 0x2F, green: 0x7D, blue: 0x20)
     public static let link = SRGBColorComponents(red: 0x18, green: 0x54, blue: 0xC4)
-    public static let heading = SRGBColorComponents(red: 0x4B, green: 0x5F, blue: 0xC8)
 }
 
 public enum SRGBContrast {

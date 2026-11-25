@@ -25,7 +25,6 @@ const discovered = (
   section: turn,
   updatedAt: "2026-10-26T10:00:00.000Z",
   canOpenOwner: true,
-  canEnterChat: true,
   sessionClass: "terminal",
   ambientEligible: true,
   presence,
@@ -82,7 +81,6 @@ describe("SessionRepository presence contract", () => {
       section: "ready",
       updatedAt: now.toISOString(),
       canOpenOwner: true,
-      canEnterChat: true,
       sessionClass: "terminal",
       ambientEligible: true,
       presence: { state: "open", evidence: "frontend", observedAt: now.toISOString() },
@@ -95,7 +93,6 @@ describe("SessionRepository presence contract", () => {
       id: "claude:same-title-unavailable",
       cwd: "/fixture/unavailable",
       canOpenOwner: false,
-      canEnterChat: true,
       ambientEligible: false,
       presence: { state: "unknown", evidence: "unavailable", observedAt: now.toISOString() },
       conversationState: "unknown",
@@ -108,29 +105,27 @@ describe("SessionRepository presence contract", () => {
       title: "closed resume",
       cwd: resumeCwd,
       canOpenOwner: false,
-      canEnterChat: false,
       ambientEligible: false,
       controlTarget: {
         ...route,
         target: { ...route.target, cwd: resumeCwd, pid: 102, tty: "ttys102" },
       },
-      chatPath: transcriptPath,
+      transcriptPath: transcriptPath,
       historyIdentity: { verified: true, host: "Ghostty", resume },
     };
-    const chatOnly: DiscoveredProviderSession = {
+    const transcriptOnly: DiscoveredProviderSession = {
       ...available,
-      id: "claude:chat-only",
-      title: "chat only",
-      cwd: "/fixture/chat",
+      id: "claude:transcript-only",
+      title: "transcript only",
+      cwd: "/fixture/transcript",
       canOpenOwner: false,
-      canEnterChat: true,
       ambientEligible: false,
       controlTarget: {
         ...route,
-        target: { ...route.target, cwd: "/fixture/chat", pid: 103, tty: "ttys103" },
+        target: { ...route.target, cwd: "/fixture/transcript", pid: 103, tty: "ttys103" },
       },
     };
-    let rows: DiscoveredProviderSession[] = [available, unavailable, resumeOnly, chatOnly];
+    let rows: DiscoveredProviderSession[] = [available, unavailable, resumeOnly, transcriptOnly];
     try {
       const repository = new SessionRepository([{
         id: "claude_code",
@@ -142,7 +137,7 @@ describe("SessionRepository presence contract", () => {
         available.id,
       ]);
       expect(initial.sessions.map(({ id }) => id).sort()).toEqual([
-        available.id, chatOnly.id, unavailable.id, resumeOnly.id,
+        available.id, transcriptOnly.id, unavailable.id, resumeOnly.id,
       ].sort());
 
       const withRequest = repository.applyHook({
@@ -174,7 +169,7 @@ describe("SessionRepository presence contract", () => {
         sessions: [expect.objectContaining({ id: resumeOnly.id, resumeState: "eligible" })],
       });
       expect(page.nextCursor).toBeUndefined();
-      expect(page.sessions).not.toContainEqual(expect.objectContaining({ id: chatOnly.id }));
+      expect(page.sessions).not.toContainEqual(expect.objectContaining({ id: transcriptOnly.id }));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -193,7 +188,6 @@ describe("SessionRepository presence contract", () => {
       section: "ready",
       updatedAt: now.toISOString(),
       canOpenOwner: true,
-      canEnterChat: true,
       sessionClass: "terminal",
       ambientEligible: true,
       conversationState: "open",
@@ -268,7 +262,6 @@ describe("SessionRepository presence contract", () => {
           subtitle: "Stable fixture result",
           conversationState: phase === "closed" ? "archived" : phase === "unknown" ? "unknown" : "open",
           canOpenOwner: phase !== "closed",
-          canEnterChat: true,
         },
         {
           ...discovered("unknown-fixture", {
@@ -325,7 +318,6 @@ describe("SessionRepository presence contract", () => {
     }, "ready");
     catalog.subtitle = "Catalog transcript preview";
     catalog.canOpenOwner = false;
-    catalog.canEnterChat = true;
     catalog.ambientEligible = false;
     catalog.conversationState = "unknown";
     const repository = new SessionRepository([{
@@ -363,7 +355,6 @@ describe("SessionRepository presence contract", () => {
       updatedAt,
       subtitle: "Saved transcript preview",
       canOpenOwner: false,
-      canEnterChat: true,
       ambientEligible: false,
       conversationState: presenceState === "closed" ? "archived" : "unknown",
       turnState: "unknown",
@@ -545,7 +536,6 @@ describe("SessionRepository presence contract", () => {
       section: "ready",
       updatedAt: observedAt,
       canOpenOwner: true,
-      canEnterChat: true,
       ambientEligible: true,
       presence: { state: "open", evidence: "frontend", observedAt },
       conversationState: "open",
@@ -599,7 +589,7 @@ describe("SessionRepository presence contract", () => {
         ambientEligible: true,
         canOpenOwner: false,
         presence: { state: "unknown", evidence: "unavailable" },
-        sessionState: { conversation: "unknown", turn: "unknown", route: "unavailable" },
+        sessionState: { conversation: "unknown", turn: "unknown" },
       });
       expect(row?.attentionTier).toBe("ready");
       expect(row?.completionUnseen).not.toBe(true);
@@ -692,7 +682,6 @@ describe("SessionRepository presence contract", () => {
       section: "ready",
       updatedAt: "2026-10-26T10:00:00.000Z",
       canOpenOwner: true,
-      canEnterChat: true,
     };
     const repository = new SessionRepository([{
       id: "pi" as const,

@@ -99,11 +99,6 @@ protocol AgentProvider: Sendable {
     /// false in the protocol extension.
     nonisolated var canSpawnSession: Bool { get }
 
-    /// Whether this provider has a verified transcript adapter suitable for
-    /// the shared Agent Visor Chat surface. Input capability remains a
-    /// separate runtime decision rendered by WindowChatView.
-    nonisolated var canRenderChat: Bool { get }
-
     // MARK: - On-disk locations
 
     /// Per-agent config root (e.g. `~/.claude`, `~/.augment`).
@@ -374,9 +369,6 @@ extension AgentProvider {
     /// Most agents can't be spawned by the app (observe-only). The two
     /// that can — codex, claude-code — override this to true.
     nonisolated var canSpawnSession: Bool { false }
-
-    /// Providers opt in only after their transcript format is verified.
-    nonisolated var canRenderChat: Bool { false }
 
     /// Existing providers predate explicit availability reporting. Their
     /// installation methods already own source-specific detection, so they

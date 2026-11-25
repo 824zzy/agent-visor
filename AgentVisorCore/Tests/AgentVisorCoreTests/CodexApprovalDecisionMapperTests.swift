@@ -108,29 +108,6 @@ final class CodexApprovalDecisionMapperTests: XCTestCase {
         XCTAssertEqual(q2?["answers"] as? [String], ["A", "B"])
     }
 
-    func testCodexUserInputAnswerBuilderKeysByQuestionId() {
-        let questions = [
-            CodexUserInputAnswerBuilder.Question(
-                id: "confirm",
-                optionLabels: ["Yes", "No"]
-            ),
-            CodexUserInputAnswerBuilder.Question(
-                id: "details",
-                optionLabels: [],
-                isOther: true
-            ),
-        ]
-        let answers = [
-            CodexUserInputAnswerBuilder.Answer(singleSelected: 0),
-            CodexUserInputAnswerBuilder.Answer(otherText: "ship it"),
-        ]
-
-        XCTAssertEqual(
-            CodexUserInputAnswerBuilder.build(questions: questions, answers: answers),
-            ["confirm": ["Yes"], "details": ["ship it"]]
-        )
-    }
-
     func testCodexUserInputResultFromCapturedFixtureShape() throws {
         let fixture = #"""
         {"id":"req-1","method":"item/tool/requestUserInput","params":{"threadId":"T1","turnId":"U1","questions":[{"id":"q1","question":"Pick one","isOther":false,"options":[{"label":"Alpha","description":"first"},{"label":"Beta","description":"second"}]},{"id":"q2","question":"Add detail","isOther":true,"options":[]}]}}
