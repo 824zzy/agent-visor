@@ -13,7 +13,7 @@ import type {
 } from "./environment.js";
 import { PiProvider } from "./pi.js";
 import { ZedProvider } from "./zed.js";
-import { applicationTargetForProcess, processInstanceToken } from "./shared.js";
+import { applicationTargetForProcess, ownerForProcess, processInstanceToken } from "./shared.js";
 import { SessionRepository, type DiscoveredProviderSession } from "../sessions.js";
 import { activateMenuPill, activateSessionNotification, menuPresentation } from "../menu.js";
 import { NativeSessionControls } from "../session-controls.js";
@@ -494,6 +494,45 @@ describe("Claude Code extension in Cursor", () => {
     } finally { await repository.close(); }
   });
 
+  it("shows a VS Code Claude conversation as VS Code and opens it through its exact window", async () => {
+    const environment = new FixtureEnvironment();
+    const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const worker = `${home}/.claude/sessions/42.json`;
+    const transcript = `${home}/.claude/projects/-Users-me-Codes-agent-visor/${id}.jsonl`;
+    environment.processRows = [
+      { pid: 42, parentPID: 9, command: `${home}/.vscode/extensions/anthropic.claude-code/resources/native-binary/claude`, arguments: "claude" },
+      { pid: 9, parentPID: 7, command: "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)", arguments: "--type=utility" },
+      { pid: 7, parentPID: 1, command: "/Applications/Visual Studio Code.app/Contents/MacOS/Code", arguments: "Code" },
+    ];
+    environment.starts.set(42, new Date("2026-08-22T07:55:00Z"));
+    environment.directories.set(`${home}/.claude/sessions`, ["42.json"]);
+    environment.files.set(worker, JSON.stringify({
+      sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status: "idle", startedAt: +environment.starts.get(42)!,
+    }));
+    const tail = [{ type: "assistant", timestamp: "2026-08-22T07:59:00Z", message: { stop_reason: "end_turn" } }]
+      .map(record => JSON.stringify(record)).join("\n");
+    environment.headTails.set(transcript, { head: "", tail });
+    environment.stamps.set(transcript, { modifiedAt: now, size: tail.length });
+    environment.stamps.set(worker, { modifiedAt: now, size: 100 });
+
+    const opened = vi.fn(async () => undefined);
+    const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+    repository.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined, undefined,
+      undefined, undefined, undefined, opened));
+    try {
+      await repository.refresh();
+      const pill = menuPresentation(repository.current(), [], +now).pills.find(candidate => candidate.id === id);
+      expect(pill).toMatchObject({ owner: "VS Code", inspector: { runtimeItems: ["Claude Code · VS Code"] } });
+      const dispatched = vi.fn();
+      await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: id }, repository, dispatched);
+      expect(dispatched).not.toHaveBeenCalled();
+      expect(opened).toHaveBeenCalledWith({ pid: 7, bundleIdentifier: "com.microsoft.VSCode", workerPID: 42,
+        processStartToken: processInstanceToken(42, environment.starts.get(42)) }, id);
+    } finally {
+      await repository.close();
+    }
+  });
+
   it("selects the existing Claude tab in its Cursor workspace before clearing attention", async () => {
     const environment = new FixtureEnvironment();
     const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -955,6 +994,18 @@ describe("live provider adapters", () => {
     expect(effects).not.toHaveBeenCalled();
     await repository.refresh();
     expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  it("attributes Claude in VS Code's integrated terminal to VS Code", () => {
+    const processes = [
+      { pid: 42, parentPID: 41, command: "claude", arguments: "claude", tty: "ttys009" },
+      { pid: 41, parentPID: 40, command: "/bin/zsh", arguments: "-zsh", tty: "ttys009" },
+      { pid: 40, parentPID: 7, command: "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+        arguments: "--type=utility" },
+      { pid: 7, parentPID: 1, command: "/Applications/Visual Studio Code.app/Contents/MacOS/Code", arguments: "Code" },
+    ];
+    expect(ownerForProcess(42, processes)).toBe("VS Code");
+    expect(applicationTargetForProcess(42, processes)).toEqual({ pid: 7, bundleIdentifier: "com.microsoft.VSCode" });
   });
 
   it("does not mistake a worker or its arguments for the owning application", () => {

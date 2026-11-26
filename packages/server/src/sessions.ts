@@ -112,6 +112,7 @@ export type SessionControlTarget =
     attached?: NativeHelperTerminalTarget;
     displayed?: import("@agent-visor/protocol").NativeHelperGhosttyTerminalView;
   } }
+  | { kind: "vscode_claude_tab"; target: import("./vscode-claude-tab.js").VSCodeClaudeTabTarget }
   | { kind: "url"; url: string };
 
 export type DiscoveredProviderSession = {
@@ -928,6 +929,7 @@ export class SessionRepository {
       && (session.controlTarget?.kind === "terminal" || session.controlTarget?.kind === "herdr_surface"))
       || (session.provider === "claude_code"
       && (session.controlTarget?.kind === "cursor_claude_tab" || session.controlTarget?.kind === "claude_background"
+        || session.controlTarget?.kind === "vscode_claude_tab"
         || (session.controlTarget?.kind === "url" && session.historyIdentity?.desktop !== undefined)
         || session.controlTarget?.kind === "cmux_surface"
         || session.controlTarget?.kind === "herdr_surface"

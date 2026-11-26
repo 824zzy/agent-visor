@@ -20,6 +20,8 @@ export function ownerForProcess(pid: number, processes: ProcessRecord[]): string
     if (identity.includes("/terminal.app/") || path.basename(process.command) === "Terminal") {
       return "Terminal";
     }
+    if (identity.includes("/visual studio code.app/")
+      || identity.includes("/visual studio code - insiders.app/")) return "VS Code";
     if (identity.includes("/cursor.app/")) return "Cursor";
     if (identity.includes("/zed") && identity.includes(".app/")) return "Zed";
     if (identity.includes("/claude.app/")) return "Claude";
@@ -46,6 +48,10 @@ export function applicationTargetForProcess(
       ? "com.anthropic.claudefordesktop"
       : command.endsWith("/Cursor.app/Contents/MacOS/Cursor")
         ? "com.todesktop.230313mzl4w4u92"
+        : command.endsWith("/Visual Studio Code.app/Contents/MacOS/Code")
+          ? "com.microsoft.VSCode"
+        : command.endsWith("/Visual Studio Code - Insiders.app/Contents/MacOS/Code - Insiders")
+          ? "com.microsoft.VSCodeInsiders"
         : /\/Zed(?: Preview| Nightly| Dev)?\.app\/Contents\/MacOS\/zed$/.test(command)
           ? "dev.zed.Zed"
           : undefined;

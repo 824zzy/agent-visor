@@ -11,6 +11,7 @@ import type { NativeHelperAdapter } from "./native-helper.js";
 import type { DiscoveredProviderSession, SessionControls } from "./sessions.js";
 import { openClaudeBackgroundSession, type ClaudeBackgroundTarget } from "./claude-background.js";
 import { openCursorWorkspace } from "./cursor-workspace.js";
+import { openVSCodeClaudeTab, type VSCodeClaudeTabTarget } from "./vscode-claude-tab.js";
 import { focusCmuxSurface, type CmuxSurfaceTarget } from "./providers/cmux.js";
 import { focusHerdrSurface, prepareHerdrSurface, type HerdrSurfaceTarget } from "./providers/herdr.js";
 import { isVerifiableProcessInstanceToken } from "./providers/shared.js";
@@ -59,6 +60,8 @@ export class NativeSessionControls implements SessionControls {
       = (target, isCurrent) => focusHerdrSurface(target, this.helper, isCurrent),
     private readonly prepareHerdr: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>
       = (target, isCurrent) => prepareHerdrSurface(target, this.helper, isCurrent),
+    private readonly openVSCodeClaude: (target: VSCodeClaudeTabTarget, sessionId: string) => Promise<void>
+      = openVSCodeClaudeTab,
   ) {}
 
   isAvailable(): boolean {
@@ -121,6 +124,7 @@ export class NativeSessionControls implements SessionControls {
           cwd: session.cwd, sessionId: session.id });
         if (serial !== this.focusSerial) return "superseded" as const;
       }
+      else if (control.kind === "vscode_claude_tab") await this.openVSCodeClaude(control.target, session.id);
       else if (control.kind === "codex_thread") await this.helper.openCodexThread(control.target);
       else if (control.kind === "claude_background") {
         const { attached: _attached, displayed, ...target } = control.target;

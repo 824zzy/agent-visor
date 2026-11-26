@@ -33,6 +33,7 @@ import {
   type ClaudeAgentInventoryResult,
   type ClaudeAgentInventoryRow,
 } from "./claude-agent-inventory.js";
+import { isVSCodeBundle } from "../vscode-claude-tab.js";
 import { cursorClaudeTab, restoredCursorClaudeTabs } from "./cursor-claude-tab.js";
 import { ClaudeDesktopSessions } from "./claude-desktop.js";
 import { resolveClaudePresence, type ClaudePresenceReport } from "./claude-presence.js";
@@ -332,9 +333,13 @@ export class ClaudeProvider implements ProviderAdapter {
       }
       const metadataStamp = await this.environment.stamp(metadataPath);
       const summary = await this.transcriptSummary(transcript, transcriptStamp);
+      const applicationTarget = applicationTargetForProcess(process.pid, processes);
+      // Cursor's Claude extension reports the same entrypoint as VS Code's.
+      const vscodeApplication = applicationTarget && isVSCodeBundle(applicationTarget.bundleIdentifier)
+        ? { pid: applicationTarget.pid, bundleIdentifier: applicationTarget.bundleIdentifier } : undefined;
       let owner = process.tty
         ? ownerForProcess(pid, processes)
-        : entrypoint.includes("vscode") ? "Cursor" : "Claude";
+        : entrypoint.includes("vscode") ? vscodeApplication ? "VS Code" : "Cursor" : "Claude";
       const processStartedAt = await this.environment.processStartedAt(pid);
       const processStartToken = processInstanceToken(pid, processStartedAt);
       // A restarted Cursor tab can leave the previous Claude process alive for
@@ -365,7 +370,6 @@ export class ClaudeProvider implements ProviderAdapter {
       if (terminalTarget?.application === "Ghostty" && canonicalSessionId) {
         terminalTarget.claudeSessionId = canonicalSessionId;
       }
-      const applicationTarget = applicationTargetForProcess(process.pid, processes);
       const desktopProfile = !terminalTarget && applicationTarget?.bundleIdentifier === "com.anthropic.claudefordesktop"
         ? entrypoint === "claude-desktop-3p" ? "Claude-3p"
           : entrypoint === "claude-desktop" ? "Claude" : undefined
@@ -413,6 +417,8 @@ export class ClaudeProvider implements ProviderAdapter {
         : !process.tty && entrypoint === "claude-vscode"
           && applicationTarget?.bundleIdentifier === "com.todesktop.230313mzl4w4u92"
           ? { kind: "cursor_claude_tab" as const, pid: applicationTarget.pid, workerPID: pid, processStartToken }
+        : !process.tty && entrypoint === "claude-vscode" && vscodeApplication && processStartToken
+          ? { kind: "vscode_claude_tab" as const, target: { ...vscodeApplication, workerPID: pid, processStartToken } }
         : applicationTarget ? { kind: "application" as const, target: applicationTarget } : undefined;
       const resumeEvidence = kind === "interactive" && terminalTarget?.application === "Ghostty"
         ? await claudeResumeEvidence(
