@@ -782,7 +782,8 @@ export class ClaudeProvider implements ProviderAdapter {
     this.interactiveFocus = new Map(results.flatMap(session => {
       const metadataPath = interactiveMetadata.get(session.id);
       const target = session.controlTarget;
-      return metadataPath && (target?.kind === "cursor_claude_tab" || target?.kind === "herdr_surface"
+      return metadataPath && (target?.kind === "cursor_claude_tab" || target?.kind === "vscode_claude_tab"
+        || target?.kind === "herdr_surface"
         || (target?.kind === "terminal" && target.target.application === "Ghostty"))
         ? [[session.id, { session: structuredClone(session), metadataPath }]] : [];
     }));

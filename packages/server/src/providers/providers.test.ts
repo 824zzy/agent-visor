@@ -516,16 +516,20 @@ describe("Claude Code extension in Cursor", () => {
     environment.stamps.set(worker, { modifiedAt: now, size: 100 });
 
     const opened = vi.fn(async () => undefined);
-    const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+    const provider = new ClaudeProvider(environment);
+    const repository = new SessionRepository([provider], { now: () => now });
     repository.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined, undefined,
       undefined, undefined, undefined, opened));
     try {
       await repository.refresh();
       const pill = menuPresentation(repository.current(), [], +now).pills.find(candidate => candidate.id === id);
       expect(pill).toMatchObject({ owner: "VS Code", inspector: { runtimeItems: ["Claude Code · VS Code"] } });
+      // A click re-reads the prepared route instead of rescanning every Claude process.
+      const rescan = vi.spyOn(provider, "discover");
       const dispatched = vi.fn();
       await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: id }, repository, dispatched);
       expect(dispatched).not.toHaveBeenCalled();
+      expect(rescan).not.toHaveBeenCalled();
       expect(opened).toHaveBeenCalledWith({ pid: 7, bundleIdentifier: "com.microsoft.VSCode", workerPID: 42,
         processStartToken: processInstanceToken(42, environment.starts.get(42)) }, id);
     } finally {
