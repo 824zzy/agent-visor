@@ -25,11 +25,11 @@ const labels: Record<string, string> = {
 };
 
 /** Only session summaries enter Alfred; conversation bodies and runtime credentials stay private. */
-export function alfredResults(snapshot: SessionSnapshot, query: string) {
+export function alfredResults(snapshot: SessionSnapshot, query: string, now = Date.now()) {
   const words = query.trim().split(/\s+/).filter(Boolean);
   // Alfred lists only Open-capable sessions; the shared ranker orders them
   // the same way as the Agent Visor quick switcher.
-  const matches = rankSessionResults(snapshot.sessions.filter(sessionHasUsableOriginalAppOpen), query);
+  const matches = rankSessionResults(snapshot.sessions.filter(sessionHasUsableOriginalAppOpen), query, now);
   const items: AlfredItem[] = matches.slice(0, 100).map((session) => ({
     uid: session.id,
     title: session.title.slice(0, 512),

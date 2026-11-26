@@ -49,11 +49,22 @@ describe("switcher results", () => {
       session("saved", { ...saved, updatedAt: "2026-08-22T09:59:00.000Z" }),
       session("working", open("working")),
       session("needs", { ...open("needs_you"), section: "needs_you", updatedAt: "2026-08-20T00:00:00.000Z" }),
-      session("unseen", { ...open("ready"), section: "ready", attentionTier: "ready", updatedAt: "2026-08-22T08:00:00.000Z" }),
-      session("reviewed", { ...open("ready"), section: "ready", attentionTier: "acknowledged_ready" }),
+      session("unseen", { ...open("ready"), section: "ready", attentionTier: "ready", completionUnseen: true,
+        updatedAt: "2026-08-22T08:00:00.000Z" }),
+      session("reviewed", { ...open("ready"), section: "ready", attentionTier: "acknowledged_ready",
+        updatedAt: "2026-08-22T09:55:00.000Z" }),
+      // An unavailable row keeps its section's place, exactly like its pill.
       session("unavailable", { ...unavailable, updatedAt: "2026-08-22T09:30:00.000Z" }),
     ];
-    expect(ids(switcherResults(rows, ""))).toEqual(["needs", "unseen", "working", "reviewed", "unavailable", "saved"]);
+    expect(ids(switcherResults(rows, "", now))).toEqual(["needs", "unseen", "unavailable", "working", "reviewed", "saved"]);
+  });
+
+  it("orders a reviewed Ready that went inactive with history, like its pill", () => {
+    const rows = [
+      session("stale-ready", { ...open("ready"), section: "ready", attentionTier: "ready", updatedAt: "2026-08-22T02:00:00.000Z" }),
+      session("working", open("working")),
+    ];
+    expect(ids(switcherResults(rows, "", now))).toEqual(["working", "stale-ready"]);
   });
 
   it("shows only rows with Open, explicit Resume or a current request", () => {
@@ -68,9 +79,9 @@ describe("switcher results", () => {
       attention: { kind: "question" as const, evidence: "current" as const, observedAt },
     };
     const rows = [available, hiddenUnroutable, resume, request];
-    expect(ids(switcherResults(rows, ""))).toEqual(["unroutable-question", "same-title-open", "closed-resume"]);
-    expect(ids(switcherResults(rows, "same title"))).toEqual(["same-title-open"]);
-    expect(ids(switcherResults(rows, "needs input"))).toEqual(["unroutable-question"]);
+    expect(ids(switcherResults(rows, "", now))).toEqual(["unroutable-question", "closed-resume", "same-title-open"]);
+    expect(ids(switcherResults(rows, "same title", now))).toEqual(["same-title-open"]);
+    expect(ids(switcherResults(rows, "needs input", now))).toEqual(["unroutable-question"]);
   });
 
   it("keeps an admitted Resume attempt visible while a snapshot reconciles its route", () => {

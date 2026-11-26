@@ -1179,23 +1179,82 @@ export function sessionHasUsableSessionResult(
     || session.attention?.evidence === "current";
 }
 
+const navigatorAttentionOrder = {
+  needs_you: 0,
+  ready: 1,
+  working: 2,
+  acknowledged_ready: 3,
+  history: 4,
+} as const;
+
+/** A session as the navigator surfaces (pills, switcher, Alfred) present it. */
+export type NavigatorSession<T extends SessionSummary = SessionSummary> = T & { inactive?: boolean };
+
 /**
- * Attention tier used to order session results, matching pill priority:
- * 0 Needs you, 1 unopened completion, 2 Working, 3 other Current,
- * 4 Status unavailable, 5 Saved or closed. Lower tiers come first.
+ * Inactivity changes navigator presentation, never source lifecycle or
+ * routing. Unopened completions retain attention regardless of age; a
+ * reviewed Ready that has gone inactive is ordered as history.
  */
-export function sessionResultTier(session: SessionSummary): number {
-  const presence = sessionPresencePresentation(session);
-  if (presence.status === "needs_you") return 0;
-  if (session.attention?.evidence !== "current" && session.completionUnseen === true
-    && ((session.sessionState?.turn ?? session.section) === "ready" || session.attentionTier === "ready")) return 1;
-  if (presence.group === "current") {
-    if (presence.status === "working") return 2;
-    // A live row's unreviewed Ready attention, as the daemon or a legacy
-    // provider section reports it, keeps the pill's Ready priority.
-    return session.completionUnseen !== false && (session.attentionTier ?? session.section) === "ready" ? 1 : 3;
+export function navigatorSession<T extends SessionSummary>(session: T, now: number): NavigatorSession<T> {
+  // A restored editor is a navigation shortcut. Keep prior worker attention
+  // in the repository until a verified open acknowledges it.
+  if (session.restoredCursorTab) {
+    return { ...session, section: "history", attentionTier: "history", completionUnseen: false };
   }
-  return presence.group === "unavailable" ? 4 : 5;
+  const lifecycle = sessionLifecyclePresentation(session);
+  const currentAttention = session.attention?.evidence === "current"
+    && lifecycle.status !== "closed";
+  const retainedReady = session.presence?.state === "closed"
+    && session.sessionState?.turn === "ready";
+  if (currentAttention && session.attentionTier !== "needs_you") {
+    return { ...session, attentionTier: "needs_you" };
+  }
+  if (sessionHasUnopenedCompletion(session)) return { ...session, attentionTier: "ready" };
+  if (session.completionUnseen || (lifecycle.status !== "ready" && !retainedReady)) return session;
+  if (!sessionIsInactive(session, now)) return session;
+  return { ...session, attentionTier: "history", inactive: true };
+}
+
+/** An explicit completion the user has not opened yet, outside a current request. */
+export function sessionHasUnopenedCompletion(session: SessionSummary): boolean {
+  return session.completionUnseen === true
+    && (session.sessionState?.turn ?? session.section) === "ready"
+    && session.attention?.evidence !== "current";
+}
+
+/**
+ * The one navigator order, shared by menu-bar pills, the quick switcher
+ * and Alfred: attention tier (Needs you, unopened Ready, Working, reviewed
+ * Ready, history), then live Ready before other history, then newest
+ * activity, then ID. Both arguments come from navigatorSession.
+ */
+export function compareNavigatorSessions(left: NavigatorSession, right: NavigatorSession): number {
+  // Reviewed Saved rows remain recent shortcuts. Explicit unopened
+  // completions retain their shared attention priority without changing
+  // Saved presence into a live-runtime claim.
+  const leftTier = isSavedNavigatorSession(left) ? "history" : left.attentionTier ?? left.section;
+  const rightTier = isSavedNavigatorSession(right) ? "history" : right.attentionTier ?? right.section;
+  return navigatorAttentionOrder[leftTier] - navigatorAttentionOrder[rightTier]
+    || historyLifecycleOrder(left, leftTier) - historyLifecycleOrder(right, rightTier)
+    || right.updatedAt.localeCompare(left.updatedAt)
+    || left.id.localeCompare(right.id);
+}
+
+function historyLifecycleOrder(
+  session: NavigatorSession,
+  attentionTier: keyof typeof navigatorAttentionOrder,
+): number {
+  if (attentionTier !== "history") return 0;
+  if (isSavedNavigatorSession(session)) return session.completionUnseen === true ? 0 : 1;
+  return sessionLifecyclePresentation(session).tone === "ready" && !session.inactive ? 0 : 1;
+}
+
+function isSavedNavigatorSession(session: NavigatorSession): boolean {
+  if (sessionHasUnopenedCompletion(session)) return false;
+  const presence = sessionPresencePresentation(session);
+  if (presence.group !== "history") return false;
+  const status = sessionLifecyclePresentation(session).status;
+  return status === "saved" || status === "closed" || status === "historical";
 }
 
 /**
@@ -1203,32 +1262,29 @@ export function sessionResultTier(session: SessionSummary): number {
  * their own eligibility first (Open-only launchers, or every usable
  * Sessions result); this never grants a session visibility.
  *
- * An empty query keeps every session, ordered by attention tier, then
- * newest activity, then ID. Otherwise each whitespace-separated word must
- * match the title, project, source, owner, folder or source profile. An
- * exact ID comes first; then results whose every word starts a title word,
- * then whose every word appears in the title, then metadata matches; ties
- * use attention tier, newest activity and ID.
+ * An empty query keeps every session in navigator order (the pills' order).
+ * Otherwise each whitespace-separated word must match the title, project,
+ * source, owner, folder or source profile. An exact ID comes first; then
+ * results whose every word starts a title word, then whose every word
+ * appears in the title, then metadata matches; ties use navigator order.
  */
 export function rankSessionResults<T extends SessionSummary>(
   sessions: readonly T[],
   query: string,
+  now: number = Date.now(),
 ): T[] {
   const needle = query.trim().toLocaleLowerCase();
   const words = needle.split(/\s+/).filter(Boolean);
-  const projected = sessionPresenceProjection(sessions).sessions;
+  const projected = sessionPresenceProjection([...sessions]).sessions;
   return sessions
     .map((session, index) => ({
       session,
       relevance: words.length ? sessionQueryRelevance(session, needle, words) : 0,
-      tier: sessionResultTier(projected[index] ?? session),
-      activity: activityTime(session.updatedAt),
+      navigator: navigatorSession(projected[index] ?? session, now),
     }))
     .filter((result): result is typeof result & { relevance: number } => result.relevance !== undefined)
     .sort((left, right) => left.relevance - right.relevance
-      || left.tier - right.tier
-      || right.activity - left.activity
-      || left.session.id.localeCompare(right.session.id))
+      || compareNavigatorSessions(left.navigator, right.navigator))
     .map(({ session }) => session);
 }
 

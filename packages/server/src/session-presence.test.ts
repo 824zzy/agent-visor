@@ -12,8 +12,10 @@ import { SessionRepository, type DiscoveredProviderSession } from "./sessions.js
 import { sessionPresentation } from "../../app/src/session-presentation.js";
 import { switcherResults } from "../../app/src/switcher-model.js";
 
+// Judge inactivity at the fixtures' own observation time, as the switcher does live.
+const fixtureNow = new Date("2026-10-26T10:05:00.000Z");
 const switcherSections = (sessions: import("@agent-visor/protocol").SessionSummary[]) => [
-  ...new Set(switcherResults(sessions, "").map((session) => sessionPresentation(session).section)),
+  ...new Set(switcherResults(sessions, "", fixtureNow).map((session) => sessionPresentation(session, fixtureNow).section)),
 ];
 
 const discovered = (

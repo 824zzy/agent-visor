@@ -16,9 +16,11 @@ export const SWITCHER_VISIBLE_ROWS = 9;
  * Every usable Sessions result (Open, explicit Resume or a current request),
  * including Saved history, in the shared ranking order.
  */
-export function switcherResults(sessions: readonly SessionSummary[], query: string): SessionSummary[] {
+export function switcherResults(
+  sessions: readonly SessionSummary[], query: string, now: Date = new Date(),
+): SessionSummary[] {
   const { sessions: projected } = sessionPresenceProjection(sessions);
-  return rankSessionResults(projected.filter(sessionHasUsableSessionResult), query);
+  return rankSessionResults(projected.filter(sessionHasUsableSessionResult), query, now.valueOf());
 }
 
 export type SwitcherRow = {

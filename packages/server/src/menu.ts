@@ -1,29 +1,24 @@
 import os from "node:os";
 import {
+  compareNavigatorSessions,
+  navigatorSession,
+  sessionHasUnopenedCompletion,
   sessionLifecyclePresentation,
-  sessionIsInactive,
   sessionPresenceProjection,
   sessionPresencePresentation,
   sessionSavedSubtitle,
   sessionHasUsableOriginalAppOpen,
   type NativeHelperUsageGlance,
+  type NavigatorSession,
   type SessionSnapshot,
 } from "@agent-visor/protocol";
 import type { NativeHelperEvent } from "./native-helper.js";
 import type { SessionSnapshotSource } from "./sessions.js";
 import { navigationStep } from "./navigation-diagnostics.js";
 
-const attentionOrder = {
-  needs_you: 0,
-  ready: 1,
-  working: 2,
-  acknowledged_ready: 3,
-  history: 4,
-} as const;
-
 const unavailablePresenceNotice = "Status unavailable: Agent Visor could not verify whether this conversation is open.";
 
-type MenuSession = SessionSnapshot["sessions"][number] & { inactive?: boolean };
+type MenuSession = NavigatorSession;
 
 /** Native clicks must report a rejected focus instead of silently dropping it. */
 export async function activateMenuPill(
@@ -96,25 +91,11 @@ export function menuPresentation(
   const cutoff = now - 7 * 24 * 60 * 60 * 1_000;
   const { sessions: presentedSessions } = sessionPresenceProjection(snapshot.sessions);
   const ordered = presentedSessions
-    .map((session) => menuSession(session, now))
-    .filter((session) => session.restoredCursorTab || Date.parse(session.updatedAt) >= cutoff || hasUnopenedCompletion(session))
+    .map((session) => navigatorSession(session, now))
+    .filter((session) => session.restoredCursorTab || Date.parse(session.updatedAt) >= cutoff
+      || sessionHasUnopenedCompletion(session))
     .filter(sessionHasUsableOriginalAppOpen)
-    .sort((left, right) => {
-      // Reviewed Saved rows remain recent shortcuts. Explicit unopened
-      // completions retain their shared attention priority without changing
-      // Saved presence into a live-runtime claim.
-      const leftTier = isSavedNavigatorSession(left)
-        ? "history" : left.attentionTier ?? left.section;
-      const rightTier = isSavedNavigatorSession(right)
-        ? "history" : right.attentionTier ?? right.section;
-      const attentionDifference = attentionOrder[leftTier] - attentionOrder[rightTier];
-      if (attentionDifference !== 0) return attentionDifference;
-      const lifecycleDifference = historyLifecycleOrder(left, leftTier)
-        - historyLifecycleOrder(right, rightTier);
-      if (lifecycleDifference !== 0) return lifecycleDifference;
-      return right.updatedAt.localeCompare(left.updatedAt)
-        || left.id.localeCompare(right.id);
-    });
+    .sort(compareNavigatorSessions);
   const navigatorPills = ordered.slice(0, 512).map(presentationPill);
   const pills = ordered
     // Automation and app-managed conversations stay in the navigator, while
@@ -129,62 +110,6 @@ export function menuPresentation(
   return { pills, navigatorPills, usageGlances };
 }
 
-/**
- * Inactivity changes native presentation, never source lifecycle or routing.
- * Unopened completions retain attention regardless of age.
- */
-function menuSession(
-  session: SessionSnapshot["sessions"][number],
-  now: number,
-): MenuSession {
-  // A restored editor is a navigation shortcut. Keep prior worker attention
-  // in the repository until a verified open acknowledges it.
-  if (session.restoredCursorTab) {
-    return { ...session, section: "history", attentionTier: "history", completionUnseen: false };
-  }
-  const lifecycle = sessionLifecyclePresentation(session);
-  const currentAttention = session.attention?.evidence === "current"
-    && lifecycle.status !== "closed";
-  const retainedReady = session.presence?.state === "closed"
-    && session.sessionState?.turn === "ready";
-  if (currentAttention && session.attentionTier !== "needs_you") {
-    return { ...session, attentionTier: "needs_you" };
-  }
-  if (hasUnopenedCompletion(session)) return { ...session, attentionTier: "ready" };
-  if (session.completionUnseen || (lifecycle.status !== "ready" && !retainedReady)) return session;
-  if (!sessionIsInactive(session, now)) return session;
-  return {
-    ...session,
-    attentionTier: "history",
-    inactive: true,
-  };
-}
-
-function historyLifecycleOrder(
-  session: MenuSession,
-  attentionTier: keyof typeof attentionOrder,
-): number {
-  if (attentionTier !== "history") return 0;
-  if (isSavedNavigatorSession(session)) {
-    return session.completionUnseen === true ? 0 : 1;
-  }
-  return sessionLifecyclePresentation(session).tone === "ready" && !session.inactive ? 0 : 1;
-}
-
-function isSavedNavigatorSession(session: MenuSession): boolean {
-  if (hasUnopenedCompletion(session)) return false;
-  const presence = sessionPresencePresentation(session);
-  if (presence.group !== "history") return false;
-  const status = sessionLifecyclePresentation(session).status;
-  return status === "saved" || status === "closed" || status === "historical";
-}
-
-function hasUnopenedCompletion(session: MenuSession): boolean {
-  return session.completionUnseen === true
-    && (session.sessionState?.turn ?? session.section) === "ready"
-    && session.attention?.evidence !== "current";
-}
-
 function isAmbientSession(session: SessionSnapshot["sessions"][number]): boolean {
   if (session.codexAttachedParentId) return false;
   if ((session.restoredCursorTab || session.retainedShortcut === true) && session.ambientEligible === true
@@ -192,7 +117,7 @@ function isAmbientSession(session: SessionSnapshot["sessions"][number]): boolean
     && session.sessionState?.conversation !== "archived") return true;
   // An existing safe Open route can carry completion attention without
   // claiming that a Saved/unloaded conversation has a live runtime.
-  if (hasUnopenedCompletion(session) && session.sessionClass !== "automation" && !session.managedBy
+  if (sessionHasUnopenedCompletion(session) && session.sessionClass !== "automation" && !session.managedBy
     // A parked terminal/background worker may offer an attach action, not
     // an existing displayed surface. Preserve that explicit ambient exclusion.
     && (session.sessionClass !== "terminal" || session.ambientEligible !== false)

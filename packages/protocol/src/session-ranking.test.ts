@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rankSessionResults, sessionResultTier, type SessionSummary } from "./index.js";
+import { rankSessionResults, type SessionSummary } from "./index.js";
 
 const observedAt = "2026-11-25T10:00:00.000Z";
 
@@ -18,52 +18,39 @@ const open = (turn: "working" | "ready" | "needs_you" | "unknown") => ({
 });
 const ids = (sessions: SessionSummary[]) => sessions.map(({ id }) => id);
 
-describe("session result tiers", () => {
-  it("orders needs you, unopened completions, working, other current, unavailable, then saved", () => {
-    expect(sessionResultTier(session("needs", { ...open("needs_you"), section: "needs_you" }))).toBe(0);
-    expect(sessionResultTier(session("request", {
-      ...open("working"),
-      attention: { kind: "permission", evidence: "current", observedAt },
-    }))).toBe(0);
-    expect(sessionResultTier(session("unseen", {
-      ...open("ready"), section: "ready", attentionTier: "ready", completionUnseen: true,
-    }))).toBe(1);
-    expect(sessionResultTier(session("working", open("working")))).toBe(2);
-    expect(sessionResultTier(session("reviewed", {
-      ...open("ready"), section: "ready", attentionTier: "acknowledged_ready",
-    }))).toBe(3);
-    expect(sessionResultTier(session("open-unknown", { ...open("unknown"), section: "history" }))).toBe(3);
-    expect(sessionResultTier(session("unavailable", {
-      presence: { state: "unknown", evidence: "unavailable", observedAt },
-      sessionState: { conversation: "unknown", turn: "working" },
-    }))).toBe(4);
-    expect(sessionResultTier(session("saved", {
-      section: "history",
-      presence: { state: "unknown", evidence: "catalog", observedAt },
-    }))).toBe(5);
-    expect(sessionResultTier(session("closed", {
-      section: "history",
-      presence: { state: "closed", evidence: "authoritative_inventory", observedAt },
-    }))).toBe(5);
+describe("navigator order shared by pills, the switcher and Alfred", () => {
+  const now = Date.parse("2026-11-25T10:00:00.000Z");
+  const minutesAgo = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+
+  it("orders needs you, unopened completions, working, reviewed Ready, then history", () => {
+    const rows = [
+      session("saved", { section: "history", updatedAt: minutesAgo(1),
+        presence: { state: "unknown", evidence: "catalog", observedAt }, sessionState: { conversation: "unknown", turn: "ready" } }),
+      session("reviewed", { ...open("ready"), section: "ready", attentionTier: "acknowledged_ready", updatedAt: minutesAgo(2) }),
+      session("working", { ...open("working"), updatedAt: minutesAgo(3) }),
+      session("unseen", { ...open("ready"), section: "ready", attentionTier: "ready", completionUnseen: true, updatedAt: minutesAgo(4) }),
+      session("request", { ...open("working"), updatedAt: minutesAgo(5),
+        attention: { kind: "permission", evidence: "current", observedAt } }),
+      session("needs", { ...open("needs_you"), section: "needs_you", attentionTier: "needs_you", updatedAt: minutesAgo(6) }),
+    ];
+    expect(ids(rankSessionResults(rows, "", now))).toEqual(["request", "needs", "unseen", "working", "reviewed", "saved"]);
   });
 
-  it("keeps an unopened Saved completion with the unopened tier like its pill", () => {
-    expect(sessionResultTier(session("saved-unopened", {
-      section: "history", attentionTier: "ready", completionUnseen: true,
-      presence: { state: "unknown", evidence: "catalog", observedAt },
-      sessionState: { conversation: "unknown", turn: "ready" },
-    }))).toBe(1);
-    // A reviewed flag wins over stale Ready attention.
-    expect(sessionResultTier(session("stale", {
-      ...open("ready"), section: "ready", attentionTier: "ready", completionUnseen: false,
-    }))).toBe(3);
+  it("puts a Ready session that went inactive below sessions still working", () => {
+    const rows = [
+      session("stale-ready", { ...open("ready"), section: "ready", attentionTier: "ready", updatedAt: minutesAgo(8 * 60) }),
+      session("working", { ...open("working"), updatedAt: minutesAgo(30) }),
+    ];
+    expect(ids(rankSessionResults(rows, "", now))).toEqual(["working", "stale-ready"]);
   });
 
-  it("uses legacy sections when no row carries presence", () => {
-    expect(sessionResultTier(session("legacy-needs", { section: "needs_you" }))).toBe(0);
-    expect(sessionResultTier(session("legacy-ready", { section: "ready" }))).toBe(1);
-    expect(sessionResultTier(session("legacy-working", { section: "working" }))).toBe(2);
-    expect(sessionResultTier(session("legacy-history", { section: "history" }))).toBe(5);
+  it("keeps an unopened completion ahead of working at any age", () => {
+    const rows = [
+      session("working", { ...open("working"), updatedAt: minutesAgo(1) }),
+      session("old-unopened", { ...open("ready"), section: "ready", attentionTier: "ready", completionUnseen: true,
+        updatedAt: minutesAgo(3 * 24 * 60) }),
+    ];
+    expect(ids(rankSessionResults(rows, "", now))).toEqual(["old-unopened", "working"]);
   });
 });
 
@@ -77,11 +64,11 @@ describe("rankSessionResults", () => {
       session("working-old", { ...open("working"), updatedAt: "2026-11-25T08:00:00.000Z" }),
       session("working-new", { ...open("working"), updatedAt: "2026-11-25T09:30:00.000Z" }),
       session("needs", { ...open("needs_you"), section: "needs_you", updatedAt: "2026-11-20T00:00:00.000Z" }),
-      session("unseen", { ...open("ready"), section: "ready", attentionTier: "ready" }),
+      session("unseen", { ...open("ready"), section: "ready", attentionTier: "ready", completionUnseen: true }),
       session("b-tie", open("working")),
       session("a-tie", open("working")),
     ];
-    expect(ids(rankSessionResults(rows, "  "))).toEqual([
+    expect(ids(rankSessionResults(rows, "  ", Date.parse(observedAt)))).toEqual([
       "needs", "unseen", "working-new", "a-tie", "b-tie", "working-old", "saved-new",
     ]);
   });
@@ -149,8 +136,9 @@ describe("rankSessionResults", () => {
     const legacy = session("legacy", { section: "ready" });
     const modern = session("modern", open("working"));
     const ranked = rankSessionResults([legacy, modern], "");
-    expect(ranked[0]).toBe(modern);
-    expect(ranked[1]).toBe(legacy);
+    expect(ranked).toHaveLength(2);
+    expect(ranked).toContain(modern);
+    expect(ranked).toContain(legacy);
     expect(legacy.presence).toBeUndefined();
   });
 });

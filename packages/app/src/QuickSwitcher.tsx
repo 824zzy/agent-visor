@@ -67,10 +67,10 @@ export function QuickSwitcher({ nativeServices, palette }: { nativeServices: Nat
     () => withResumeAttemptStates(mergeSessionHistory(liveSessions, history.page), resumeStates),
     [history.page, liveSessions, resumeStates],
   );
-  const results = useMemo(() => switcherResults(sessions, query), [query, sessions]);
+  const [now, setNow] = useState(() => new Date());
+  const results = useMemo(() => switcherResults(sessions, query, now), [now, query, sessions]);
   const visibleIds = useMemo(() => results.map(({ id }) => id), [results]);
   const visibleKey = visibleIds.join("\0");
-  const [now, setNow] = useState(() => new Date());
   const [cursorId, setCursorId] = useState<string>();
   const [menu, setMenu] = useState<Menu>();
   const [notices, setNotices] = useState<string[]>([]);
