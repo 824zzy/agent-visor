@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
   type AppSettings,
   type AppSettingsPatch,
   type NativeServicesState,
 } from "@agent-visor/protocol";
-import { browserCommand } from "./browser-shortcuts";
 import { pillScreenChoices } from "./pill-screen-choice";
 import type { Palette } from "./theme";
 
@@ -55,7 +54,6 @@ const categoryLabels: Record<SettingsCategory, string> = {
 export function Settings({
   state,
   error,
-  onBack,
   update,
   act,
   setAgentConnection,
@@ -63,7 +61,6 @@ export function Settings({
 }: {
   state?: NativeServicesState;
   error?: string;
-  onBack(): void;
   update(patch: AppSettingsPatch): void;
   palette: Palette;
   act(action: "request_accessibility" | "open_accessibility_settings"
@@ -72,16 +69,6 @@ export function Settings({
 }) {
   const styles = useMemo(() => createStyles(palette), [palette]);
   const [category, setCategory] = useState<SettingsCategory>("general");
-  useEffect(() => {
-    const keyDown = (event: KeyboardEvent) => {
-      if (browserCommand(event)?.type === "back" || event.key === "Escape") {
-        event.preventDefault();
-        onBack();
-      }
-    };
-    window.addEventListener("keydown", keyDown);
-    return () => window.removeEventListener("keydown", keyDown);
-  }, [onBack]);
   if (!state) return <View style={styles.page}><Text style={styles.muted}>{error ?? "Loading settings…"}</Text></View>;
   const settings = state.settings;
   const pillScreen = pillScreenChoices(settings.pillScreen, state.pillScreens);
@@ -96,9 +83,6 @@ export function Settings({
     <View style={styles.page}>
       <View style={styles.body}>
         <View style={styles.sidebar}>
-          <Pressable accessibilityLabel="Back to Sessions" accessibilityRole="button" onPress={onBack} style={styles.back}>
-            <Text style={styles.backText}>← Back to app</Text>
-          </Pressable>
           {categories.map((item) => (
             <Pressable
               accessibilityRole="button"
@@ -366,14 +350,13 @@ function StepRow({ label, value, onDecrease, onIncrease, styles }: { label: stri
 function createStyles(palette: Palette) {
   return {
     page: { backgroundColor: palette.background, flex: 1 },
-    back: { marginBottom: 4, paddingHorizontal: 4, paddingVertical: 10 }, backText: { color: palette.accent, fontSize: 13, fontWeight: "600" as const },
     body: { flex: 1, flexDirection: "row" as const },
-    sidebar: { borderRightColor: palette.border, borderRightWidth: 1, gap: 2, padding: 8, paddingTop: 32, width: 220 },
+    sidebar: { borderRightColor: palette.border, borderRightWidth: 1, gap: 2, padding: 8, paddingTop: 14, width: 168 },
     category: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
     categorySelected: { backgroundColor: palette.accentWash, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
     categoryText: { color: palette.muted, fontSize: 13, fontWeight: "600" as const },
     categoryTextSelected: { color: palette.accent, fontSize: 13, fontWeight: "700" as const },
-    content: { alignSelf: "center" as const, maxWidth: 720, paddingHorizontal: 32, paddingVertical: 24, width: "100%" as const },
+    content: { alignSelf: "center" as const, maxWidth: 720, paddingHorizontal: 24, paddingVertical: 20, width: "100%" as const },
     section: { gap: 8, marginBottom: 24 }, sectionTitle: { color: palette.foreground, fontSize: 22, fontWeight: "700" as const }, sectionSubtitle: { color: palette.muted, fontSize: 12, marginBottom: 8 },
     card: { backgroundColor: palette.settingsCard, borderColor: palette.border, borderRadius: 12, borderWidth: 1, overflow: "hidden" as const },
     row: { alignItems: "center" as const, borderBottomColor: palette.border, borderBottomWidth: 1, flexDirection: "row" as const, gap: 16, justifyContent: "space-between" as const, minHeight: 58, paddingHorizontal: 16, paddingVertical: 10 },

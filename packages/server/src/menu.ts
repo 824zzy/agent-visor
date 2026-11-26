@@ -76,8 +76,8 @@ export function nativeActionFor(event: NativeHelperEvent, snapshot: SessionSnaps
   const session = snapshot.sessions.find((candidate) => candidate.id === event.sessionId);
   if (!session) return undefined;
   if (event.intent === "dismiss") return undefined;
-  // A genuinely unavailable row without an exact owner route must stay on the
-  // safe Sessions surface, where the user can explicitly retry detection.
+  // A genuinely unavailable row without an exact owner route opens the quick
+  // switcher, which explains the unavailable status instead of guessing a route.
   if (session.presence?.state === "unknown"
     && sessionPresencePresentation(session).group === "unavailable"
     && !session.canOpenOwner) {

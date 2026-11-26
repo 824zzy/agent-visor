@@ -3,6 +3,11 @@ import os from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
+import {
+  rankSessionResults,
+  sessionHasUsableSessionResult,
+  sessionPresenceProjection,
+} from "../../protocol/dist/index.js";
 import { startServer } from "../../server/dist/server.js";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
@@ -10,6 +15,7 @@ const profileRoot = mkdtempSync(path.join(os.tmpdir(), "agent-visor-sessions-pro
 app.setPath("userData", profileRoot);
 const token = "sessions-accessibility-test-token-00000000000000000000";
 const now = Date.now();
+const observedAt = new Date(now).toISOString();
 const baseSessionCount = 159;
 const sessions = [
   ...Array.from({ length: baseSessionCount }, (_, index) => ({
@@ -24,10 +30,10 @@ const sessions = [
     cwd: "/tmp/agent-visor",
     section: ["needs_you", "ready", "working", "history"][index % 4],
     presence: index === 3
-      ? { state: "unknown", evidence: "unavailable", observedAt: new Date(now).toISOString() }
+      ? { state: "unknown", evidence: "unavailable", observedAt }
       : index % 4 === 3
-        ? { state: "closed", evidence: "authoritative_inventory", observedAt: new Date(now).toISOString() }
-        : { state: "open", evidence: index % 4 === 2 ? "runtime" : "frontend", observedAt: new Date(now).toISOString() },
+        ? { state: "closed", evidence: "authoritative_inventory", observedAt }
+        : { state: "open", evidence: index % 4 === 2 ? "runtime" : "frontend", observedAt },
     sessionState: {
       conversation: "open",
       turn: index === 3 || index === 158 ? "unknown" : index % 4 === 0 ? "needs_you" : index % 4 === 1 ? "ready" : "working",
@@ -37,65 +43,33 @@ const sessions = [
     canOpenOwner: true,
   })),
   {
-    id: "saved-pi-owner",
-    title: "Saved Pi owner route",
-    subtitle: "Transcript preview from Pi",
-    source: "Pi",
-    project: "agent-visor",
-    owner: "Ghostty",
-    cwd: "/tmp/agent-visor",
-    section: "history",
-    presence: { state: "unknown", evidence: "catalog", observedAt: new Date(now).toISOString() },
+    id: "saved-pi-owner", title: "Saved Pi owner route", subtitle: "Transcript preview from Pi",
+    source: "Pi", project: "agent-visor", owner: "Ghostty", cwd: "/tmp/agent-visor", section: "history",
+    presence: { state: "unknown", evidence: "catalog", observedAt },
     sessionState: { conversation: "unknown", turn: "ready" },
-    updatedAt: new Date(now - 2 * 60_000).toISOString(),
-    canOpenOwner: true,
-    ambientEligible: false,
+    updatedAt: new Date(now - 2 * 60_000).toISOString(), canOpenOwner: true, ambientEligible: false,
   },
   {
-    id: "saved-pi-ownerless",
-    title: "Saved Pi ownerless",
-    subtitle: "Saved transcript from Pi",
-    source: "Pi",
-    project: "agent-visor",
-    owner: "Pi",
-    cwd: "/tmp/agent-visor",
-    section: "history",
-    presence: { state: "unknown", evidence: "catalog", observedAt: new Date(now).toISOString() },
+    id: "saved-pi-ownerless", title: "Saved Pi ownerless", subtitle: "Saved transcript from Pi",
+    source: "Pi", project: "agent-visor", owner: "Pi", cwd: "/tmp/agent-visor", section: "history",
+    presence: { state: "unknown", evidence: "catalog", observedAt },
     sessionState: { conversation: "unknown", turn: "unknown" },
-    updatedAt: new Date(now - 3 * 60_000).toISOString(),
-    canOpenOwner: false,
-    ambientEligible: false,
+    updatedAt: new Date(now - 3 * 60_000).toISOString(), canOpenOwner: false, ambientEligible: false,
   },
   {
-    id: "saved-pi-no-action",
-    title: "Saved Pi no action",
-    subtitle: "Saved transcript without a supported action",
-    source: "Pi",
-    project: "agent-visor",
-    owner: "Pi",
-    cwd: "/tmp/agent-visor",
-    section: "history",
-    presence: { state: "unknown", evidence: "catalog", observedAt: new Date(now).toISOString() },
+    id: "saved-pi-no-action", title: "Saved Pi no action", subtitle: "Saved transcript without a supported action",
+    source: "Pi", project: "agent-visor", owner: "Pi", cwd: "/tmp/agent-visor", section: "history",
+    presence: { state: "unknown", evidence: "catalog", observedAt },
     sessionState: { conversation: "unknown", turn: "unknown" },
-    updatedAt: new Date(now - 4 * 60_000).toISOString(),
-    canOpenOwner: false,
-    ambientEligible: false,
+    updatedAt: new Date(now - 4 * 60_000).toISOString(), canOpenOwner: false, ambientEligible: false,
   },
   {
-    id: "unavailable-retry",
-    title: "Agent retryable",
-    subtitle: "Detection could not be verified",
-    source: "Claude Code",
-    project: "agent-visor",
-    owner: "Ghostty",
-    cwd: "/tmp/agent-visor",
-    section: "history",
-    presence: { state: "unknown", evidence: "unavailable", observedAt: new Date(now).toISOString() },
+    id: "unavailable-resume-only", title: "Agent unverified", subtitle: "Detection could not be verified",
+    source: "Claude Code", project: "agent-visor", owner: "Ghostty", cwd: "/tmp/agent-visor", section: "history",
+    presence: { state: "unknown", evidence: "unavailable", observedAt },
     sessionState: { conversation: "unknown", turn: "ready" },
     resumeState: "uncertain",
-    updatedAt: new Date(now - 31 * 60_000).toISOString(),
-    canOpenOwner: false,
-    ambientEligible: true,
+    updatedAt: new Date(now - 31 * 60_000).toISOString(), canOpenOwner: false, ambientEligible: true,
   },
 ];
 
@@ -109,13 +83,15 @@ void app.whenReady()
 
 async function run() {
   nativeTheme.themeSource = "light";
-  const expectedReadyNames = Array.from({ length: baseSessionCount }, (_, index) => index)
-    .filter((index) => index % 4 === 1)
-    .map((index) => `Agent session ${index}`);
-  const expectedSearchCount = baseSessionCount + 2;
+  const expectedCount = baseSessionCount + 2;
   let snapshot = { type: "session_snapshot", revision: 1, sessions };
   const subscribers = new Set();
-  let focusActions = 0;
+  const publish = (next) => {
+    snapshot = { ...snapshot, revision: snapshot.revision + 1, ...next };
+    for (const subscriber of subscribers) subscriber(snapshot);
+  };
+  const focused = [];
+  const historyCursors = [];
   let acknowledgements = 0;
   const source = {
     current: () => structuredClone(snapshot),
@@ -123,437 +99,261 @@ async function run() {
       subscribers.add(listener);
       return () => subscribers.delete(listener);
     },
-    focusSession: async () => {
-      focusActions += 1;
+    focusSession: async (sessionId) => {
+      focused.push(sessionId);
       return "Exact session focus is unavailable.";
     },
     acknowledgeReady: () => { acknowledgements += 1; },
-    historyPage: () => ({
-      type: "session_history_page",
-      sessions: [],
-      total: 0,
-      nextCursor: "saved-next",
-    }),
-    retryDetection: async (sessionId) => {
-      if (sessionId !== "unavailable-retry") return "Unknown fixture session.";
-      const observedAt = new Date().toISOString();
-      snapshot = {
-        ...snapshot,
-        revision: snapshot.revision + 1,
-        sessions: snapshot.sessions.map((session) => session.id === sessionId
-          ? {
-            ...session,
-            presence: { state: "open", evidence: "frontend", observedAt },
-            sessionState: { conversation: "open", turn: "ready" },
-            updatedAt: observedAt,
-          }
-          : session),
+    historyPage: (_query, cursor) => {
+      historyCursors.push(cursor);
+      return {
+        type: "session_history_page", sessions: [], total: 0,
+        ...(cursor ? {} : { nextCursor: "100" }),
       };
-      for (const subscriber of subscribers) subscriber(snapshot);
-      return undefined;
     },
     resumeSession: async (sessionId) => {
-      if (sessionId !== "eligible-resume") {
-        return { state: "unavailable", sessionId, reason: "Closed terminal resume is unavailable." };
+      const reason = "Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.";
+      if (sessionId === "eligible-resume") {
+        publish({
+          sessions: snapshot.sessions.map((session) => session.id === sessionId
+            ? { ...session, resumeState: "unavailable", resumeReason: reason }
+            : session),
+        });
       }
-      snapshot = {
-        ...snapshot,
-        revision: snapshot.revision + 1,
-        sessions: snapshot.sessions.map((session) => session.id === sessionId
-          ? {
-            ...session,
-            resumeState: "unavailable",
-            resumeReason: "Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.",
-          }
-          : session),
-      };
-      for (const subscriber of subscribers) subscriber(snapshot);
-      return {
-        state: "unavailable",
-        sessionId,
-        reason: "Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.",
-      };
+      return { state: "unavailable", sessionId, reason };
     },
   };
   const server = await startServer({ port: 0, token, source });
-  let ownerActions = 0;
-  ipcMain.on("session:open-owner", () => { ownerActions += 1; });
+  const ipc = { hides: [], reveals: 0, settings: 0, heights: [] };
+  ipcMain.on("switcher:hide", (_event, reason) => ipc.hides.push(reason));
+  ipcMain.on("switcher:reveal", () => { ipc.reveals += 1; });
+  ipcMain.on("switcher:resize", (_event, height) => ipc.heights.push(height));
+  ipcMain.on("app:open-settings", () => { ipc.settings += 1; });
 
   const window = new BrowserWindow({
     show: false,
-    width: 1_040,
-    height: 760,
-    titleBarStyle: "hiddenInset",
+    width: 720,
+    height: 640,
+    frame: false,
     webPreferences: {
-      additionalArguments: [`--agent-visor-daemon=${server.url}`],
+      additionalArguments: [`--agent-visor-daemon=${server.url}`, "--agent-visor-view=switcher"],
       contextIsolation: true,
       nodeIntegration: false,
       preload: path.resolve(directory, "../dist/preload.cjs"),
       sandbox: true,
     },
   });
+  const js = (source) => window.webContents.executeJavaScript(source);
+  const key = (init) => js(`window.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ bubbles: true, ...init })}))`);
+  const type = (value) => js(`(() => {
+    const input = document.querySelector('[aria-label="Search sessions"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  const selected = () => js(`document.querySelector('[role="option"][aria-selected="true"]')?.getAttribute('aria-label')?.split(',')[0]`);
+  const labels = () => js(`[...document.querySelectorAll('[role="option"]')].map((row) => row.getAttribute('aria-label'))`);
 
   try {
-  await window.loadFile(path.resolve(directory, "../../app/dist/index.html"));
-  await waitFor(window, `document.querySelectorAll('[aria-label*="Open in"]').length >= ${baseSessionCount}`);
-  const savedNoActionRow = await window.webContents.executeJavaScript(
-    `Boolean(document.querySelector('[aria-label^="Saved Pi no action,"]'))`,
-  );
-  assert(!savedNoActionRow,
-    "Saved rows without supported actions stay hidden instead of advertising a disabled owner route");
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="Load more Saved"]'))`);
-  assert(!await window.webContents.executeJavaScript(
-    `Boolean(document.querySelector('[aria-label="Load more History"]'))`,
-  ), "Saved pagination uses the Saved label");
-  const readyGroups = await window.webContents.executeJavaScript(`(() => ({
-    headings: [...document.querySelectorAll('#sessions-canvas *')]
-      .filter((element) => !element.children.length && element.textContent === 'Ready').length,
-    rows: [...document.querySelectorAll('[aria-label*="Open in"]')]
-      .map((element) => element.getAttribute('aria-label'))
-      .filter((label) => label.includes(', Ready,'))
-      .map((label) => label.split(',')[0]),
-  }))()`);
-  assert(readyGroups.headings === 1, "Ready completions share one visible section heading");
-  assert(JSON.stringify(readyGroups.rows) === JSON.stringify(
-    expectedReadyNames,
-  ), "the merged Ready section lists all completions by recency regardless of acknowledgment");
-  const sectionHeadings = await window.webContents.executeJavaScript(`[
-    ...document.querySelectorAll('#sessions-canvas *')
-  ].filter((element) => !element.children.length)
-    .map((element) => element.textContent)
-    .filter((text) => ['Current', 'Needs you', 'In progress', 'Ready', 'Status unavailable', 'Saved'].includes(text))`);
-  assert(JSON.stringify(sectionHeadings.slice(0, 6)) === JSON.stringify(
-    ['Current', 'Needs you', 'In progress', 'Ready', 'Status unavailable', 'Saved'],
-  ), "presence sections expose Current, Status unavailable, and Saved in order");
-  const sectionLabels = await window.webContents.executeJavaScript(`[
-    'Current', 'Needs you', 'In progress', 'Ready', 'Status unavailable', 'Saved'
-  ].map((title) => {
-    const label = [...document.querySelectorAll('#sessions-canvas *')]
-      .find((element) => !element.children.length && element.textContent === title);
-    return [...label.parentElement.children].map((element) => element.textContent.trim());
-  })`);
-  assert(JSON.stringify(sectionLabels) === JSON.stringify([
-    ['Current', '120'], ['Needs you'], ['In progress'], ['Ready'],
-    ['Status unavailable'], ['Saved', '39'],
-  ]), `only Current and Saved show section counts, including the open unknown-turn row: ${JSON.stringify(sectionLabels)}`);
-  assert(await window.webContents.executeJavaScript(
-    `Boolean(document.querySelector('[aria-label^="Agent session 158, Status unavailable,"]'))`,
-  ), "a verified open row with unknown turn status stays rendered and included in Current");
-  const readyLabels = `[...document.querySelectorAll('[aria-label*="Open in"]')]
-    .map(element => element.getAttribute('aria-label')).filter(label => label.includes(', Ready,'))`;
-  snapshot = {
-    ...snapshot, revision: snapshot.revision + 1,
-    sessions: sessions.map(session => session.id === "session-29"
-      ? { ...session, updatedAt: new Date(now).toISOString(), attentionTier: "acknowledged_ready" }
-      : session),
-  };
-  for (const subscriber of subscribers) subscriber(snapshot);
-  await waitFor(window, `${readyLabels}[0]?.startsWith('Agent session 29,')`);
-  const refreshedReady = await window.webContents.executeJavaScript(`${readyLabels}.map(label => label.split(',')[0])`);
-  assert(JSON.stringify(refreshedReady) === JSON.stringify(
-    [`Agent session 29`, ...expectedReadyNames.filter((name) => name !== "Agent session 29")],
-  ), "same-phase activity updates move a seen completion ahead of older unseen work");
-  snapshot = { ...snapshot, revision: snapshot.revision + 1, sessions };
-  for (const subscriber of subscribers) subscriber(snapshot);
-  await waitFor(window, `${readyLabels}[0]?.startsWith('Agent session 1,')`);
-  const titleBarRegion = await window.webContents.executeJavaScript(`(() => {
-    const element = document.elementFromPoint(window.innerWidth / 2, 16);
-    return element ? getComputedStyle(element).getPropertyValue('-webkit-app-region') : '';
-  })()`);
-  assert(titleBarRegion === "drag", "the empty title-bar area drags the window");
+    await window.loadFile(path.resolve(directory, "../../app/dist/index.html"));
+    await waitFor(window, `document.querySelectorAll('[role="option"]').length === ${expectedCount}`);
 
-  const frames = await window.webContents.executeJavaScript(`(() => {
-    const primary = [...document.querySelectorAll('[aria-label*="Open in"]')];
-    const rows = [...document.querySelectorAll('[id^="session-row-"]')].map((row) => {
-      const primaryButton = row.querySelector('[aria-label*="Open in"]');
-      const moreButton = row.querySelector('[aria-label^="More actions for"]');
-      const primaryRect = primaryButton?.getBoundingClientRect();
-      const moreRect = moreButton?.getBoundingClientRect();
+    // Semantics: a labelled combobox controls a listbox of options.
+    const semantics = await js(`(() => {
+      const input = document.querySelector('[aria-label="Search sessions"]');
+      const list = document.querySelector('[role="listbox"]');
+      const active = document.querySelector('[role="option"][aria-selected="true"]');
       return {
-        primaryWidth: primaryRect ? Math.round(primaryRect.width) : undefined,
-        retrySource: Boolean(row.querySelector('[aria-label^="Retry detection for"]')),
-        moreLeft: moreRect ? Math.round(moreRect.left) : undefined,
-        disjoint: !moreRect || !primaryRect || primaryRect.right <= moreRect.left,
+        role: input?.getAttribute('role'),
+        controls: input?.getAttribute('aria-controls'),
+        listId: list?.id,
+        activeDescendant: input?.getAttribute('aria-activedescendant'),
+        activeId: active?.id,
+        selectedCount: document.querySelectorAll('[role="option"][aria-selected="true"]').length,
+        focusableRows: document.querySelectorAll('[role="option"][tabindex="0"]').length,
       };
-    });
-    return {
-      primaryCount: primary.length,
-      primaryWidths: rows.map(({ primaryWidth }) => primaryWidth),
-      ownerPrimaryWidths: rows
-        .filter(({ primaryWidth, retrySource }) => primaryWidth !== undefined && !retrySource)
-        .map(({ primaryWidth }) => primaryWidth),
-      moreLefts: rows.flatMap(({ moreLeft }) => moreLeft === undefined ? [] : [moreLeft]),
-      disjoint: rows.every(({ disjoint }) => disjoint),
-    };
-  })()`);
-  assert(frames.primaryCount === baseSessionCount + 1, "all owner-routed rows expose their primary action");
-  assert(new Set(frames.ownerPrimaryWidths).size === 1, "ordinary owner rows keep one fixed frame");
-  assert(frames.moreLefts.length === 0, "rows without secondary actions reserve an empty More slot");
-  assert(frames.disjoint, "owner and More actions do not overlap");
-  assert(!await window.webContents.executeJavaScript(
-    `Boolean(document.querySelector('[aria-hidden="true"][tabindex="0"]'))`,
-  ), "the source slot has no hidden focusable duplicate control");
-  assert(!await window.webContents.executeJavaScript(
-    `Boolean(document.querySelector('[aria-label^="Saved Pi no action,"]'))`,
-  ), "unsupported Saved rows do not consume a result slot or leave a hidden action control");
-  const retryLayout = await window.webContents.executeJavaScript(`(() => {
-    const retry = document.querySelector('[aria-label^="Retry detection for Agent retryable"]');
-    const row = retry?.closest('[id^="session-row-"]');
-    return {
-      retry: retry?.getAttribute('aria-label'),
-      inRow: Boolean(row && row.contains(retry)),
-    };
-  })()`);
-  assert(retryLayout.retry && retryLayout.inRow,
-    `Retry detection occupies the row's source slot (${JSON.stringify(retryLayout)})`);
-  assert(await window.webContents.executeJavaScript(`(() => {
-    const row = document.querySelector('[aria-label^="Agent session 3,"]')?.closest('[id^="session-row-"]');
-    const retry = row?.querySelector('[aria-label^="Retry detection for Agent session 3"]');
-    return Boolean(row && retry)
-      && row.textContent.includes('Open in Codex')
-      && row.textContent.includes('Retry detection');
-  })()`), "an unavailable owner-routed row keeps its visible owner destination beside Retry");
-  assert(await window.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label*="Managed by Agent Room"]'))`),
-    "managed-session ownership is accessible on its row");
-  const sourceActionLabel = await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label^="Agent session 0,"]')?.getAttribute('aria-label')`,
-  );
-  assert((sourceActionLabel ?? "").includes("Pi · fixture-profile")
-    && (sourceActionLabel ?? "").includes("Open in Ghostty")
-    && (sourceActionLabel ?? "").includes("/tmp/agent-visor"),
-  "search rows expose the original source profile, full path and available owner action");
-  const savedOwnerRow = await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label^="Saved Pi owner route,"]')?.getAttribute('aria-label')`,
-  );
-  const savedOwnerlessRow = await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label^="Saved Pi ownerless,"]')?.getAttribute('aria-label')`,
-  );
-  assert((savedOwnerRow ?? "").includes("Saved") && (savedOwnerRow ?? "").includes("Open in Ghostty"),
-    "Saved catalog rows preserve an exact owner route");
-  assert(savedOwnerlessRow === undefined,
-    "ownerless Saved catalog rows without a supported action stay hidden");
-  assert(!await window.webContents.executeJavaScript(
-    `Boolean(document.querySelector('[aria-label^="Retry detection for Saved Pi"]'))`,
-  ), "Saved catalog rows do not expose detection Retry");
+    })()`);
+    assert(semantics.role === "combobox" && semantics.controls === semantics.listId && semantics.listId,
+      `the search field is a combobox controlling the result listbox (${JSON.stringify(semantics)})`);
+    assert(semantics.selectedCount === 1 && semantics.activeDescendant === semantics.activeId,
+      "exactly one option is selected and announced as the active descendant");
+    assert(semantics.focusableRows === 0, "rows stay out of the tab order; the search field keeps focus");
 
-  const retryRow = `[aria-label^="Agent retryable,"]`;
-  const retrySourceAction = `[aria-label^="Retry detection for Agent retryable"]`;
-  assert(await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(retryRow)})?.getAttribute('aria-label')
-    .includes('Retry detection') && Boolean(document.querySelector(${JSON.stringify(retrySourceAction)}))`),
-  "unavailable no-route rows expose an explicit source-slot Retry detection action");
-  await window.webContents.executeJavaScript(`window.alert = () => {};
-    document.querySelector(${JSON.stringify(retrySourceAction)})?.click()`);
-  await waitFor(window, `document.querySelector(${JSON.stringify(retryRow)})?.getAttribute('aria-label').includes(', Ready,')`);
-  const recoveredRetry = await window.webContents.executeJavaScript(`(() => {
-    const element = document.querySelector(${JSON.stringify(retryRow)});
-    return {
-      sameRow: Boolean(document.getElementById('session-row-unavailable-retry')),
-      label: element?.getAttribute('aria-label'),
-      retry: Boolean(document.querySelector(${JSON.stringify(retrySourceAction)})),
-    };
-  })()`);
-  assert(recoveredRetry.sameRow && recoveredRetry.label?.includes(", Ready,") && !recoveredRetry.retry,
-    `Retry detection recovers the exact unavailable session identity without changing its row identity (${JSON.stringify(recoveredRetry)})`);
-  assert(focusActions === 0 && acknowledgements === 0,
-    "detection retry never focuses or acknowledges the recovered session");
-
-  await window.webContents.executeJavaScript(`window.__focusError = null;
-    window.alert = (message) => { window.__focusError = message; };
-    document.querySelector('[aria-label*="Open in"]')?.click()`);
-  await waitFor(window, `window.__focusError === 'Exact session focus is unavailable.'`);
-  assert(ownerActions === 0, "a failed exact focus never launches the named owner app");
-  await window.webContents.executeJavaScript(`window.__codexFocusError = null;
-    window.alert = (message) => { window.__codexFocusError = message; };
-    document.querySelector('[aria-label*="Open in Codex"]')?.click()`);
-  await waitFor(window, `window.__codexFocusError === 'Exact session focus is unavailable.'`);
-  assert(ownerActions === 0, "Codex focus failure keeps the exact error and never launches the owner app");
-  await window.webContents.executeJavaScript(`window.__focusError = null;
-    window.alert = (message) => { window.__focusError = message; };
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true, bubbles: true }))`);
-  await waitFor(window, `window.__focusError === 'Exact session focus is unavailable.'`);
-  assert(ownerActions === 0, "keyboard owner activation also stays exact on focus failure");
-
-  await window.webContents.executeJavaScript(`(() => {
-    const input = document.querySelector('[aria-label="Search sessions"]');
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-    setter.call(input, 'Agent');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="${expectedSearchCount} search results"]'))`);
-  assert(await window.webContents.executeJavaScript(`(() => {
-    const label = [...document.querySelectorAll('#sessions-canvas *')]
-      .find((element) => !element.children.length && element.textContent === 'Results');
-    return label.parentElement.textContent.trim() === 'Results';
-  })()`), "search preserves its result announcement without adding another section count badge");
-  await window.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`);
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  const before = await window.webContents.executeJavaScript(`(() => {
-    const scroller = [...document.querySelectorAll('*')].find((item) => {
-      const style = getComputedStyle(item);
-      return style.overflowY === 'auto' || style.overflowY === 'scroll';
-    });
-    scroller.scrollTop = scroller.scrollHeight;
-    return {
-      cursor: document.querySelector('[aria-selected="true"]')?.getAttribute('aria-label'),
-      scrollTop: scroller.scrollTop,
-    };
-  })()`);
-  snapshot = {
-    ...snapshot,
-    revision: snapshot.revision + 1,
-    sessions: snapshot.sessions.map((session, index) => index ? session : { ...session, title: "Agent session updated" }),
-  };
-  for (const subscriber of subscribers) subscriber(snapshot);
-  await waitFor(window, `document.body.textContent.includes('Agent session updated')`);
-  const afterBackground = await browserState(window);
-  assert(afterBackground.cursor === before.cursor, "background updates preserve the keyboard cursor");
-  assert(afterBackground.scrollTop === before.scrollTop, "background updates preserve the Sessions viewport");
-
-  const afterHover = await window.webContents.executeJavaScript(`(async () => {
-    document.querySelector('[aria-label*="Open in"]')?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const scroller = [...document.querySelectorAll('*')].find((item) => {
-      const style = getComputedStyle(item);
-      return style.overflowY === 'auto' || style.overflowY === 'scroll';
-    });
-    return {
-      cursor: document.querySelector('[aria-selected="true"]')?.getAttribute('aria-label'),
-      scrollTop: scroller.scrollTop,
-    };
-  })()`);
-  assert(afterHover.cursor === before.cursor, "hover preserves the keyboard cursor");
-  assert(afterHover.scrollTop === before.scrollTop, "hover preserves the Sessions viewport");
-
-  await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Settings"]')?.click()`);
-  // This fixture daemon has no native services, so Settings stays on its
-  // loading state; it still covers the retained, hidden Sessions browser.
-  await waitFor(window, `document.body.textContent.includes('Loading settings…')`);
-  assert(
-    await window.webContents.executeJavaScript(`getComputedStyle(document.querySelector('[aria-label="Search sessions"]')).visibility === 'hidden'`),
-    "Settings hides the retained Sessions browser from accessibility",
-  );
-  await window.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="Search sessions"]'))`);
-
-  const restored = await window.webContents.executeJavaScript(`(() => {
-    const scroller = [...document.querySelectorAll('*')].find((item) => {
-      const style = getComputedStyle(item);
-      return style.overflowY === 'auto' || style.overflowY === 'scroll';
-    });
-    return {
-      cursor: document.querySelector('[aria-selected="true"]')?.getAttribute('aria-label'),
-      query: document.querySelector('[aria-label="Search sessions"]')?.value,
-      scrollTop: scroller.scrollTop,
-    };
-  })()`);
-  assert(restored.query === "Agent", "Back preserves the Sessions query");
-  assert(restored.cursor === before.cursor, "Back preserves the Sessions keyboard cursor");
-  assert(
-    Math.abs(restored.scrollTop - before.scrollTop) < 2,
-    `Back preserves the Sessions viewport (${before.scrollTop} → ${restored.scrollTop})`,
-  );
-
-  const beforeScale = await browserState(window);
-  await window.webContents.executeJavaScript(`{
-    for (let index = 0; index < 15; index += 1) {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', metaKey: true, bubbles: true }));
+    // Order: the shared ranker decides; the switcher keeps every usable result.
+    const expectedOrder = rankSessionResults(
+      sessionPresenceProjection(sessions).sessions.filter(sessionHasUsableSessionResult), "",
+    ).map(({ title }) => title);
+    const renderedOrder = (await labels()).map((label) => label.split(",")[0]);
+    assert(JSON.stringify(renderedOrder) === JSON.stringify(expectedOrder),
+      "the empty-query order is the shared attention-tier ranking");
+    assert(renderedOrder[0] === "Agent session 0" && await selected() === "Agent session 0",
+      "the newest Needs you session leads and holds the cursor");
+    for (const hidden of ["Saved Pi no action", "Saved Pi ownerless"]) {
+      assert(!renderedOrder.includes(hidden), `${hidden} has no supported action and stays hidden`);
     }
-  }`);
-  window.setSize(960, 680);
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  const scaled = await window.webContents.executeJavaScript(`(() => {
-    const search = document.querySelector('[aria-label="Search sessions"]');
-    const row = document.querySelector('[aria-label*="Open in"]');
-    return {
-      cursor: document.querySelector('[aria-selected="true"]')?.getAttribute('aria-label'),
+    assert(!await js(`document.body.textContent.includes('Retry detection')`), "detection Retry is gone");
+
+    const rowLabel = (title) => js(`document.querySelector('[role="option"][aria-label^=${JSON.stringify(`${title},`)}]')?.getAttribute('aria-label')`);
+    const profileLabel = await rowLabel("Agent session 0");
+    assert(profileLabel.includes("Pi · fixture-profile") && profileLabel.includes("Open in Ghostty")
+      && profileLabel.includes("/tmp/agent-visor") && profileLabel.includes("Managed by Agent Room"),
+    "rows expose the source profile, full path, manager and owner action");
+    const savedLabel = await rowLabel("Saved Pi owner route");
+    assert(savedLabel.includes("Saved") && savedLabel.includes("Open in Ghostty"), "Saved rows keep their exact owner route");
+    const dimmed = await js(`(() => {
+      const row = document.querySelector('[role="option"][aria-label^="Agent unverified,"]');
+      return { disabled: row?.getAttribute('aria-disabled'), label: row?.getAttribute('aria-label'), text: row?.textContent };
+    })()`);
+    assert(dimmed.disabled === "true" && dimmed.label.includes("Can’t open until Agent Visor can check it")
+      && dimmed.text.includes("Can’t open until Agent Visor can check it"),
+    `an unavailable row without an owner route is dimmed with an explanation (${JSON.stringify(dimmed)})`);
+    const ownerRouted = await js(`document.querySelector('[role="option"][aria-label^="Agent session 3,"]')?.getAttribute('aria-disabled')`);
+    assert(ownerRouted !== "true", "an unavailable row with an owner route stays openable");
+
+    // Footer hints follow the selection.
+    assert(await js(`document.body.textContent.includes('Open in Ghostty')`), "the footer names the selected owner");
+
+    // A failed open is reported inline and keeps the switcher up.
+    await js(`window.alert = () => { window.__alerted = true; }; true`);
+    await key({ key: "Enter" });
+    await waitFor(window, `[...document.querySelectorAll('[role="alert"]')].some((item) => item.textContent.includes('Exact session focus is unavailable.'))`);
+    assert(focused.at(-1) === "session-0", "Enter opens the selected session");
+    assert(ipc.hides.length === 0 && ipc.reveals >= 1, "a failed open keeps the switcher visible");
+    assert(!await js(`Boolean(window.__alerted)`), "focus errors never use window.alert");
+    await key({ key: "2", metaKey: true });
+    await waitUntil(() => focused.length === 2);
+    assert(focused[1] === sessions.find(({ title }) => title === expectedOrder[1]).id, "⌘2 opens the second visible row");
+
+    // Enter does nothing on a dimmed row.
+    await type("unverified");
+    await waitFor(window, `document.querySelectorAll('[role="option"]').length === 1`);
+    assert(await selected() === "Agent unverified", "a query resets the cursor to the first result");
+    await key({ key: "Enter" });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert(focused.length === 2 && ipc.hides.length === 0, "Enter does nothing on a row that cannot open");
+    assert(await js(`document.body.textContent.includes('⇧↩')`), "a resumable row advertises ⇧↩ Resume");
+
+    // Search ranks title prefixes first and announces its count.
+    await type("Agent");
+    await waitFor(window, `Boolean(document.querySelector('[aria-label="${expectedCount} search results"]'))`);
+    const searched = (await labels()).map((label) => label.split(",")[0]);
+    assert(searched.at(-1) === "Saved Pi owner route", "a project-only match ranks after title matches");
+    await type("no such session anywhere");
+    await waitFor(window, `document.body.textContent.includes('No matching sessions')`);
+    await type("Agent");
+    await waitFor(window, `document.querySelectorAll('[role="option"]').length === ${expectedCount}`);
+
+    // Keyboard movement, background updates and hover.
+    await key({ key: "ArrowDown" });
+    await key({ key: "n", ctrlKey: true });
+    await key({ key: "p", ctrlKey: true });
+    const cursor = await selected();
+    assert(cursor === searched[1], `↓, ⌃N and ⌃P move the cursor (${cursor})`);
+    publish({ sessions: snapshot.sessions.map((session) => session.id === "session-0" ? { ...session, title: "Agent session updated" } : session) });
+    await waitFor(window, `document.body.textContent.includes('Agent session updated')`);
+    assert(await selected() === cursor, "background updates keep the cursor on its session");
+    await js(`document.querySelector('[role="option"]')?.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert(await selected() === cursor, "a row sliding under a still pointer does not steal the cursor");
+    await js(`window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      document.querySelectorAll('[role="option"]')[2].dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+      true`);
+    const hoverTarget = (await labels())[2].split(",")[0];
+    await waitFor(window, `document.querySelector('[role="option"][aria-selected="true"]')?.getAttribute('aria-label').startsWith(${JSON.stringify(`${hoverTarget},`)})`);
+
+    // ⌘K opens only the applicable actions; Esc unwinds menu, query, then window.
+    await type("unverified");
+    await waitFor(window, `document.querySelectorAll('[role="option"]').length === 1`);
+    await key({ key: "k", metaKey: true });
+    await waitFor(window, `Boolean(document.querySelector('[role="menu"]'))`);
+    const menu = await js(`[...document.querySelectorAll('[role="menuitem"]')].map((item) => item.getAttribute('aria-label'))`);
+    assert(JSON.stringify(menu) === JSON.stringify(["Retry resume in Ghostty"]), `⌘K lists only Resume here (${menu})`);
+    assert(await js(`document.querySelector('[role="menu"]').getAttribute('aria-label') === 'Actions for Agent unverified'`),
+      "the action menu names its session");
+    await key({ key: "Escape" });
+    await waitFor(window, `!document.querySelector('[role="menu"]')`);
+    assert(await js(`document.querySelector('[aria-label="Search sessions"]').value`) === "unverified", "Esc first closes the menu");
+    await key({ key: "Escape" });
+    await waitFor(window, `document.querySelector('[aria-label="Search sessions"]').value === ''`);
+    await key({ key: "Escape" });
+    await waitUntil(() => ipc.hides.length === 1);
+    assert(ipc.hides[0] === "dismiss", "Esc on an empty query dismisses the switcher");
+
+    // Each show selects the previous query and resets the cursor.
+    await type("Agent");
+    await waitFor(window, `document.querySelectorAll('[role="option"]').length === ${expectedCount}`);
+    await key({ key: "ArrowDown" });
+    window.webContents.send("app:navigate", { page: "sessions", notice: "The tab opened in Cursor." });
+    await waitFor(window, `[...document.querySelectorAll('[role="alert"]')].some((item) => item.textContent === 'The tab opened in Cursor.')`);
+    await waitFor(window, `(() => {
+      const input = document.querySelector('[aria-label="Search sessions"]');
+      return document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+    })()`);
+    const firstRow = (await labels())[0].split(",")[0];
+    assert(await selected() === firstRow, `showing the switcher resets the cursor to the first row (${firstRow})`);
+
+    // ⌘, opens Settings; the switcher reports its content height.
+    await key({ key: ",", metaKey: true });
+    await waitUntil(() => ipc.settings === 1);
+    const listHeight = await js(`document.querySelector('[role="listbox"]').getBoundingClientRect().height`);
+    assert(listHeight <= 46 * 9 + 12 + 1, `the list scrolls after nine rows (${listHeight})`);
+    const rootHeight = await js(`document.getElementById('switcher-root').getBoundingClientRect().height`);
+    assert(ipc.heights.length && Math.abs(ipc.heights.at(-1) - rootHeight) <= 1,
+      `the switcher sizes its window to its content (${ipc.heights.at(-1)} vs ${rootHeight})`);
+
+    // Saved paging continues from the end of the list.
+    await type("");
+    await waitFor(window, `Boolean(document.querySelector('[aria-label="Show more Saved"]'))`);
+    await js(`document.querySelector('[aria-label="Show more Saved"]').click()`);
+    await waitUntil(() => historyCursors.includes("100"));
+    await waitFor(window, `!document.querySelector('[aria-label="Show more Saved"]')`);
+
+    // Content scale keeps the query and cursor and never scrolls sideways.
+    await type("Agent");
+    await waitFor(window, `document.querySelectorAll('[role="option"]').length === ${expectedCount}`);
+    const beforeScale = await selected();
+    for (let index = 0; index < 15; index += 1) await key({ key: "+", metaKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const scaled = await js(`(() => ({
       horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
-      query: search?.value,
-      searchHeight: search?.getBoundingClientRect().height,
-      rowHeight: row?.getBoundingClientRect().height,
-    };
-  })()`);
-  assert(scaled.cursor === beforeScale.cursor, "content scaling preserves the keyboard cursor");
-  assert(scaled.query === "Agent", "content scaling preserves the query");
-  assert(!scaled.horizontalOverflow, "250% content scaling does not add horizontal scrolling");
-  assert(scaled.searchHeight >= 40, "scaled search text is not clipped");
-  assert(scaled.rowHeight >= 58, "scaled row text is not clipped");
-  assert(
-    await window.webContents.executeJavaScript(`[...document.querySelectorAll('*')].some((item) => getComputedStyle(item).backgroundColor === 'rgb(239, 241, 245)')`),
-    "light appearance uses the semantic light canvas",
-  );
-  nativeTheme.themeSource = "dark";
-  await waitFor(window, `[...document.querySelectorAll('*')].some((item) => getComputedStyle(item).backgroundColor === 'rgb(30, 30, 46)')`);
-  await window.webContents.executeJavaScript(`(() => {
-    const input = document.querySelector('[aria-label="Search sessions"]');
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-    setter.call(input, 'Managed by Agent Room');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="1 search results"]'))`);
-  assert(await window.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label*="Agent session updated,"][aria-label*="Managed by Agent Room"]'))`),
-    "managed sessions remain searchable by their managing app");
+      query: document.querySelector('[aria-label="Search sessions"]').value,
+      rowHeight: document.querySelector('[role="option"]').getBoundingClientRect().height,
+    }))()`);
+    assert(await selected() === beforeScale && scaled.query === "Agent", "scaling keeps the cursor and query");
+    assert(!scaled.horizontalOverflow && scaled.rowHeight >= 100, `250% scaling grows rows without sideways scrolling (${JSON.stringify(scaled)})`);
+    await key({ key: "0", metaKey: true });
 
-  snapshot = {
-    ...snapshot, revision: snapshot.revision + 1,
-    sessions: [{
-      ...sessions[0], id: "unavailable-resume", title: "Agent unavailable resume",
-      source: "Claude Code", owner: "Herdr", section: "history", managedBy: undefined,
-      presence: { state: "closed", evidence: "authoritative_inventory", observedAt: new Date(now).toISOString() },
-      sessionState: { conversation: "archived", turn: "unknown" },
-      subtitle: "Closed terminal conversation", lifecycleStatus: "closed",
-      canOpenOwner: false, canRemoveHistory: true,
-      resumeState: "unavailable",
+    // Appearance follows the semantic palette.
+    assert(await js(`getComputedStyle(document.getElementById('switcher-root')).backgroundColor === 'rgb(239, 241, 245)'`),
+      "light appearance uses the light canvas");
+    nativeTheme.themeSource = "dark";
+    await waitFor(window, `getComputedStyle(document.getElementById('switcher-root')).backgroundColor === 'rgb(30, 30, 46)'`);
+
+    // Unsupported Resume stays hidden; a rejected Resume does not linger.
+    publish({ sessions: [{
+      ...sessions[0], id: "unavailable-resume", title: "Agent unavailable resume", source: "Claude Code",
+      owner: "Herdr", section: "history", managedBy: undefined,
+      presence: { state: "closed", evidence: "authoritative_inventory", observedAt },
+      sessionState: { conversation: "archived", turn: "unknown" }, lifecycleStatus: "closed",
+      canOpenOwner: false, canRemoveHistory: true, resumeState: "unavailable",
       resumeReason: "Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.",
-    }],
-  };
-  for (const subscriber of subscribers) subscriber(snapshot);
-  await window.webContents.executeJavaScript(`(() => {
-    const input = document.querySelector('[aria-label="Search sessions"]');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`);
-  const hiddenUnsupportedResume = await window.webContents.executeJavaScript(`(() => ({
-    row: Boolean(document.querySelector('[aria-label^="Agent unavailable resume,"]')),
-    reasonVisible: document.body.textContent.includes('Automatic resume for Herdr isn’t supported yet. Resume this session manually in Herdr.'),
-    more: Boolean(document.querySelector('[aria-label="More actions for Agent unavailable resume"]')),
-  }))()`);
-  assert(!hiddenUnsupportedResume.row && !hiddenUnsupportedResume.reasonVisible && !hiddenUnsupportedResume.more,
-    "unsupported Resume explanations stay hidden until a supported action exists");
+    }] });
+    await type("");
+    await waitFor(window, `document.body.textContent.includes('No agent sessions yet')`);
+    publish({ sessions: [{
+      ...sessions[0], id: "eligible-resume", title: "Agent eligible resume", source: "Claude Code",
+      owner: "Herdr", section: "history", managedBy: undefined,
+      presence: { state: "closed", evidence: "authoritative_inventory", observedAt },
+      sessionState: { conversation: "archived", turn: "unknown" }, lifecycleStatus: "closed",
+      canOpenOwner: false, canRemoveHistory: true, resumeState: "eligible",
+    }] });
+    await waitFor(window, `Boolean(document.querySelector('[role="option"][aria-label^="Agent eligible resume,"]'))`);
+    await key({ key: "Enter", shiftKey: true });
+    await waitFor(window, `!document.querySelector('[role="option"][aria-label^="Agent eligible resume,"]')`);
+    await waitFor(window, `[...document.querySelectorAll('[role="alert"]')].some((item) => item.textContent.includes('Automatic resume for Herdr'))`);
+    assert(ipc.hides.length === 1, "a rejected Resume keeps the switcher open with its reason inline");
+    assert(acknowledgements === 0, "the switcher never acknowledges Ready by itself");
 
-  snapshot = {
-    ...snapshot,
-    revision: snapshot.revision + 1,
-    sessions: [{
-      ...sessions[0],
-      id: "eligible-resume",
-      title: "Agent eligible resume",
-      source: "Claude Code",
-      owner: "Herdr",
-      section: "history",
-      presence: { state: "closed", evidence: "authoritative_inventory", observedAt: new Date(now).toISOString() },
-      sessionState: { conversation: "archived", turn: "unknown" },
-      subtitle: "Closed terminal conversation",
-      lifecycleStatus: "closed",
-      canOpenOwner: false,
-      canRemoveHistory: true,
-      resumeState: "eligible",
-    }],
-  };
-  for (const subscriber of subscribers) subscriber(snapshot);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label^="Agent eligible resume,"]'))`);
-  await waitFor(window, `Boolean(document.querySelector('[aria-label="Resume Agent eligible resume in Ghostty"]'))`);
-  await window.webContents.executeJavaScript(
-    `document.querySelector('[aria-label="Resume Agent eligible resume in Ghostty"]')?.click()`,
-  );
-  await waitFor(window, `!document.querySelector('[aria-label^="Agent eligible resume,"]')`);
-  const rejectedResume = await window.webContents.executeJavaScript(`(() => ({
-    row: Boolean(document.querySelector('[aria-label^="Agent eligible resume,"]')),
-    retry: Boolean(document.querySelector('[aria-label="Retry resume for Agent eligible resume"]')),
-  }))()`);
-  assert(!rejectedResume.row && !rejectedResume.retry,
-    `definitive unavailable Resume rejection does not leave a local uncertain row visible (${JSON.stringify(rejectedResume)})`);
-
-  console.log("Sessions accessibility PASS: action labels, disjoint frames, aligned columns, and retained browser state.");
+    console.log("Sessions accessibility PASS: switcher semantics, ranking, keyboard, inline errors, paging, scale and theme.");
   } finally {
     nativeTheme.themeSource = "system";
     window.destroy();
@@ -564,19 +364,6 @@ async function run() {
 
 function assert(value, message) {
   if (!value) throw new Error(`Sessions accessibility failed: ${message}`);
-}
-
-async function browserState(window) {
-  return await window.webContents.executeJavaScript(`(() => {
-    const scroller = [...document.querySelectorAll('*')].find((item) => {
-      const style = getComputedStyle(item);
-      return style.overflowY === 'auto' || style.overflowY === 'scroll';
-    });
-    return {
-      cursor: document.querySelector('[aria-selected="true"]')?.getAttribute('aria-label'),
-      scrollTop: scroller.scrollTop,
-    };
-  })()`);
 }
 
 async function waitFor(window, expression) {

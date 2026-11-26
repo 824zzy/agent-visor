@@ -9,7 +9,12 @@ import {
 import { alfredResults } from "./alfred.js";
 import { menuPresentation } from "./menu.js";
 import { SessionRepository, type DiscoveredProviderSession } from "./sessions.js";
-import { selectSessions } from "../../app/src/session-groups.js";
+import { sessionPresentation } from "../../app/src/session-presentation.js";
+import { switcherResults } from "../../app/src/switcher-model.js";
+
+const switcherSections = (sessions: import("@agent-visor/protocol").SessionSummary[]) => [
+  ...new Set(switcherResults(sessions, "").map((session) => sessionPresentation(session).section)),
+];
 
 const discovered = (
   id: string,
@@ -133,7 +138,7 @@ describe("SessionRepository presence contract", () => {
       }], { retainedHistoryPath: historyPath, now: () => now });
 
       const initial = await repository.refresh();
-      expect(selectSessions(initial.sessions, "").orderedSessions.map(({ id }) => id)).toEqual([
+      expect(switcherResults(initial.sessions, "").map(({ id }) => id)).toEqual([
         available.id,
       ]);
       expect(initial.sessions.map(({ id }) => id).sort()).toEqual([
@@ -153,7 +158,7 @@ describe("SessionRepository presence contract", () => {
         toolUseId: "permission-visibility-1",
         toolInput: { command: "true" },
       });
-      expect(selectSessions(withRequest.sessions, "").orderedSessions.map(({ id }) => id)).toEqual([
+      expect(switcherResults(withRequest.sessions, "").map(({ id }) => id)).toEqual([
         unavailable.id, available.id,
       ]);
       expect(withRequest.sessions).toContainEqual(expect.objectContaining({
@@ -288,24 +293,24 @@ describe("SessionRepository presence contract", () => {
     const repository = new SessionRepository([provider]);
 
     const open = await repository.refresh();
-    expect(selectSessions(open.sessions, "fixture").orderedSessions.map(({ id }) => id).sort())
+    expect(switcherResults(open.sessions, "fixture").map(({ id }) => id).sort())
       .toEqual(["stable-fixture", "unknown-fixture"]);
-    expect(selectSessions(open.sessions, "").groups.map(({ id }) => id))
+    expect(switcherSections(open.sessions))
       .toEqual(["ready", "unavailable"]);
 
     phase = "unknown";
     const unknown = await repository.refresh();
-    expect(selectSessions(unknown.sessions, "stable fixture").orderedSessions.map(({ id }) => id))
+    expect(switcherResults(unknown.sessions, "stable fixture").map(({ id }) => id))
       .toEqual(["stable-fixture"]);
-    expect(selectSessions(unknown.sessions, "").groups.flatMap(({ sessions }) => sessions)
+    expect(switcherResults(unknown.sessions, "")
       .filter(({ id }) => id === "stable-fixture").map(({ presence }) => presence?.state))
       .toEqual(["unknown"]);
 
     phase = "closed";
     const closed = await repository.refresh();
-    expect(selectSessions(closed.sessions, "stable fixture").orderedSessions.map(({ id }) => id))
+    expect(switcherResults(closed.sessions, "stable fixture").map(({ id }) => id))
       .toEqual([]);
-    expect(selectSessions(closed.sessions, "").groups.flatMap(({ sessions }) => sessions)
+    expect(switcherResults(closed.sessions, "")
       .filter(({ id }) => id === "stable-fixture").map(({ presence }) => presence?.state))
       .toEqual([]);
   });
@@ -326,7 +331,7 @@ describe("SessionRepository presence contract", () => {
     }]);
 
     const snapshot = await repository.refresh();
-    expect(selectSessions(snapshot.sessions, "").groups).toEqual([]);
+    expect(switcherResults(snapshot.sessions, "")).toEqual([]);
     expect(sessionPresencePresentation(snapshot.sessions[0]!)).toEqual({
       group: "history",
       status: "saved",
@@ -426,7 +431,7 @@ describe("SessionRepository presence contract", () => {
       ambientEligible: false,
       completionUnseen: true,
     });
-    expect(selectSessions(saved.sessions, "").groups).toEqual([]);
+    expect(switcherResults(saved.sessions, "")).toEqual([]);
     expect(menuPresentation(saved, [], atObserved).pills.map(({ id }) => id))
       .not.toContain("downgrade-fixture");
 
@@ -475,7 +480,7 @@ describe("SessionRepository presence contract", () => {
     const repository = new SessionRepository([provider], { now: () => new Date(observedAt) });
 
     const open = await repository.refresh();
-    expect(selectSessions(open.sessions, "transition").orderedSessions.map(({ id }) => id))
+    expect(switcherResults(open.sessions, "transition").map(({ id }) => id))
       .toEqual(["transition-fixture"]);
     expect(alfredResults(open, "transition").items.map(({ arg }) => arg))
       .toEqual(["transition-fixture"]);
@@ -493,7 +498,7 @@ describe("SessionRepository presence contract", () => {
       updatedAt: observedAt,
       presence: { state: "unknown", evidence: "unavailable" },
     });
-    expect(selectSessions(hidden.sessions, "transition").orderedSessions).toEqual([]);
+    expect(switcherResults(hidden.sessions, "transition")).toEqual([]);
     const hiddenAlfred = alfredResults(hidden, "transition").items;
     expect(hiddenAlfred.some(({ arg }) => arg === "transition-fixture")).toBe(false);
     expect(hiddenAlfred.every(({ valid }) => !valid)).toBe(true);
@@ -510,7 +515,7 @@ describe("SessionRepository presence contract", () => {
       updatedAt: observedAt,
       presence: { state: "open", evidence: "frontend" },
     });
-    expect(selectSessions(recovered.sessions, "transition").orderedSessions.map(({ id }) => id))
+    expect(switcherResults(recovered.sessions, "transition").map(({ id }) => id))
       .toEqual(["transition-fixture"]);
     expect(alfredResults(recovered, "transition").items.map(({ arg }) => arg))
       .toEqual(["transition-fixture"]);
@@ -795,7 +800,7 @@ describe("SessionRepository presence contract", () => {
     },
   );
 
-  it("only retries detection explicitly and publishes the recovered exact identity", async () => {
+  it("publishes the recovered exact identity on the next discovery", async () => {
     let phase: "unknown" | "open" = "unknown";
     let discoveryCalls = 0;
     const row = discovered("retryable", {
@@ -825,7 +830,7 @@ describe("SessionRepository presence contract", () => {
     expect(discoveryCalls).toBe(1);
 
     phase = "open";
-    await expect(repository.retryDetection("retryable")).resolves.toBeUndefined();
+    await repository.refresh();
     expect(discoveryCalls).toBe(2);
     expect(repository.current().sessions[0]).toMatchObject({
       id: "retryable",
@@ -833,7 +838,7 @@ describe("SessionRepository presence contract", () => {
     });
   });
 
-  it("allows Retry detection for a legacy row projected unavailable in a mixed snapshot", async () => {
+  it("recovers a legacy row projected unavailable in a mixed snapshot on the next discovery", async () => {
     let recovered = false;
     let discoveryCalls = 0;
     const provider = {
@@ -861,14 +866,14 @@ describe("SessionRepository presence contract", () => {
     const repository = new SessionRepository([provider]);
 
     await repository.refresh();
-    const visible = selectSessions(repository.current().sessions, "").orderedSessions;
+    const visible = switcherResults(repository.current().sessions, "");
     expect(visible.find(({ id }) => id === "legacy-retry")?.presence).toMatchObject({
       state: "unknown",
       evidence: "unavailable",
     });
 
     recovered = true;
-    await expect(repository.retryDetection("legacy-retry")).resolves.toBeUndefined();
+    await repository.refresh();
     expect(discoveryCalls).toBe(2);
     expect(repository.current().sessions.find(({ id }) => id === "legacy-retry")?.presence)
       .toMatchObject({ state: "open", evidence: "frontend" });

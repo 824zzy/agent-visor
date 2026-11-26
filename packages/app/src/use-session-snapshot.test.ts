@@ -53,7 +53,7 @@ describe("sessionSnapshotFromServerData", () => {
     expect(sessionHistoryPageFromServerData(JSON.stringify(snapshot))).toBeUndefined();
   });
 
-  it("merges fetched History into the browser without replacing live rows", () => {
+  it("merges fetched History into the switcher without replacing live rows", () => {
     const live = [{
       ...historyPage.sessions[0],
       id: "shared",

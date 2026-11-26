@@ -19,7 +19,12 @@ import { activateMenuPill, activateSessionNotification, menuPresentation } from 
 import { NativeSessionControls } from "../session-controls.js";
 import { FakeNativeHelper } from "../native-helper.js";
 import { ClaudeDesktopSessions } from "./claude-desktop.js";
-import { groupSessions, selectSessions, sessionAction } from "../../../app/src/session-groups.js";
+import { sessionPresentation } from "../../../app/src/session-presentation.js";
+import { switcherResults, switcherRow } from "../../../app/src/switcher-model.js";
+
+const switcherSections = (sessions: import("@agent-visor/protocol").SessionSummary[]) => [
+  ...new Set(switcherResults(sessions, "").map((session) => sessionPresentation(session).section)),
+];
 
 const home = "/Users/me";
 const cwd = `${home}/Codes/agent-visor`;
@@ -421,8 +426,8 @@ describe("Claude Code extension in Cursor", () => {
     try {
       await repository.refresh();
       const sessions = repository.current().sessions;
-      expect(selectSessions(sessions, "kno", now).orderedSessions.map(s => s.id).sort()).toEqual([first, second]);
-      expect(selectSessions(sessions, second, now).orderedSessions.map(s => s.id)).toEqual([second]);
+      expect(switcherResults(sessions, "kno").map(s => s.id).sort()).toEqual([first, second]);
+      expect(switcherResults(sessions, second).map(s => s.id)).toEqual([second]);
       const menu = () => menuPresentation(repository.current(), [], +now);
       expect(menu().pills.map(pill => pill.id).sort()).toEqual([first, second]);
       for (const pill of menu().pills) {
@@ -1741,9 +1746,9 @@ describe("live provider adapters", () => {
       lifecycleStatus: "saved",
       presence: { state: "unknown", evidence: "catalog" },
     });
-    expect(groupSessions(mixed.sessions).map(({ id }) => id)).toEqual(["working"]);
+    expect(switcherSections(mixed.sessions)).toEqual(["working"]);
     // Saved source history without an exact owner route has no primary action.
-    expect(sessionAction(mixedCursor)).toBeUndefined();
+    expect(switcherRow(mixedCursor, new Date()).canOpen).toBe(false);
     const mixedMenu = menuPresentation(mixed, [], now.valueOf());
     expect(mixedMenu.pills.map(({ id }) => id)).not.toContain(mixedCursor.id);
     expect(mixedMenu.navigatorPills.find(({ id }) => id === mixedCursor.id)).toBeUndefined();
@@ -1755,7 +1760,7 @@ describe("live provider adapters", () => {
       lifecycleStatus: "saved",
       presence: { state: "unknown", evidence: "catalog" },
     });
-    expect(groupSessions(standalone.sessions).map(({ id }) => id)).toEqual([]);
+    expect(switcherSections(standalone.sessions)).toEqual([]);
     expect(menuPresentation(standalone, [], now.valueOf()).navigatorPills).toEqual([]);
   });
 
@@ -1807,7 +1812,7 @@ describe("live provider adapters", () => {
       presence: { state: "unknown", evidence: "catalog" },
       sessionState: { conversation: "unknown", turn: "unknown" },
     });
-    expect(groupSessions(snapshot.sessions).map(({ id }) => id)).toEqual(["history"]);
+    expect(switcherSections(snapshot.sessions)).toEqual(["history"]);
     const menu = menuPresentation(snapshot, [], now.valueOf());
     expect(menu.pills).toEqual([]);
     expect(menu.pills.map(({ id }) => id)).not.toContain(saved.id);
@@ -1834,9 +1839,9 @@ describe("live provider adapters", () => {
       lifecycleStatus: "unavailable",
       presence: { state: "unknown", evidence: "unavailable" },
     });
-    expect(groupSessions(failed.sessions).map(({ id }) => id)).toEqual([]);
+    expect(switcherSections(failed.sessions)).toEqual([]);
     expect(menuPresentation(failed, [], now.valueOf()).navigatorPills).toEqual([]);
-    expect(sessionAction(row)).toBe("retry");
+    expect(switcherRow(row, new Date())).toMatchObject({ canOpen: false, dimmed: true });
   });
 
   it("uses Cursor transcript content without sharing another provider parser", async () => {
@@ -1963,8 +1968,8 @@ describe("live provider adapters", () => {
       lifecycleStatus: "saved",
       presence: { state: "unknown", evidence: "catalog" },
     });
-    expect(groupSessions(mixed.sessions).map(({ id }) => id)).toEqual(["working", "history"]);
-    expect(groupSessions(mixed.sessions).find(({ id }) => id === "history")?.sessions)
+    expect(switcherSections(mixed.sessions)).toEqual(["working", "history"]);
+    expect(switcherResults(mixed.sessions, "").filter((session) => sessionPresentation(session).section === "history"))
       .toEqual([expect.objectContaining({ id: mixedZed.id, lifecycleStatus: "saved" })]);
     const mixedMenu = menuPresentation(mixed, [], now.valueOf());
     expect(mixedMenu.pills.map(({ id }) => id)).not.toContain(mixedZed.id);
@@ -1982,7 +1987,7 @@ describe("live provider adapters", () => {
       lifecycleStatus: "saved",
       presence: { state: "unknown", evidence: "catalog" },
     });
-    expect(groupSessions(standalone.sessions).map(({ id }) => id)).toEqual(["history"]);
+    expect(switcherSections(standalone.sessions)).toEqual(["history"]);
     expect(menuPresentation(standalone, [], now.valueOf()).navigatorPills[0]).toMatchObject({
       id: standaloneZed.id,
       lifecycleStatus: "saved",
@@ -2024,10 +2029,10 @@ describe("live provider adapters", () => {
       lifecycleStatus: "unavailable",
       presence: { state: "unknown", evidence: "unavailable" },
     });
-    expect(groupSessions(failed.sessions).map(({ id }) => id)).toEqual(["unavailable"]);
+    expect(switcherSections(failed.sessions)).toEqual(["unavailable"]);
     const pill = menuPresentation(failed, [], now.valueOf()).navigatorPills[0]!;
     expect(pill).toMatchObject({ lifecycleStatus: "unavailable", inspector: { status: "Status unavailable" } });
-    expect(sessionAction(row)).toBe("owner");
+    expect(switcherRow(row, new Date()).canOpen).toBe(true);
   });
 
   it("keeps Auggie observe-only until its documented hook reports a session", async () => {

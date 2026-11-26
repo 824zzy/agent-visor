@@ -12,6 +12,10 @@ import {
 import { daemonUrl } from "./use-session-snapshot";
 
 const HISTORY_PAGE_LIMIT = 100;
+/** Matches the daemon's get_session_history query bound; longer text is never sent. */
+const HISTORY_QUERY_MAX = 512;
+/** A request the daemon never answers must not hold every later search. */
+export const HISTORY_REQUEST_TIMEOUT_MS = 10_000;
 
 export type SessionHistoryState = {
   status: "loading" | "ready";
@@ -25,6 +29,7 @@ export type SessionHistoryState = {
 
 type HistoryConnector = (handlers: DaemonConnectionHandlers) => DaemonConnection;
 type HistoryRequest = { cursor?: string; append: boolean; query: string };
+type PendingHistoryRequest = HistoryRequest & { id: string; timer: ReturnType<typeof setTimeout> };
 type HistoryListener = (state: SessionHistoryState) => void;
 
 /**
@@ -49,7 +54,7 @@ export function createSessionHistoryController(
   let closed = false;
   let query = "";
   let state: SessionHistoryState = { status: "loading", loadingMore: false };
-  let pending: HistoryRequest | undefined;
+  let pending: PendingHistoryRequest | undefined;
   let queued: HistoryRequest | undefined;
   let pendingRemoval: { id: string; sessionId: string } | undefined;
   let pendingRepair: { id: string; sessionId: string } | undefined;
@@ -66,13 +71,14 @@ export function createSessionHistoryController(
       queued = next;
       return;
     }
-    pending = next;
+    const id = `history-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    pending = { ...next, id, timer: setTimeout(() => expire(id), HISTORY_REQUEST_TIMEOUT_MS) };
     publish(next.append
       ? { ...state, loadingMore: true }
       : { status: "loading", page: state.page, loadingMore: false });
     const message = {
       type: "get_session_history" as const,
-      id: `history-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      id,
       ...(next.query ? { query: next.query } : {}),
       ...(next.cursor ? { cursor: next.cursor } : {}),
       limit: HISTORY_PAGE_LIMIT,
@@ -115,9 +121,31 @@ export function createSessionHistoryController(
     request(connection, next);
   };
 
-  const handlePage = (page: SessionHistoryPage): void => {
+  const settle = (): PendingHistoryRequest | undefined => {
     const current = pending;
+    if (current) clearTimeout(current.timer);
     pending = undefined;
+    return current;
+  };
+
+  const runQueued = (): void => {
+    const next = queued;
+    queued = undefined;
+    if (next) requestCurrent(next);
+  };
+
+  const expire = (id: string): void => {
+    if (closed || pending?.id !== id) return;
+    const current = settle()!;
+    publish({ ...state, status: "ready", loadingMore: false });
+    if (current.query !== query) requestCurrent({ query, append: false });
+    else runQueued();
+  };
+
+  const handlePage = (page: SessionHistoryPage): void => {
+    // A page for an expired or superseded request is not this request's answer.
+    if (page.id !== undefined && page.id !== pending?.id) return;
+    const current = settle();
     if (!current) return;
     if (current.query !== query) {
       requestCurrent({ query, append: false });
@@ -127,14 +155,13 @@ export function createSessionHistoryController(
     const sessions = current.append && previousPage
       ? mergeHistoryRows(previousPage.sessions, page.sessions)
       : page.sessions;
+    const { id: _answered, ...rest } = page;
     publish({
       status: "ready",
-      page: { ...page, sessions },
+      page: { ...rest, sessions },
       loadingMore: false,
     });
-    const next = queued;
-    queued = undefined;
-    if (next) requestCurrent(next);
+    runQueued();
   };
 
   const handleRemoval = (result: Extract<
@@ -171,12 +198,16 @@ export function createSessionHistoryController(
     onDisconnect: () => {
       connected = false;
       connection = undefined;
-      pending = undefined;
+      settle();
       publish({ ...state, status: "loading", loadingMore: false });
     },
     onMessage: (data) => {
       const parsed = serverMessageSchema.safeParse(parseJSON(data));
       if (parsed.success && parsed.data.type === "session_history_page") handlePage(parsed.data);
+      // The daemon answers a request it could not serve with an error naming it.
+      if (parsed.success && parsed.data.type === "daemon_error" && parsed.data.requestId) {
+        expire(parsed.data.requestId);
+      }
       if (parsed.success && parsed.data.type === "history_action_result") {
         if (parsed.data.action === "remove") handleRemoval(parsed.data);
         else handleRepair(parsed.data);
@@ -194,7 +225,7 @@ export function createSessionHistoryController(
 
   return {
     setQuery(nextQuery: string): void {
-      const next = nextQuery.trim();
+      const next = nextQuery.trim().slice(0, HISTORY_QUERY_MAX);
       if (next === query && (pending?.query === next || state.status === "ready")) return;
       query = next;
       publish({ status: "loading", page: undefined, loadingMore: false });
@@ -219,7 +250,7 @@ export function createSessionHistoryController(
     close(): void {
       closed = true;
       connected = false;
-      pending = undefined;
+      settle();
       queued = undefined;
       client.close();
     },

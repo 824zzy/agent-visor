@@ -58,7 +58,7 @@ describe("Alfred session search", () => {
     expect(JSON.stringify(alfredResults(snapshot(), ""))).not.toContain("Private transcript preview");
   });
 
-  it("ranks title matches before metadata matches, then uses recency regardless of status", () => {
+  it("uses the shared ranking: title before metadata, then attention tier, then recency", () => {
     const sessions = [
       session({ id: "metadata", title: "Something else", project: "browser", section: "needs_you",
         updatedAt: "2026-09-07T23:00:00.000Z" }),
@@ -67,15 +67,16 @@ describe("Alfred session search", () => {
       session({ id: "seen", section: "ready", attentionTier: "acknowledged_ready",
         updatedAt: "2026-09-07T21:00:00.000Z" }),
       session({ id: "recent", section: "history", updatedAt: "2026-09-07T22:00:00.000Z" }),
+      session({ id: "substring", title: "Webbrowsers", updatedAt: "2026-09-08T00:00:00.000Z" }),
     ];
     expect(alfredResults(snapshot(sessions), "browser").items.map((item) => item.arg))
-      .toEqual(["recent", "seen", "working", "older", "metadata"]);
+      .toEqual(["older", "working", "seen", "recent", "substring", "metadata"]);
     expect(alfredResults(snapshot(sessions), "").items.map((item) => item.arg))
-      .toEqual(["metadata", "recent", "seen", "working", "older"]);
+      .toEqual(["metadata", "older", "substring", "working", "seen", "recent"]);
   });
 
-  it("uses a stable session ID order when relevance and activity timestamps tie", () => {
-    const sessions = [session({ id: "b" }), session({ id: "a", section: "history" })];
+  it("uses a stable session ID order when relevance, tier and activity timestamps tie", () => {
+    const sessions = [session({ id: "b" }), session({ id: "a" })];
     expect(alfredResults(snapshot(sessions), "browser").items.map((item) => item.arg))
       .toEqual(["a", "b"]);
   });

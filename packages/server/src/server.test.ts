@@ -37,15 +37,10 @@ describe("Agent Visor daemon", () => {
     } finally { socket.close(); await rm(root, { recursive: true, force: true }); }
   });
 
-  it("routes explicit detection retry to the snapshot source without focusing", async () => {
-    const retried: string[] = [];
+  it("ignores the retired detection retry request without focusing or refreshing", async () => {
     const source = {
       current: () => fixtureSnapshot,
       subscribe: () => () => undefined,
-      retryDetection: async (sessionId: string) => {
-        retried.push(sessionId);
-        return undefined;
-      },
       focusSession: async () => { throw new Error("Unexpected owner focus"); },
     };
     running = await startServer({ port: 0, source, token });
@@ -60,10 +55,9 @@ describe("Agent Visor daemon", () => {
     socket.send(JSON.stringify({
       type: "retry_detection", id: "retry-detection-1", sessionId: "unavailable-session",
     }));
-    await expect.poll(() => messages).toContainEqual({
-      type: "native_action_result", id: "retry-detection-1", ok: true,
-    });
-    expect(retried).toEqual(["unavailable-session"]);
+    socket.send(JSON.stringify({ type: "health" }));
+    await expect.poll(() => messages).toContainEqual({ type: "health", status: "ok" });
+    expect(messages).toEqual([{ type: "hello", protocolVersion: 1 }, { type: "health", status: "ok" }]);
     socket.close();
   });
 
@@ -134,7 +128,7 @@ describe("Agent Visor daemon", () => {
       limit: 10,
     }));
     await expect.poll(() => messages.length).toBe(2);
-    expect(messages[1]).toEqual(historyPage);
+    expect(messages[1]).toEqual({ ...historyPage, id: "history-1" });
     expect(calls).toEqual([{ query: "closed", cursor: "20", limit: 10 }]);
     socket.close();
   });
@@ -318,6 +312,29 @@ describe("Agent Visor daemon", () => {
       requestId: "history-bad",
     });
     expect(acknowledgeReady).not.toHaveBeenCalled();
+    socket.close();
+  });
+
+  it("answers a history request whose read fails with a warning page", async () => {
+    const source = {
+      current: () => fixtureSnapshot,
+      subscribe: () => () => undefined,
+      historyPage: () => { throw new Error("retained store locked"); },
+    };
+    running = await startServer({ port: 0, source, token });
+    const socket = new WebSocket(running.url);
+    const messages: unknown[] = [];
+    socket.on("message", (data) => messages.push(serverMessageSchema.parse(JSON.parse(data.toString()))));
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+
+    socket.send(JSON.stringify({ type: "get_session_history", id: "history-locked" }));
+    await expect.poll(() => messages.length).toBe(2);
+
+    expect(messages[1]).toEqual({ type: "session_history_page", id: "history-locked", sessions: [], total: 0,
+      historyWarning: "Saved sessions couldn't be read. Agent Visor will try again." });
     socket.close();
   });
 

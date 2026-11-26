@@ -21,8 +21,8 @@ export type DaemonConnectionEnvironment = {
   schedule?: (run: () => void, delay: number) => ReturnType<typeof setTimeout>;
 };
 
-// ponytail: this is one local renderer reconnecting to its child daemon. Add jitter only if
-// Agent Visor supports multiple renderer windows that can create a reconnect burst.
+// ponytail: each local renderer window (the switcher and Settings) reconnects to its child
+// daemon. Add jitter only if more renderer windows can create a reconnect burst.
 const reconnectDelaysMs = [0, 250, 1_000, 5_000] as const;
 
 export function connectDaemon(

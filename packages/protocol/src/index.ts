@@ -211,6 +211,8 @@ export const sessionSnapshotSchema = z.object({
 /** A bounded page of identity-only retained records from Sessions History. */
 export const sessionHistoryPageSchema = z.object({
   type: z.literal("session_history_page"),
+  /** Echoes the get_session_history request this page answers. */
+  id: z.string().min(1).max(128).optional(),
   sessions: z.array(sessionSummarySchema),
   total: z.number().int().nonnegative(),
   nextCursor: z.string().min(1).max(64).optional(),
@@ -418,11 +420,6 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     ...requestEnvelope,
     type: z.literal("focus_session"),
-    sessionId: z.string().min(1).max(512),
-  }).strict(),
-  z.object({
-    ...requestEnvelope,
-    type: z.literal("retry_detection"),
     sessionId: z.string().min(1).max(512),
   }).strict(),
   z.object({
@@ -1180,6 +1177,92 @@ export function sessionHasUsableSessionResult(
     || session.resumeState === "reopening"
     || session.resumeState === "uncertain"
     || session.attention?.evidence === "current";
+}
+
+/**
+ * Attention tier used to order session results, matching pill priority:
+ * 0 Needs you, 1 unopened completion, 2 Working, 3 other Current,
+ * 4 Status unavailable, 5 Saved or closed. Lower tiers come first.
+ */
+export function sessionResultTier(session: SessionSummary): number {
+  const presence = sessionPresencePresentation(session);
+  if (presence.status === "needs_you") return 0;
+  if (session.attention?.evidence !== "current" && session.completionUnseen === true
+    && ((session.sessionState?.turn ?? session.section) === "ready" || session.attentionTier === "ready")) return 1;
+  if (presence.group === "current") {
+    if (presence.status === "working") return 2;
+    // A live row's unreviewed Ready attention, as the daemon or a legacy
+    // provider section reports it, keeps the pill's Ready priority.
+    return session.completionUnseen !== false && (session.attentionTier ?? session.section) === "ready" ? 1 : 3;
+  }
+  return presence.group === "unavailable" ? 4 : 5;
+}
+
+/**
+ * Filter and order session results for one search query. Callers apply
+ * their own eligibility first (Open-only launchers, or every usable
+ * Sessions result); this never grants a session visibility.
+ *
+ * An empty query keeps every session, ordered by attention tier, then
+ * newest activity, then ID. Otherwise each whitespace-separated word must
+ * match the title, project, source, owner, folder or source profile. An
+ * exact ID comes first; then results whose every word starts a title word,
+ * then whose every word appears in the title, then metadata matches; ties
+ * use attention tier, newest activity and ID.
+ */
+export function rankSessionResults<T extends SessionSummary>(
+  sessions: readonly T[],
+  query: string,
+): T[] {
+  const needle = query.trim().toLocaleLowerCase();
+  const words = needle.split(/\s+/).filter(Boolean);
+  const projected = sessionPresenceProjection(sessions).sessions;
+  return sessions
+    .map((session, index) => ({
+      session,
+      relevance: words.length ? sessionQueryRelevance(session, needle, words) : 0,
+      tier: sessionResultTier(projected[index] ?? session),
+      activity: activityTime(session.updatedAt),
+    }))
+    .filter((result): result is typeof result & { relevance: number } => result.relevance !== undefined)
+    .sort((left, right) => left.relevance - right.relevance
+      || left.tier - right.tier
+      || right.activity - left.activity
+      || left.session.id.localeCompare(right.session.id))
+    .map(({ session }) => session);
+}
+
+function sessionQueryRelevance(
+  session: SessionSummary,
+  needle: string,
+  words: readonly string[],
+): number | undefined {
+  if (session.id.toLocaleLowerCase() === needle) return -1;
+  const title = session.title.toLocaleLowerCase();
+  const fields = [session.project, session.source, session.owner, session.cwd, session.sourceProfile ?? ""]
+    .map((value) => value.toLocaleLowerCase());
+  let relevance = 0;
+  for (const word of words) {
+    const match = startsTitleWord(title, word) ? 0
+      : title.includes(word) ? 1
+      : fields.some((field) => field.includes(word)) ? 2
+      : undefined;
+    if (match === undefined) return undefined;
+    relevance = Math.max(relevance, match);
+  }
+  return relevance;
+}
+
+function startsTitleWord(title: string, word: string): boolean {
+  for (let index = title.indexOf(word); index >= 0; index = title.indexOf(word, index + 1)) {
+    if (index === 0 || !/[\p{L}\p{N}]/u.test(title[index - 1] ?? "")) return true;
+  }
+  return false;
+}
+
+function activityTime(value: string): number {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
 }
 
 export type SessionAttentionPresentation = {

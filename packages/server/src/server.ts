@@ -99,10 +99,18 @@ export async function startServer(options: {
         subscribers.add(socket);
         sendDaemonMessage(socket, source.current(), { requestType: parsed.data.type });
       } else if (parsed.data.type === "get_session_history") {
-        const page: SessionHistoryPage = source.historyPage
-          ? source.historyPage(parsed.data.query, parsed.data.cursor, parsed.data.limit)
-          : { type: "session_history_page", sessions: [], total: 0 };
-        sendDaemonMessage(socket, page, {
+        // Every history request gets exactly one answer, so a client waiting on
+        // it can never stall behind a read failure.
+        let page: SessionHistoryPage;
+        try {
+          page = source.historyPage
+            ? source.historyPage(parsed.data.query, parsed.data.cursor, parsed.data.limit)
+            : { type: "session_history_page", sessions: [], total: 0 };
+        } catch {
+          page = { type: "session_history_page", sessions: [], total: 0,
+            historyWarning: "Saved sessions couldn't be read. Agent Visor will try again." };
+        }
+        sendDaemonMessage(socket, { ...page, id: parsed.data.id }, {
           requestType: parsed.data.type,
           requestId: parsed.data.id,
         });
@@ -184,34 +192,6 @@ export async function startServer(options: {
           requestId: parsed.data.id,
           sessionId: parsed.data.sessionId,
         });
-      } else if (parsed.data.type === "retry_detection") {
-        try {
-          const error = source.retryDetection
-            ? await source.retryDetection(parsed.data.sessionId)
-            : "Session detection retry is unavailable.";
-          sendDaemonMessage(socket, {
-            type: "native_action_result",
-            id: parsed.data.id,
-            ok: !error,
-            ...(error ? { error } : {}),
-          }, {
-            requestType: parsed.data.type,
-            requestId: parsed.data.id,
-            sessionId: parsed.data.sessionId,
-          });
-        } catch (error) {
-          reportRequestFailure(error);
-          sendDaemonMessage(socket, {
-            type: "native_action_result",
-            id: parsed.data.id,
-            ok: false,
-            error: requestFailureMessage(error),
-          }, {
-            requestType: parsed.data.type,
-            requestId: parsed.data.id,
-            sessionId: parsed.data.sessionId,
-          });
-        }
       } else if (parsed.data.type === "resume_session") {
         try {
           const result = source.resumeSession

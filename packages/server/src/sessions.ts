@@ -242,8 +242,6 @@ export interface SessionSnapshotSource {
   acknowledgeFailure?(sessionId: string): void;
   /** Answer a pending approval or question (notification Allow/Deny). */
   respondToPendingAction?(response: PendingActionResponse): Promise<string | undefined>;
-  /** Explicitly refresh detection for one currently unavailable row. */
-  retryDetection?(sessionId: string): Promise<string | undefined>;
   focusSession?(sessionId: string): Promise<string | undefined>;
   resumeSession?(sessionId: string): Promise<ResumeResult>;
   historyPage?(query?: string, cursor?: string, limit?: number): SessionHistoryPage;
@@ -1345,29 +1343,6 @@ export class SessionRepository {
       .find(({ id }) => id === sessionId);
     return projected?.presence?.state === "unknown"
       || this.transcriptRecordBySession.get(sessionId)?.presence?.state === "unknown";
-  }
-
-  async retryDetection(sessionId: string): Promise<string | undefined> {
-    const session = sessionPresenceProjection(this.snapshotValue.sessions).sessions
-      .find(({ id }) => id === sessionId);
-    if (!session) {
-      // A provider outage can leave a previously verified open record only in
-      // retained History. The Sessions renderer projects that exact row to
-      // unavailable and offers Retry; accept it here without inventing a
-      // route or treating a closed/authoritative History record as live.
-      const retained = this.retainedHistory?.get(sessionId);
-      if (!retained || retained.closedAt !== undefined
-        || !this.providerInventoryUnavailable.has(retained.provider)) {
-        return "Detection retry is only available while this session's status is unavailable.";
-      }
-      await this.refresh();
-      return undefined;
-    }
-    if (session.presence?.state !== "unknown") {
-      return "Detection retry is only available while this session's status is unavailable.";
-    }
-    await this.refresh();
-    return undefined;
   }
 
   private async refreshProviders(): Promise<SessionSnapshot> {

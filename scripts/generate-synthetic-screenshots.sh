@@ -34,15 +34,15 @@ fi
 assert_fixture_copy() {
     local copy
     local required_copy=(
-        "Search all sessions"
+        "Search sessions"
         "Needs you"
-        "Ready to continue"
-        "In progress"
-        "History"
+        "Ready · Unopened"
+        "Working"
+        "Saved"
+        "Can’t open until Agent Visor can check it"
         "Open in Codex"
-        "Open in Claude Code"
-        "Open in Cursor"
-        "Open in Pi"
+        "Resume"
+        "Actions"
         "Accessibility"
         "Notifications"
         "Content size"

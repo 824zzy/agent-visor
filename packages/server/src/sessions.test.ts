@@ -1145,10 +1145,6 @@ describe("SessionRepository", () => {
 
       expect(unavailable.historyPage("outage")).toMatchObject({ total: 0, sessions: [] });
       expect(unavailable.current().sessions).not.toContainEqual(expect.objectContaining({ id: record.id }));
-      // A retained-only row is projected as unavailable in the mixed
-      // Sessions view. Retry must accept that exact retained identity even
-      // though it is not present in the live snapshot.
-      await expect(unavailable.retryDetection(record.id)).resolves.toBeUndefined();
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -1535,7 +1531,6 @@ describe("SessionRepository", () => {
       expect(row.sourceProfile).toBe("claude-copilot");
       expect(row.controlTarget).toBeUndefined();
       expect(restarted.historyPage("Restart provenance")).toMatchObject({ total: 0, sessions: [] });
-      await expect(restarted.retryDetection(id)).resolves.toBeUndefined();
 
       outage = false;
       const recoveredLive = await restarted.refresh();
