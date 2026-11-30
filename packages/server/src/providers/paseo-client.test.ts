@@ -162,7 +162,8 @@ it("keeps a legacy connection-scoped Paseo directory live for a custom-profile q
   try {
     await repository.refresh();
     f.update({ ...base, updatedAt: "2026-10-30T20:00:01.000Z", pendingPermissions: [{}], attentionReason: "permission" });
-    await expect.poll(() => menuPresentation(repository.current(), []).pills[0]?.phase,
+    // Pin the clock: the menu hides sessions older than seven days.
+    await expect.poll(() => menuPresentation(repository.current(), [], Date.parse("2026-10-30T20:00:02.000Z")).pills[0]?.phase,
       { interval: 5, timeout: 200 }).toBe("needs_you");
     expect(repository.current().sessions[0]?.sourceProfile).toBe("claude-copilot");
     // Legacy directory slots belong to this connection and have no release RPC.
