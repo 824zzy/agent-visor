@@ -1087,8 +1087,12 @@ export class ClaudeProvider implements ProviderAdapter {
         observedAt: snapshot.startedAt,
       },
     };
+    // A CLI that cannot list agents (too old, or not installed) is a missing
+    // capability, not an outage: without a last good inventory, discover as
+    // if no inventory were configured, so live frontend evidence stays open.
+    // Failed reads of a supported command remain outages.
     return {
-      outage: result.kind !== "unsupported" || result.reason !== "config_root",
+      outage: result.kind !== "unsupported",
       mode: result.kind === "unsupported" && result.reason === "config_root"
         ? "blocked" : "legacy",
     };

@@ -247,6 +247,36 @@ describe("Claude agent-view integration", () => {
     expect(menuPresentation(closed, [], fixture.environment.clock.valueOf()).pills).toEqual([]);
   });
 
+  it.each([
+    ["an older CLI without agents --json", "command_unavailable"],
+    ["no Claude CLI", "executable_missing"],
+  ] as const)("keeps a live interactive conversation open with %s", async (_label, reason) => {
+    const environment = new FixtureEnvironment();
+    addProcess(environment, 900, executable);
+    addMetadata(environment, 900, { sessionId: ccID, cwd, kind: "interactive", status: "busy", name: "Live conversation" });
+    environment.inventory = { kind: "unsupported", root: home + "/.claude", reason, startedAt: nowMs, completedAt: nowMs };
+
+    const snapshot = await repository(environment).refresh();
+    // The metadata/process binding is exact frontend evidence. A CLI that
+    // cannot list background agents is a missing capability, not an outage.
+    expect(snapshot.sessions.find(({ id }) => id === ccID)).toMatchObject({
+      presence: { state: "open", evidence: "frontend" },
+    });
+    expect(menuPresentation(snapshot, [], nowMs).pills.map(({ id }) => id)).toContain(ccID);
+  });
+
+  it("still marks live presence unavailable while a supported inventory read is failing", async () => {
+    const environment = new FixtureEnvironment();
+    addProcess(environment, 900, executable);
+    addMetadata(environment, 900, { sessionId: ccID, cwd, kind: "interactive", status: "busy", name: "Live conversation" });
+    environment.inventory = { kind: "failure", root: home + "/.claude", reason: "timed_out", startedAt: nowMs, completedAt: nowMs };
+
+    const snapshot = await repository(environment).refresh();
+    expect(snapshot.sessions.find(({ id }) => id === ccID)).toMatchObject({
+      presence: { state: "unknown", evidence: "unavailable" },
+    });
+  });
+
   it("falls back to the Claude project path for an unrecognized Saved inventory state", async () => {
     const environment = new FixtureEnvironment();
     environment.inventory = inventorySuccess([
