@@ -99,6 +99,18 @@ AV_NATIVE_HELPER_SIGN_IDENTITY='AgentVisor Release' scripts/build-native-helper.
 
 The script never creates or rotates a certificate.
 
+To keep Accessibility grants across local Electron rebuilds on a Mac without
+the pinned release identity, create the dev identity once with
+`scripts/dev-sign-setup.sh`, then package with it:
+
+```sh
+AV_SIGN_IDENTITY='AgentVisor Dev' scripts/package-electron.sh
+```
+
+This `local-dev` mode signs the app and helper with that certificate, so their
+designated requirements name the certificate rather than a changing code hash.
+It is local only: release validation still requires the pinned identity.
+
 It packages the executable as a background helper application. This preserves its signed identity and gives modern notifications a valid bundle identity.
 
 The daemon starts that application through Launch Services and retries once after 250 milliseconds if startup fails. A clean close first invalidates Pi restoration authority. An unexpected socket close preserves the latest atomic active snapshot. The helper freezes that snapshot when macOS announces system power-off.
