@@ -22,8 +22,10 @@ public enum NativeMenuApplicationEdgePolicy {
         guard let first = items.first, let last = items.last,
               first.minX - source.minX <= 80,
               zip(items, items.dropFirst()).allSatisfy({
+                  // macOS 27 reports neighbouring items sharing a one-point
+                  // border. Deeper overlap still marks an inconsistent reading.
                   let gap = $1.minX - $0.maxX
-                  return gap >= -0.5 && gap <= 50
+                  return gap >= -1.5 && gap <= 50
               }) else { return nil }
 
         let width = last.maxX - source.minX
