@@ -315,6 +315,52 @@ describe("menu presentation", () => {
     ]);
   });
 
+  it("packs a Saved catalog conversation with an Open route as a gray recent shortcut after active pills", () => {
+    // Shape of an unloaded Codex Desktop thread: catalog evidence, explicit
+    // non-ambient provider flag, and a usable original-app route.
+    const saved = {
+      ...snapshot.sessions[0]!,
+      id: "codex-saved",
+      title: "Plan document cleanup",
+      source: "Codex",
+      owner: "Codex",
+      section: "history" as const,
+      updatedAt: "2026-08-22T21:30:00.000Z",
+      presence: { state: "unknown" as const, evidence: "catalog" as const, observedAt: "2026-08-22T21:59:00.000Z" },
+      sessionState: { conversation: "open" as const, turn: "ready" as const },
+      sessionClass: "interactive" as const,
+      canOpenOwner: true,
+      ambientEligible: false,
+    } satisfies SessionSnapshot["sessions"][number];
+
+    const presentation = menuPresentation({ ...snapshot, sessions: [saved] }, []);
+    expect(presentation.pills.map(({ id }) => id)).toEqual(["codex-saved"]);
+    expect(presentation.pills[0]).toMatchObject({ phase: "history", defaultOverflowEligible: true });
+  });
+
+  it("keeps retained inventory and archived Saved rows out of the menu bar", () => {
+    const base = {
+      ...snapshot.sessions[0]!,
+      section: "history" as const,
+      updatedAt: "2026-08-22T21:30:00.000Z",
+      sessionClass: "interactive" as const,
+      canOpenOwner: true,
+      ambientEligible: false,
+    };
+    const retainedJob = {
+      ...base, id: "claude-retained-job", source: "Claude Code", owner: "Ghostty",
+      presence: { state: "unknown" as const, evidence: "authoritative_inventory" as const, observedAt: "2026-08-22T21:59:00.000Z" },
+    } satisfies SessionSnapshot["sessions"][number];
+    const archived = {
+      ...base, id: "codex-archived", source: "Codex", owner: "Codex",
+      presence: { state: "unknown" as const, evidence: "catalog" as const, observedAt: "2026-08-22T21:59:00.000Z" },
+      sessionState: { conversation: "archived" as const, turn: "ready" as const },
+    } satisfies SessionSnapshot["sessions"][number];
+
+    const pills = menuPresentation({ ...snapshot, sessions: [retainedJob, archived] }, []).pills;
+    expect(pills.map(({ id }) => id)).toEqual([]);
+  });
+
   it("presents a successful catalog row as Saved when its original-app route is usable", () => {
     const catalog = {
       ...snapshot.sessions[0]!,

@@ -237,11 +237,15 @@ describe("Paseo session pills", () => {
         ambientEligible: false,
       }),
     ]));
-    expect(menuPresentation(snapshot, [], now.valueOf()).pills.map(({ id }) => id))
-      .toEqual([`paseo:srv_local:${agentId}`]);
+    // Active candidates first, then the Saved record as a gray recent shortcut.
+    expect(menuPresentation(snapshot, [], now.valueOf()).pills.map(({ id, phase }) => ({ id, phase })))
+      .toEqual([
+        { id: `paseo:srv_local:${agentId}`, phase: "working" },
+        { id: "paseo:srv_local:saved-id", phase: "history" },
+      ]);
   });
 
-  it("keeps Saved Paseo catalog rows out of ambient pills through repeated uncertainty", async () => {
+  it("keeps Saved Paseo catalog rows as gray shortcuts, never active pills, through repeated uncertainty", async () => {
     let phase: "running" | "idle" = "running";
     const provenID = "proven-runtime";
     const catalogID = "catalog-only";
@@ -282,16 +286,15 @@ describe("Paseo session pills", () => {
       }),
     ]));
     const unknown = await repository.refresh();
-    expect(menuPresentation(unknown, [], now.valueOf()).pills.map(({ id }) => id))
-      .toEqual([]);
+    expect(menuPresentation(unknown, [], now.valueOf()).pills.map(({ lifecycleStatus }) => lifecycleStatus))
+      .toEqual(["saved", "saved"]);
     expect(unknown.sessions.find(({ id }) => id === `paseo:srv_local:${provenID}`))
       .toMatchObject({ presence: { state: "unknown", evidence: "catalog" }, ambientEligible: false });
 
     const repeatedUnknown = await repository.refresh();
-    expect(menuPresentation(repeatedUnknown, [], now.valueOf()).pills.map(({ id }) => id))
-      .toEqual([]);
-    expect(menuPresentation(repeatedUnknown, [], now.valueOf()).pills)
-      .not.toEqual(expect.arrayContaining([{ id: `paseo:srv_local:${catalogID}` }]));
+    // Repeated uncertainty never promotes them past gray Saved shortcuts.
+    expect(menuPresentation(repeatedUnknown, [], now.valueOf()).pills.map(({ lifecycleStatus }) => lifecycleStatus))
+      .toEqual(["saved", "saved"]);
 
     phase = "running";
     const recovered = await repository.refresh();

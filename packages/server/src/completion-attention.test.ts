@@ -86,7 +86,11 @@ it("keeps a safely openable unloaded completion in pills without claiming live p
     inspector: { status: "Saved", detailRows: [{ label: "Review", value: "Unopened" }] } }]);
   repository.setControls({ focus: async () => undefined });
   expect(await repository.focusSession(row.id)).toBeUndefined();
-  expect(menuPresentation(repository.current(), [], now.valueOf()).pills).toEqual([]);
+  // Reviewed, it falls back to a gray Saved shortcut instead of leaving the menu bar.
+  expect(menuPresentation(repository.current(), [], now.valueOf()).pills)
+    .toMatchObject([{ id: "finished", lifecycleStatus: "saved", attentionTier: "acknowledged_ready",
+      inspector: { status: "Saved" } }]);
+  expect(menuPresentation(repository.current(), [], now.valueOf()).pills[0]?.completionUnseen).toBeUndefined();
 });
 
 it("acknowledges an openable closed completion only after its exact navigation succeeds", async () => {

@@ -124,12 +124,19 @@ function isAmbientSession(session: SessionSnapshot["sessions"][number]): boolean
     && session.sessionState?.conversation !== "archived"
     && (session.claudePresence === undefined
       || session.claudePresence === "interactive" || session.claudePresence === "conversation")) return true;
-  // Saved is a shared presentation of retained evidence, not ambient proof.
-  // Ignore stale explicit eligibility when a catalog/inventory row is now
-  // presented as Saved; genuine unavailable observations retain their prior
-  // bounded pill behavior below.
+  // Saved is retained evidence, not ambient proof, so it never becomes an
+  // active pill. A Saved catalog conversation with a usable Open route (the
+  // only kind menuPresentation passes here) is still a gray recent shortcut
+  // that fills spare space after active pills (docs/native-menu.md).
+  // Retained inventory, such as Claude background jobs, is a resumable
+  // catalog rather than a shortcut, and parked terminals offer only attach.
   if (session.presence?.state === "unknown"
-    && sessionPresencePresentation(session).group === "history") return false;
+    && sessionPresencePresentation(session).group === "history") {
+    return session.presence.evidence === "catalog"
+      && session.sessionClass !== "automation" && session.sessionClass !== "terminal"
+      && !session.managedBy && !session.codexAttachedParentId
+      && session.sessionState?.conversation !== "archived";
+  }
   if (session.presence?.state === "unknown" && session.ambientEligible !== true) return false;
   return session.sessionClass !== "automation" && !session.managedBy
     && session.presence?.state !== "closed"

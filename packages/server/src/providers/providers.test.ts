@@ -1750,7 +1750,7 @@ describe("live provider adapters", () => {
       await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: "cursor-history" }, repository, effects);
       expect(opened).toHaveBeenCalledWith(cwd);
       expect(effects).not.toHaveBeenCalled();
-      expect(presentation.pills).toEqual([]);
+      expect(presentation.pills).toMatchObject([{ id: "cursor-history", phase: "history" }]);
       expect(presentation.navigatorPills[0]).toMatchObject({
         owner: "Cursor", lifecycleStatus: "saved", subtitle: cwd,
       });
@@ -1869,8 +1869,8 @@ describe("live provider adapters", () => {
     });
     expect(switcherSections(snapshot.sessions)).toEqual(["history"]);
     const menu = menuPresentation(snapshot, [], now.valueOf());
-    expect(menu.pills).toEqual([]);
-    expect(menu.pills.map(({ id }) => id)).not.toContain(saved.id);
+    // An observed CLI process is not Current presence: the row is only a gray Saved shortcut.
+    expect(menu.pills.map(({ id, phase }) => ({ id, phase }))).toEqual([{ id: saved.id, phase: "history" }]);
   });
 
   it("keeps a failed Cursor source-history read unavailable after a saved observation", async () => {
@@ -2027,7 +2027,7 @@ describe("live provider adapters", () => {
     expect(switcherResults(mixed.sessions, "").filter((session) => sessionPresentation(session).section === "history"))
       .toEqual([expect.objectContaining({ id: mixedZed.id, lifecycleStatus: "saved" })]);
     const mixedMenu = menuPresentation(mixed, [], now.valueOf());
-    expect(mixedMenu.pills.map(({ id }) => id)).not.toContain(mixedZed.id);
+    expect(mixedMenu.pills.find(({ id }) => id === mixedZed.id)).toMatchObject({ phase: "history" });
     expect(mixedMenu.navigatorPills.find(({ id }) => id === mixedZed.id)).toMatchObject({
       id: mixedZed.id,
       lifecycleStatus: "saved",

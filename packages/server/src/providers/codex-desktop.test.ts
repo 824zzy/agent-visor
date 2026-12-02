@@ -133,7 +133,9 @@ describe("Codex Desktop live presence", () => {
     expect(menuPresentation(snapshot, [], environment.now().valueOf()).pills.map(pill => pill.id)).toContain(current);
     expect(menuPresentation(snapshot, [], environment.now().valueOf()).pills.map(pill => pill.id)).toContain(saved);
     repository.acknowledgeReady(saved);
-    expect(menuPresentation(repository.current(), [], environment.clock).pills.map(pill => pill.id)).not.toContain(saved);
+    // Reviewed, the Saved thread stays as a gray shortcut rather than a Ready pill.
+    expect(menuPresentation(repository.current(), [], environment.clock).pills.find(pill => pill.id === saved))
+      .toMatchObject({ lifecycleStatus: "saved", attentionTier: "acknowledged_ready" });
     expect(repository.transcriptRecord(current)?.controlTarget).toEqual({ kind: "codex_thread",
       target: { pid: 9000, home: path.join(environment.home, ".codex"), threadId: current } });
   });
@@ -159,7 +161,8 @@ describe("Codex Desktop live presence", () => {
     expect(menuPresentation(snapshot, [], environment.clock).pills).toHaveLength(2);
     repository.acknowledgeReady(current);
     repository.acknowledgeReady(saved);
-    expect(menuPresentation(repository.current(), [], environment.clock).pills).toEqual([]);
+    expect(menuPresentation(repository.current(), [], environment.clock).pills.map(pill => [pill.lifecycleStatus, pill.completionUnseen]))
+      .toEqual([["saved", undefined], ["saved", undefined]]);
   });
 
   it("preserves a verified live CLI route even when Desktop also holds the same transcript", async () => {
