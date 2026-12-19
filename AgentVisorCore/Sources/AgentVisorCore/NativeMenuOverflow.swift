@@ -64,6 +64,12 @@ public struct NativeMenuOverflowSnapshot {
     public func pill(id: String) -> NativeHelperPill? {
         pillsByID[id]
     }
+
+    public static func metadata(for pill: NativeHelperPill) -> String {
+        [pill.source, pill.project]
+            .compactMap { value in value.flatMap { $0.isEmpty ? nil : $0 } }
+            .joined(separator: " · ")
+    }
 }
 
 public struct NativeMenuOverflowView: View {
@@ -239,7 +245,7 @@ public struct NativeMenuOverflowView: View {
                 Text(pill.title)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
-                Text(metadata(for: pill))
+                Text(NativeMenuOverflowSnapshot.metadata(for: pill))
                     .font(.system(size: 10))
                     .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                     .lineLimit(1)
@@ -322,10 +328,6 @@ public struct NativeMenuOverflowView: View {
         case .dismiss:
             onDismiss()
         }
-    }
-
-    private func metadata(for pill: NativeHelperPill) -> String {
-        [pill.source, pill.project].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func sectionTitle(for phase: NativeHelperPillPhase) -> String {

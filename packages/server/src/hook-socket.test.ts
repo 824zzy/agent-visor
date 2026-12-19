@@ -241,6 +241,37 @@ describe("hook socket", () => {
 
     expect(repository.current().sessions).toEqual([]);
   });
+
+  it("accepts hook events without cwd and omits the cwd property while dropping empty cwd", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-hooks-"));
+    const socketPath = path.join(root, "hooks.sock");
+    const repository = new SessionRepository([]);
+    running = await startHookSocket({ socketPath, repository });
+
+    await send(socketPath, {
+      session_id: "empty-cwd",
+      cwd: "",
+      event: "Stop",
+      status: "idle",
+      agent: "auggie",
+    });
+    await send(socketPath, {
+      session_id: "personal-1",
+      event: "Stop",
+      status: "idle",
+      agent: "auggie",
+    });
+
+    await expect.poll(() => repository.hookRecord("personal-1")?.event).toBe("Stop");
+    const record = repository.hookRecord("personal-1");
+    expect(record).toBeDefined();
+    expect("cwd" in record!).toBe(false);
+    expect(repository.hookRecord("empty-cwd")).toBeUndefined();
+    const published = repository.current().sessions.find((session) => session.id === "personal-1");
+    expect(published).toBeDefined();
+    expect("cwd" in published!).toBe(false);
+    expect("project" in published!).toBe(false);
+  });
 });
 
 function pythonHook(socketPath: string, input: unknown): Promise<string> {

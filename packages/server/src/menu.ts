@@ -147,9 +147,9 @@ function presentationPill(
   session: MenuSession,
   priority: number,
 ) {
-  const title = (session.sessionClass === "automation"
-    ? `Codex automation · ${session.project}`
-    : session.source === "Codex" && session.title === "Codex session"
+  const title = (session.source === "Codex" && session.sessionClass === "automation"
+    ? (session.project ? `Codex automation · ${session.project}` : "Codex automation")
+    : session.source === "Codex" && session.title === "Codex session" && session.project
     ? `Codex · ${session.project}`
     : session.title).slice(0, 256);
   const sourceLabel = session.source === "Codex" && session.owner.startsWith("Codex ·")
@@ -178,7 +178,7 @@ function presentationPill(
     title,
     subtitle,
     source: sourceLabel,
-    project: session.project,
+    ...(session.project ? { project: session.project } : {}),
     ...(session.canOpenOwner ? { owner: session.owner } : {}),
     ...(session.attentionTier ? { attentionTier: session.attentionTier } : {}),
     ...(session.completionUnseen ? { completionUnseen: true } : {}),
@@ -190,7 +190,7 @@ function presentationPill(
       status: lifecycle.label,
       runtimeItems: [runtimeSource(session.source, session.owner)],
       detailRows,
-      projectPath: displayPath(session.cwd),
+      ...(session.cwd ? { projectPath: displayPath(session.cwd) } : {}),
       activityAt: session.updatedAt,
     },
     phase: session.section,
@@ -205,7 +205,7 @@ function presentationPill(
       ...(presence.attention?.evidence === "last_known" ? [presence.attention.label] : []),
       ...(presence.group === "history" && session.completionUnseen ? ["Unopened"] : []),
       sourceLabel,
-      session.project,
+      ...(session.project ? [session.project] : []),
       ...(session.managedBy ? [`Managed by ${session.managedBy}`] : []),
     ].join(", "),
   };

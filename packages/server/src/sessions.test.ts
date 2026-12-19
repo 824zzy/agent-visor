@@ -11,6 +11,7 @@ import {
 import {
   TRANSCRIPT_STALE_CEILING_MS,
   sessionPresenceProjection,
+  sessionSnapshotSchema,
   type NativeHelperGhosttyResumeDispatch,
 } from "@agent-visor/protocol";
 import { processInstanceToken } from "./providers/shared.js";
@@ -3795,6 +3796,69 @@ describe("SessionRepository", () => {
       },
     });
     expect(repository.transcriptRecord("pi-1")?.messageTransport).toBeUndefined();
+  });
+
+  it("omits project and cwd for workspace-less sessions while preserving single and multi-folder labels", async () => {
+    const provider: ProviderAdapter = {
+      id: "pi",
+      async discover() {
+        return [
+          {
+            id: "personal-1",
+            provider: "pi",
+            title: "Personal Q&A",
+            subtitle: "Ready to continue",
+            owner: "Pi",
+            section: "ready",
+            turnState: "ready",
+            updatedAt: "2026-08-22T08:02:00.000Z",
+            canOpenOwner: true,
+          },
+          {
+            id: "single-folder-1",
+            provider: "pi",
+            title: "Single repo",
+            subtitle: "Working",
+            cwd: "/Users/me/Codes/agent-visor",
+            owner: "Pi",
+            section: "working",
+            turnState: "working",
+            updatedAt: "2026-08-22T08:01:00.000Z",
+            canOpenOwner: true,
+          },
+          {
+            id: "multi-folder-1",
+            provider: "pi",
+            title: "Multi repo",
+            subtitle: "Working",
+            project: "agent-visor +1",
+            cwd: "/Users/me/Codes/agent-visor",
+            owner: "Pi",
+            section: "working",
+            turnState: "working",
+            updatedAt: "2026-08-22T08:00:00.000Z",
+            canOpenOwner: true,
+          },
+        ];
+      },
+    };
+    const repository = new SessionRepository([provider]);
+
+    const snapshot = await repository.refresh();
+
+    expect(sessionSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    const personal = snapshot.sessions.find((session) => session.id === "personal-1");
+    expect(personal).toBeDefined();
+    expect("project" in personal!).toBe(false);
+    expect("cwd" in personal!).toBe(false);
+    expect(snapshot.sessions.find((session) => session.id === "single-folder-1")).toMatchObject({
+      project: "agent-visor",
+      cwd: "/Users/me/Codes/agent-visor",
+    });
+    expect(snapshot.sessions.find((session) => session.id === "multi-folder-1")).toMatchObject({
+      project: "agent-visor +1",
+      cwd: "/Users/me/Codes/agent-visor",
+    });
   });
 
 });

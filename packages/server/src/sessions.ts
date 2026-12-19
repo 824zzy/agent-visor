@@ -121,7 +121,7 @@ export type DiscoveredProviderSession = {
   title?: string;
   subtitle?: string;
   project?: string;
-  cwd: string;
+  cwd?: string;
   owner: string;
   sourceProfile?: SessionSummary["sourceProfile"];
   section: SessionSection;
@@ -293,7 +293,7 @@ export interface ProviderAdapter {
 
 export type HookSessionEvent = {
   sessionId: string;
-  cwd: string;
+  cwd?: string;
   provider: Exclude<ProviderID, "zed">;
   event: string;
   status: string;
@@ -747,7 +747,7 @@ export class SessionRepository {
       const session = piSessions.get(hook.sessionId);
       const target = session?.controlTarget;
       if (hook.provider !== "pi" || hook.event === "SessionEnd"
-        || hook.pid === undefined || !hook.tty || !hook.sessionFile
+        || hook.pid === undefined || !hook.tty || !hook.sessionFile || !hook.cwd
         || !isPersistedRegularFile(hook.sessionFile) || !isExistingDirectory(hook.cwd)
         || session?.provider !== "pi" || session.owner !== "Ghostty"
         || !session.transcriptPath
@@ -771,7 +771,7 @@ export class SessionRepository {
       const hasFreshDiscovery = (this.piRuntimeDiscoveryGeneration.get(sessionId) ?? Infinity)
         < this.piDiscoveryGeneration;
       if ((hook.sessionFile && !isPersistedRegularFile(hook.sessionFile))
-        || !isExistingDirectory(hook.cwd)
+        || !hook.cwd || !isExistingDirectory(hook.cwd)
         || (hasFreshDiscovery && session?.owner !== "Ghostty")) {
         removeCandidateSessionIds.add(sessionId);
       }
@@ -2717,7 +2717,7 @@ function hookSession(hook: HookSessionEvent): DiscoveredProviderSession {
   return {
     id: hook.sessionId,
     provider: hook.provider,
-    cwd: hook.cwd,
+    ...(hook.cwd ? { cwd: hook.cwd } : {}),
     owner: hookOwner(hook),
     section: phase.section,
     turnState: phase.turnState,
@@ -2908,44 +2908,48 @@ function normalize(discovered: DiscoveredProviderSession[]): SessionSummary[] {
   }
 
   return [...byID.values()]
-    .map((session): SessionSummary => ({
-      id: session.id,
-      title: sessionDisplayTitle(session.title) || `${providerNames[session.provider]} session`,
-      subtitle: [
-        ...(session.managedBy ? [`Managed by ${session.managedBy}`] : []),
-        session.subtitle?.trim(),
-      ].filter(Boolean).join(" · "),
-      source: providerNames[session.provider],
-      ...(session.sourceProfile ? { sourceProfile: session.sourceProfile } : {}),
-      project: session.project?.trim() || path.basename(session.cwd) || session.cwd,
-      owner: ownerForPublicDestination(session),
-      cwd: session.cwd,
-      section: session.section,
-      updatedAt: session.updatedAt,
-      canOpenOwner: session.canOpenOwner,
-      lifecycleStatus: lifecycleStatusFor(session),
-      ...(session.presence ? { presence: session.presence } : {}),
-      ...(session.attention ? { attention: session.attention } : {}),
-      ...(session.canRemoveHistory !== undefined ? { canRemoveHistory: session.canRemoveHistory } : {}),
-      ...(session.sessionClass ? { sessionClass: session.sessionClass } : {}),
-      ...(session.ambientEligible !== undefined ? { ambientEligible: session.ambientEligible } : {}),
-      ...(session.retainedShortcut ? { retainedShortcut: true } : {}),
-      ...(session.controlTarget?.kind === "cursor_claude_tab" && session.controlTarget.restored && session.controlTarget.tab
-        && session.canOpenOwner ? { restoredCursorTab: true as const } : {}),
-      ...(session.claudePresence ? { claudePresence: session.claudePresence } : {}),
-      ...(session.managedBy ? { managedBy: session.managedBy } : {}),
-      ...(session.codexAttachedParentId ? { codexAttachedParentId: session.codexAttachedParentId } : {}),
-      ...(session.attentionTier ? { attentionTier: session.attentionTier } : {}),
-      ...(session.completionUnseen ? { completionUnseen: true } : {}),
-      ...(session.failureAlert !== undefined ? { failureAlert: session.failureAlert } : {}),
-      ...(session.runningAgents ? { runningAgents: session.runningAgents } : {}),
-      ...(session.resumeState ? { resumeState: session.resumeState } : {}),
-      ...(session.resumeReason ? { resumeReason: session.resumeReason } : {}),
-      ...(session.repairKind ? { repairKind: session.repairKind } : {}),
-      ...(session.repairFields ? { repairFields: session.repairFields } : {}),
-      ...(session.conversationState || session.turnState
-        ? { sessionState: resolveSessionState(session) } : {}),
-    }))
+    .map((session): SessionSummary => {
+      const cwd = session.cwd || undefined;
+      const project = session.project?.trim() || (cwd ? path.basename(cwd) || cwd : undefined);
+      return {
+        id: session.id,
+        title: sessionDisplayTitle(session.title) || `${providerNames[session.provider]} session`,
+        subtitle: [
+          ...(session.managedBy ? [`Managed by ${session.managedBy}`] : []),
+          session.subtitle?.trim(),
+        ].filter(Boolean).join(" · "),
+        source: providerNames[session.provider],
+        ...(session.sourceProfile ? { sourceProfile: session.sourceProfile } : {}),
+        ...(project ? { project } : {}),
+        owner: ownerForPublicDestination(session),
+        ...(cwd ? { cwd } : {}),
+        section: session.section,
+        updatedAt: session.updatedAt,
+        canOpenOwner: session.canOpenOwner,
+        lifecycleStatus: lifecycleStatusFor(session),
+        ...(session.presence ? { presence: session.presence } : {}),
+        ...(session.attention ? { attention: session.attention } : {}),
+        ...(session.canRemoveHistory !== undefined ? { canRemoveHistory: session.canRemoveHistory } : {}),
+        ...(session.sessionClass ? { sessionClass: session.sessionClass } : {}),
+        ...(session.ambientEligible !== undefined ? { ambientEligible: session.ambientEligible } : {}),
+        ...(session.retainedShortcut ? { retainedShortcut: true } : {}),
+        ...(session.controlTarget?.kind === "cursor_claude_tab" && session.controlTarget.restored && session.controlTarget.tab
+          && session.canOpenOwner ? { restoredCursorTab: true as const } : {}),
+        ...(session.claudePresence ? { claudePresence: session.claudePresence } : {}),
+        ...(session.managedBy ? { managedBy: session.managedBy } : {}),
+        ...(session.codexAttachedParentId ? { codexAttachedParentId: session.codexAttachedParentId } : {}),
+        ...(session.attentionTier ? { attentionTier: session.attentionTier } : {}),
+        ...(session.completionUnseen ? { completionUnseen: true } : {}),
+        ...(session.failureAlert !== undefined ? { failureAlert: session.failureAlert } : {}),
+        ...(session.runningAgents ? { runningAgents: session.runningAgents } : {}),
+        ...(session.resumeState ? { resumeState: session.resumeState } : {}),
+        ...(session.resumeReason ? { resumeReason: session.resumeReason } : {}),
+        ...(session.repairKind ? { repairKind: session.repairKind } : {}),
+        ...(session.repairFields ? { repairFields: session.repairFields } : {}),
+        ...(session.conversationState || session.turnState
+          ? { sessionState: resolveSessionState(session) } : {}),
+      };
+    })
     .sort((left, right) =>
       right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id));
 }
@@ -3109,6 +3113,7 @@ function retainedHistoryObservation(
     && session.presence?.state === "open"
     && session.controlTarget?.kind === "url";
   if (!isClaudeObserved && !isClaudeDesktopObserved && !isCodexObserved && !isPaseoObserved) return undefined;
+  if (!session.cwd) return undefined;
   const title = sessionDisplayTitle(session.title) || `${providerNames[session.provider]} session`;
   const project = session.project?.trim() || path.basename(session.cwd) || session.cwd;
   const ambientEligible = session.ambientEligible === false

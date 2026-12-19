@@ -81,9 +81,25 @@ public struct NativeHelperSessionInspector: Codable, Equatable, Sendable {
     public let status: String
     public let runtimeItems: [String]
     public let detailRows: [NativeHelperSessionInspectorRow]
-    public let projectPath: String
+    public let projectPath: String?
     public let activityAt: String
     public let context: NativeHelperSessionInspectorContext?
+
+    public init(
+        status: String,
+        runtimeItems: [String],
+        detailRows: [NativeHelperSessionInspectorRow],
+        projectPath: String? = nil,
+        activityAt: String,
+        context: NativeHelperSessionInspectorContext? = nil
+    ) {
+        self.status = status
+        self.runtimeItems = runtimeItems
+        self.detailRows = detailRows
+        self.projectPath = projectPath
+        self.activityAt = activityAt
+        self.context = context
+    }
 }
 
 public struct NativeHelperPill: Codable, Equatable {
@@ -1869,12 +1885,13 @@ private func hasStrictUsageFields(_ object: [String: Any]) -> Bool {
 private func hasStrictInspectorFields(_ value: Any) -> Bool {
     guard let inspector = value as? [String: Any] else { return false }
     let required: Set<String> = [
-        "status", "runtimeItems", "detailRows", "projectPath", "activityAt",
+        "status", "runtimeItems", "detailRows", "activityAt",
     ]
     let keys = Set(inspector.keys)
-    guard keys.isSuperset(of: required), keys.isSubset(of: required.union(["context"])),
+    guard keys.isSuperset(of: required), keys.isSubset(of: required.union(["projectPath", "context"])),
           let rows = inspector["detailRows"] as? [[String: Any]] else { return false }
     return rows.allSatisfy { Set($0.keys) == ["label", "value"] }
+        && (inspector["projectPath"].map { $0 is String } ?? true)
         && (inspector["context"].map {
             guard let context = $0 as? [String: Any] else { return false }
             return Set(context.keys) == ["usedLabel", "windowLabel", "percentage"]
@@ -1915,7 +1932,7 @@ private extension NativeHelperSessionInspector {
                 !$0.label.isEmpty && $0.label.count <= 64
                     && !$0.value.isEmpty && $0.value.count <= 512
             }
-            && !projectPath.isEmpty && projectPath.count <= 4_096
+            && (projectPath.map { !$0.isEmpty && $0.count <= 4_096 } ?? true)
             && activityAt.count <= 64
             && NativeHelperTimestamp.parse(activityAt) != nil
             && (context?.isValid ?? true)

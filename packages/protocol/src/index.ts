@@ -153,9 +153,9 @@ export const sessionSummarySchema = z.object({
   source: z.string().min(1),
   /** Display name of a provider-confirmed source profile, separate from session status. */
   sourceProfile: z.string().min(1).max(128).optional(),
-  project: z.string().min(1),
+  project: z.string().min(1).optional(),
   owner: z.string().min(1),
-  cwd: z.string().min(1),
+  cwd: z.string().min(1).optional(),
   section: sessionSectionSchema,
   /** Explicit provider evidence resolved before section/normalization. */
   lifecycleStatus: sessionLifecycleStatusSchema.optional(),
@@ -456,7 +456,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
 
 export const hookEventSchema = z.object({
   session_id: z.string().min(1).max(256),
-  cwd: z.string().min(1).max(4_096),
+  cwd: z.string().min(1).max(4_096).optional(),
   event: z.string().min(1).max(128),
   status: z.string().max(128),
   pid: z.number().int().positive().optional(),
@@ -527,7 +527,7 @@ const nativeHelperSessionInspectorSchema = z.object({
     label: z.string().min(1).max(64),
     value: z.string().min(1).max(512),
   }).strict()).max(8),
-  projectPath: z.string().min(1).max(4_096),
+  projectPath: z.string().min(1).max(4_096).optional(),
   activityAt: z.iso.datetime(),
   context: z.object({
     usedLabel: z.string().min(1).max(64),
@@ -1295,7 +1295,8 @@ function sessionQueryRelevance(
 ): number | undefined {
   if (session.id.toLocaleLowerCase() === needle) return -1;
   const title = session.title.toLocaleLowerCase();
-  const fields = [session.project, session.source, session.owner, session.cwd, session.sourceProfile ?? ""]
+  const fields = [session.project, session.source, session.owner, session.cwd, session.sourceProfile]
+    .filter((value): value is string => Boolean(value))
     .map((value) => value.toLocaleLowerCase());
   let relevance = 0;
   for (const word of words) {
@@ -1600,7 +1601,7 @@ export function sessionSavedSubtitle(
   if (subtitle && !isUnqualifiedTurnCopy) {
     return subtitle;
   }
-  return session.cwd;
+  return session.cwd ?? "";
 }
 
 function sessionAttentionPresentation(

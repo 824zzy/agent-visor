@@ -1072,6 +1072,129 @@ describe("menu presentation", () => {
     });
   });
 
+  it("omits project, inspector projectPath, and empty accessibility segments for workspace-less sessions while preserving multi-folder labels", () => {
+    const presentation = menuPresentation({
+      type: "session_snapshot",
+      revision: 5,
+      sessions: [
+        {
+          id: "ag-personal",
+          title: "Weekend trip ideas",
+          subtitle: "Ready to continue",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "ready",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:58:00.000Z" },
+          sessionState: { conversation: "open", turn: "ready" },
+          updatedAt: "2026-08-22T21:58:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "ag-saved",
+          title: "Saved personal chat",
+          subtitle: "Ready to continue",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "history",
+          presence: { state: "unknown", evidence: "catalog", observedAt: "2026-08-22T21:50:00.000Z" },
+          sessionState: { conversation: "unknown", turn: "ready" },
+          updatedAt: "2026-08-22T21:50:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "ag-multi",
+          title: "Cross-repo refactor",
+          subtitle: "Working",
+          source: "Antigravity",
+          project: "agent-visor +1",
+          owner: "Antigravity",
+          cwd: path.join(os.homedir(), "Codes", "agent-visor"),
+          section: "working",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:00.000Z" },
+          sessionState: { conversation: "open", turn: "working" },
+          updatedAt: "2026-08-22T21:59:00.000Z",
+          canOpenOwner: true,
+        },
+      ],
+    }, []);
+
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "workspace-less-menu",
+      method: "present_pills",
+      params: presentation,
+    }).success).toBe(true);
+
+    const personal = presentation.pills.find((pill) => pill.id === "ag-personal")!;
+    expect("project" in personal).toBe(false);
+    expect("projectPath" in personal.inspector).toBe(false);
+    expect(personal.inspector).toEqual({
+      status: "Ready",
+      runtimeItems: ["Antigravity"],
+      detailRows: [],
+      activityAt: "2026-08-22T21:58:00.000Z",
+    });
+    expect(personal.accessibilityLabel).toBe("Weekend trip ideas, Ready, Antigravity");
+
+    const saved = presentation.pills.find((pill) => pill.id === "ag-saved")!;
+    expect(saved.subtitle).toBe("");
+    expect("project" in saved).toBe(false);
+    expect("projectPath" in saved.inspector).toBe(false);
+
+    const multi = presentation.pills.find((pill) => pill.id === "ag-multi")!;
+    expect(multi.project).toBe("agent-visor +1");
+    expect(multi.inspector.projectPath).toBe("~/Codes/agent-visor");
+    expect(multi.accessibilityLabel).toBe("Cross-repo refactor, Working, Antigravity, agent-visor +1");
+  });
+
+  it("formats non-Codex and workspace-less automations without hardcoding Codex automation", () => {
+    const presentation = menuPresentation({
+      type: "session_snapshot",
+      revision: 6,
+      sessions: [
+        {
+          id: "ag-auto",
+          title: "Nightly changelog",
+          subtitle: "Ready",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "ready",
+          sessionClass: "automation",
+          updatedAt: "2026-08-22T21:59:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "codex-auto-no-project",
+          title: "secret automation prompt",
+          subtitle: "Ready",
+          source: "Codex",
+          owner: "Codex",
+          section: "ready",
+          sessionClass: "automation",
+          updatedAt: "2026-08-22T21:58:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "codex-untitled-no-project",
+          title: "Codex session",
+          subtitle: "Ready",
+          source: "Codex",
+          owner: "Codex",
+          section: "ready",
+          updatedAt: "2026-08-22T21:57:00.000Z",
+          canOpenOwner: true,
+        },
+      ],
+    }, []);
+
+    expect(presentation.pills.map(({ id }) => id)).toEqual(["codex-untitled-no-project"]);
+    expect(presentation.pills[0]?.title).toBe("Codex session");
+    expect(presentation.navigatorPills.find((pill) => pill.id === "ag-auto")?.title)
+      .toBe("Nightly changelog");
+    expect(presentation.navigatorPills.find((pill) => pill.id === "codex-auto-no-project")?.title)
+      .toBe("Codex automation");
+  });
+
   it("routes pill and banner activation to the owner instead of a native action", () => {
     expect(nativeActionFor({
       version: 1,

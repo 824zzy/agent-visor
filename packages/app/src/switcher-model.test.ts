@@ -137,6 +137,39 @@ describe("switcher rows", () => {
     const routed = switcherRow(session("routed", unavailable), now);
     expect(routed).toMatchObject({ canOpen: true, dimmed: false, meta: "Status unavailable · Ghostty · agent-visor · 1h" });
   });
+
+  it("omits project and path metadata for workspace-less sessions while preserving multi-folder labels", () => {
+    const personal: SessionSummary = {
+      id: "ag-personal",
+      title: "Weekend trip ideas",
+      subtitle: "Ready to continue",
+      source: "Antigravity",
+      owner: "Antigravity",
+      section: "ready",
+      ...open("ready"),
+      updatedAt: "2026-08-22T09:58:00.000Z",
+      canOpenOwner: true,
+    };
+    const multiFolder = session("ag-multi", {
+      ...open("working"),
+      title: "Cross-repo refactor",
+      source: "Antigravity",
+      owner: "Antigravity",
+      project: "agent-visor +1",
+      cwd: "/tmp/agent-visor",
+      updatedAt: "2026-08-22T09:58:00.000Z",
+    });
+
+    expect(ids(switcherResults([personal, multiFolder], "antigravity weekend", now))).toEqual(["ag-personal"]);
+    expect(switcherRow(personal, now)).toMatchObject({
+      meta: "Ready · Antigravity · 2m",
+      accessibilityLabel: "Weekend trip ideas, Ready, Antigravity, Open in Antigravity",
+    });
+    expect(switcherRow(multiFolder, now)).toMatchObject({
+      meta: "Working · Antigravity · agent-visor +1 · 2m",
+      accessibilityLabel: "Cross-repo refactor, Working, Antigravity, agent-visor +1, /tmp/agent-visor, Open in Antigravity",
+    });
+  });
 });
 
 describe("switcher actions", () => {

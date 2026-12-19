@@ -138,4 +138,31 @@ final class NativeMenuSessionHoverStateTests: XCTestCase {
         XCTAssertEqual(presentation?.status, "Status unavailable")
         XCTAssertEqual(presentation?.phase, .history)
     }
+
+    func testOmitsProjectRowWhenInspectorProjectPathIsNilAndPreservesMultiFolderDetails() throws {
+        let json = #"{"version":1,"id":"hover-optional-project","method":"present_pills","params":{"pills":[{"id":"ag-personal","title":"Weekend trip ideas","source":"Antigravity","owner":"Antigravity","phase":"ready","priority":0,"accessibilityLabel":"Weekend trip ideas, Ready, Antigravity","inspector":{"status":"Ready","runtimeItems":["Antigravity"],"detailRows":[],"activityAt":"2026-10-12T21:00:00.000Z"}},{"id":"ag-multi","title":"Cross-repo refactor","source":"Antigravity","project":"agent-visor +1","owner":"Antigravity","phase":"working","backgroundAgentCount":2,"priority":1,"accessibilityLabel":"Cross-repo refactor, Working, 2 agents running, Antigravity, agent-visor +1","inspector":{"status":"Working","runtimeItems":["Antigravity"],"detailRows":[{"label":"Agents","value":"2 running · explorer"}],"projectPath":"~/Codes/agent-visor","activityAt":"2026-10-12T21:00:00.000Z"}}]}}"#
+        let request = try NativeHelperRequest.decode(Data(json.utf8))
+        guard case .presentPills(_, let pills, _, _, _, _, _, _, _, _) = request else {
+            return XCTFail("Expected a pill presentation")
+        }
+        let pillsByID = Dictionary(uniqueKeysWithValues: pills.map { ($0.id, $0) })
+        let date = try XCTUnwrap(NativeHelperTimestamp.parse("2026-10-12T21:00:12.000Z"))
+        var state = NativeMenuSessionHoverState()
+
+        state.pointerEntered("ag-personal", at: 10)
+        let personal = try XCTUnwrap(state.presentation(pills: pillsByID, at: 10.35, date: date))
+        XCTAssertEqual(personal.rows, [
+            .init(label: "Source", value: "Antigravity"),
+            .init(label: "Activity", value: "12s ago"),
+        ])
+
+        state.pointerEntered("ag-multi", at: 20)
+        let multi = try XCTUnwrap(state.presentation(pills: pillsByID, at: 20.35, date: date))
+        XCTAssertEqual(multi.rows, [
+            .init(label: "Source", value: "Antigravity"),
+            .init(label: "Agents", value: "2 running · explorer"),
+            .init(label: "Project", value: "~/Codes/agent-visor"),
+            .init(label: "Activity", value: "12s ago"),
+        ])
+    }
 }

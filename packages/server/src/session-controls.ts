@@ -116,7 +116,7 @@ export class NativeSessionControls implements SessionControls {
       if (control.kind === "url") await this.openURL(control.url);
       else if (control.kind === "cursor_workspace") await this.openCursor(control.cwd);
       else if (control.kind === "cursor_claude_tab") {
-        if (!control.tab || !control.processStartToken || !this.helper.focusCursorClaudeTab) {
+        if (!control.tab || !control.processStartToken || !session.cwd || !this.helper.focusCursorClaudeTab) {
           throw new Error("Agent Visor couldn’t verify this Claude Code tab in Cursor. Select it directly in Cursor.");
         }
         await this.helper.focusCursorClaudeTab({ ...control.tab, pid: control.pid,

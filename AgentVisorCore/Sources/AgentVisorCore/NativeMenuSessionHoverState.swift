@@ -73,8 +73,9 @@ public struct NativeMenuSessionHoverState: Sendable {
                 ),
             ] + inspector.detailRows.map {
                 SessionHoverDetailRow(label: $0.label, value: $0.value)
-            } + [
-                SessionHoverDetailRow(label: "Project", value: inspector.projectPath),
+            } + (inspector.projectPath.map {
+                [SessionHoverDetailRow(label: "Project", value: $0)]
+            } ?? []) + [
                 SessionHoverDetailRow(
                     label: "Activity",
                     value: activityLabel(from: inspector.activityAt, at: date)

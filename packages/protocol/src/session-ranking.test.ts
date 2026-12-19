@@ -86,6 +86,30 @@ describe("rankSessionResults", () => {
     expect(rankSessionResults([row], "private transcript")).toEqual([]);
   });
 
+  it("searches sessions without a project or working directory cleanly", () => {
+    const personal: SessionSummary = {
+      id: "ag-personal",
+      title: "Weekend trip ideas",
+      subtitle: "Ready to continue",
+      source: "Antigravity",
+      owner: "Antigravity",
+      section: "ready",
+      updatedAt: "2026-11-25T09:00:00.000Z",
+      canOpenOwner: true,
+    };
+    const multiFolder = session("ag-multi", {
+      title: "Workspace sync",
+      source: "Antigravity",
+      owner: "Antigravity",
+      project: "agent-visor +1",
+      cwd: "/Users/test/agent-visor",
+    });
+
+    expect(ids(rankSessionResults([personal, multiFolder], "antigravity weekend"))).toEqual(["ag-personal"]);
+    expect(ids(rankSessionResults([personal, multiFolder], "agent-visor +1"))).toEqual(["ag-multi"]);
+    expect(rankSessionResults([personal], "undefined")).toEqual([]);
+  });
+
   it("ranks title word prefixes, then title substrings, then other fields", () => {
     const rows = [
       session("metadata", { title: "Something else", project: "daemon", updatedAt: "2026-11-25T09:59:00.000Z" }),

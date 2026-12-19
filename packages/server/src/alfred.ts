@@ -37,7 +37,7 @@ export function alfredResults(snapshot: SessionSnapshot, query: string, now = Da
       labels[session.section], session.source, session.project,
       session.canOpenOwner ? `Open ${session.owner}` : "Original app unavailable",
       session.cwd,
-    ].join(" · ").slice(0, 2_048),
+    ].filter(Boolean).join(" · ").slice(0, 2_048),
     arg: session.id,
     valid: session.canOpenOwner,
   }));

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { SessionSummary } from "./index.js";
-import { sessionIsInactive, sessionLifecyclePresentation, sessionPresencePresentation } from "./index.js";
+import {
+  sessionIsInactive,
+  sessionLifecyclePresentation,
+  sessionPresencePresentation,
+  sessionSavedSubtitle,
+} from "./index.js";
 
 const session = (overrides: Partial<SessionSummary> = {}): SessionSummary => ({
   id: "ready-session",
@@ -244,5 +249,13 @@ describe("session lifecycle presentation", () => {
       attention: { evidence: "last_known", label: "Last known: Needs you", tone: "neutral" },
     });
     expect(sessionPresencePresentation(lastKnown)).not.toHaveProperty("subgroup");
+  });
+
+  it("returns an empty saved subtitle instead of undefined when a session has no cwd", () => {
+    expect(sessionSavedSubtitle({ subtitle: "Ready to continue" })).toBe("");
+    expect(sessionSavedSubtitle({ subtitle: "Ready to continue", cwd: "/Users/me/Codes/agent-visor" }))
+      .toBe("/Users/me/Codes/agent-visor");
+    expect(sessionSavedSubtitle({ subtitle: "Finished comparing flights" }))
+      .toBe("Finished comparing flights");
   });
 });

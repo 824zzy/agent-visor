@@ -244,6 +244,63 @@ final class NativeMenuOverflowTests: XCTestCase {
         )
     }
 
+    func testFormatsAndSearchesWorkspaceLessAndMultiFolderOverflowRowsCleanly() {
+        let personal = NativeHelperPill(
+            id: "ag-personal",
+            title: "Weekend trip ideas",
+            source: "Antigravity",
+            project: nil,
+            owner: "Antigravity",
+            inspector: NativeHelperSessionInspector(
+                status: "Ready",
+                runtimeItems: ["Antigravity"],
+                detailRows: [],
+                projectPath: nil,
+                activityAt: "2026-08-21T10:00:00.000Z"
+            ),
+            phase: .ready,
+            priority: 0,
+            accessibilityLabel: "Weekend trip ideas, Ready, Antigravity"
+        )
+        let multiFolder = NativeHelperPill(
+            id: "ag-multi",
+            title: "Cross-repo refactor",
+            source: "Antigravity",
+            project: "agent-visor +1",
+            owner: "Antigravity",
+            inspector: NativeHelperSessionInspector(
+                status: "Working",
+                runtimeItems: ["Antigravity"],
+                detailRows: [],
+                projectPath: "~/Codes/agent-visor",
+                activityAt: "2026-08-21T10:05:00.000Z"
+            ),
+            phase: .working,
+            priority: 1,
+            accessibilityLabel: "Cross-repo refactor, Working, Antigravity, agent-visor +1"
+        )
+        let emptyProject = NativeHelperPill(
+            id: "ag-empty-project",
+            title: "Defensive check",
+            source: "Antigravity",
+            project: "",
+            owner: "Antigravity",
+            phase: .ready,
+            priority: 2,
+            accessibilityLabel: "Defensive check, Ready, Antigravity"
+        )
+        let snapshot = NativeMenuOverflowSnapshot(
+            pills: [personal, multiFolder],
+            visibleSessionIDs: []
+        )
+
+        XCTAssertEqual(NativeMenuOverflowSnapshot.metadata(for: personal), "Antigravity")
+        XCTAssertEqual(NativeMenuOverflowSnapshot.metadata(for: multiFolder), "Antigravity · agent-visor +1")
+        XCTAssertEqual(NativeMenuOverflowSnapshot.metadata(for: emptyProject), "Antigravity")
+        XCTAssertEqual(snapshot.selection(query: "antigravity weekend").orderedSessionIDs, ["ag-personal"])
+        XCTAssertEqual(snapshot.selection(query: "agent-visor +1").orderedSessionIDs, ["ag-multi"])
+    }
+
     @MainActor
     func testExposesSearchRowsAndFooterActionsToAccessibility() throws {
         let snapshot = NativeMenuOverflowSnapshot(

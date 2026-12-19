@@ -120,7 +120,7 @@ function applyEvent(repository: SessionRepository, event: HookEvent): void {
   const provider = providerID(event.agent);
   repository.applyHook({
     sessionId: event.session_id,
-    cwd: event.cwd,
+    ...(event.cwd ? { cwd: event.cwd } : {}),
     provider,
     event: event.event,
     status: event.status,

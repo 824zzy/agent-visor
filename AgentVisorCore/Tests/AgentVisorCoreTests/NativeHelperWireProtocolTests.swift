@@ -342,6 +342,28 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertEqual(combo, KeyCombo(keyCode: 49, modifiers: .command))
     }
 
+    func testDecodesOptionalInspectorProjectPathAndRejectsEmptyOrNullPaths() throws {
+        let json = #"{"version":1,"id":"pills","method":"present_pills","params":{"pills":[{"id":"personal-1","title":"Weekend trip ideas","source":"Antigravity","owner":"Antigravity","phase":"ready","priority":0,"accessibilityLabel":"Weekend trip ideas, Ready, Antigravity","inspector":{"status":"Ready","runtimeItems":["Antigravity"],"detailRows":[],"activityAt":"2026-08-22T21:02:18.000Z"}},{"id":"multi-1","title":"Cross-repo refactor","source":"Antigravity","project":"agent-visor +1","owner":"Antigravity","phase":"working","backgroundAgentCount":2,"priority":1,"accessibilityLabel":"Cross-repo refactor, Working, 2 agents running, Antigravity, agent-visor +1","inspector":{"status":"Working","runtimeItems":["Antigravity"],"detailRows":[{"label":"Agents","value":"2 running · explorer"}],"projectPath":"~/Codes/agent-visor","activityAt":"2026-08-22T21:03:00.000Z"}}]}}"#
+
+        let request = try NativeHelperRequest.decode(Data(json.utf8))
+        guard case .presentPills(_, let pills, _, _, _, _, _, _, _, _) = request else {
+            return XCTFail("Expected pills")
+        }
+        let personal = try XCTUnwrap(pills.first)
+        XCTAssertNil(personal.project)
+        XCTAssertNil(personal.inspector?.projectPath)
+        XCTAssertEqual(personal.inspector?.runtimeItems, ["Antigravity"])
+
+        let multi = try XCTUnwrap(pills.last)
+        XCTAssertEqual(multi.project, "agent-visor +1")
+        XCTAssertEqual(multi.backgroundAgentCount, 2)
+        XCTAssertEqual(multi.inspector?.projectPath, "~/Codes/agent-visor")
+
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"A","phase":"ready","priority":0,"accessibilityLabel":"A","inspector":{"status":"Ready","runtimeItems":["Antigravity"],"detailRows":[],"projectPath":"","activityAt":"2026-08-22T21:02:18.000Z"}}]}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"A","phase":"ready","priority":0,"accessibilityLabel":"A","inspector":{"status":"Ready","runtimeItems":["Antigravity"],"detailRows":[],"projectPath":null,"activityAt":"2026-08-22T21:02:18.000Z"}}]}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"A","project":"","phase":"ready","priority":0,"accessibilityLabel":"A","inspector":{"status":"Ready","runtimeItems":["Antigravity"],"detailRows":[],"activityAt":"2026-08-22T21:02:18.000Z"}}]}}"#)
+    }
+
     func testRejectsUnknownMethodsExtraFieldsAndInexactFocus() {
         assertInvalid(#"{"version":1,"id":"bad","method":"parse_provider"}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"screen_topology","extra":true}"#)

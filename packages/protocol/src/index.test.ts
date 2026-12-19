@@ -4,6 +4,7 @@ import {
   PROTOCOL_VERSION,
   daemonErrorSchema,
   clientMessageSchema,
+  hookEventSchema,
   nativeServicesStateSchema,
   nativeHelperResponseSchema,
   nativeHelperRequestSchema,
@@ -116,6 +117,56 @@ describe("session snapshot protocol", () => {
     };
 
     expect(sessionSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+  });
+
+  it("accepts optional project and cwd while rejecting empty strings", () => {
+    const workspaceLess = {
+      type: "session_snapshot",
+      revision: 8,
+      sessions: [
+        {
+          id: "personal-1",
+          title: "Weekend trip ideas",
+          subtitle: "Ready to continue",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "ready",
+          updatedAt: "2026-08-22T08:00:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "multi-folder-1",
+          title: "Cross-repo refactor",
+          subtitle: "Working",
+          source: "Antigravity",
+          project: "agent-visor +1",
+          owner: "Antigravity",
+          cwd: "/Users/me/Codes/agent-visor",
+          section: "working",
+          updatedAt: "2026-08-22T08:05:00.000Z",
+          canOpenOwner: true,
+        },
+      ],
+    };
+
+    expect(sessionSnapshotSchema.parse(workspaceLess)).toEqual(workspaceLess);
+    expect(sessionSnapshotSchema.safeParse({
+      ...workspaceLess,
+      sessions: [{ ...workspaceLess.sessions[0], project: "" }],
+    }).success).toBe(false);
+    expect(sessionSnapshotSchema.safeParse({
+      ...workspaceLess,
+      sessions: [{ ...workspaceLess.sessions[0], cwd: "" }],
+    }).success).toBe(false);
+
+    const workspaceLessHook = {
+      session_id: "personal-1",
+      event: "Stop",
+      status: "idle",
+    };
+    expect(hookEventSchema.parse(workspaceLessHook)).toEqual(workspaceLessHook);
+    expect(hookEventSchema.safeParse({ ...workspaceLessHook, cwd: "" }).success).toBe(false);
+    expect(hookEventSchema.safeParse({ ...workspaceLessHook, cwd: null }).success).toBe(false);
   });
 
   it("preserves the typed session class and ambient eligibility in snapshots", () => {

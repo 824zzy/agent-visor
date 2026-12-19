@@ -78,7 +78,7 @@ export function switcherRow(session: SessionSummary, now: Date): SwitcherRow {
     ...(session.canOpenOwner ? [`Open in ${session.owner}`] : []),
     ...(dimmed ? [unavailableExplanation] : []),
     ...(presentation.pillNotice ? [presentation.pillNotice] : []),
-  ].join(", ");
+  ].filter(Boolean).join(", ");
   return {
     id: session.id,
     title: session.title,

@@ -342,6 +342,45 @@ describe("native helper protocol", () => {
     }
   });
 
+  it("accepts optional inspector projectPath while rejecting empty or null paths", () => {
+    const inspector = {
+      status: "Ready",
+      runtimeItems: ["Antigravity"],
+      detailRows: [],
+      activityAt: "2026-08-22T21:02:18.000Z",
+    };
+    const request = (pillInspector: Record<string, unknown>, project?: unknown) => ({
+      version: 1,
+      id: "workspace-less-pill",
+      method: "present_pills",
+      params: {
+        pills: [{
+          id: "personal-1",
+          title: "Personal Q&A",
+          source: "Antigravity",
+          ...(project !== undefined ? { project } : {}),
+          owner: "Antigravity",
+          inspector: pillInspector,
+          phase: "ready",
+          priority: 0,
+          accessibilityLabel: "Personal Q&A, Ready, Antigravity",
+        }],
+      },
+    });
+
+    expect(nativeHelperRequestSchema.parse(request(inspector))).toEqual(request(inspector));
+    expect(nativeHelperRequestSchema.parse(request({
+      ...inspector,
+      projectPath: "~/Codes/agent-visor",
+    }, "agent-visor +1"))).toEqual(request({
+      ...inspector,
+      projectPath: "~/Codes/agent-visor",
+    }, "agent-visor +1"));
+    expect(nativeHelperRequestSchema.safeParse(request({ ...inspector, projectPath: "" })).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse(request({ ...inspector, projectPath: null })).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse(request(inspector, "")).success).toBe(false);
+  });
+
   it("rejects unknown methods and inexact focus targets", () => {
     expect(
       nativeHelperRequestSchema.safeParse({

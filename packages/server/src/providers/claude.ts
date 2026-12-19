@@ -1063,7 +1063,7 @@ export class ClaudeProvider implements ProviderAdapter {
   /** Attach the exact Cursor editor tab to a live Claude Code worker route. */
   private async withCursorClaudeTab(session: DiscoveredProviderSession): Promise<DiscoveredProviderSession> {
     const target = session.controlTarget;
-    if (target?.kind !== "cursor_claude_tab" || target.restored || target.tab || !fullSessionID(session.id)) return session;
+    if (target?.kind !== "cursor_claude_tab" || target.restored || target.tab || !session.cwd || !fullSessionID(session.id)) return session;
     const tab = await cursorClaudeTab(this.environment, session.cwd, session.id);
     return tab ? { ...session, controlTarget: { ...target, tab } } : session;
   }

@@ -30,7 +30,7 @@ export class AuggieProvider implements ProviderAdapter {
     for (const event of this.runtimes.values()) {
       const process = processes.find(row => row.pid === event.pid && path.basename(row.command) === "auggie"
         && row.tty?.replace(/^\/dev\//, "") === event.tty?.replace(/^\/dev\//, ""));
-      if (!process || await this.environment.cwd(process.pid) !== event.cwd) continue;
+      if (!process || !event.cwd || await this.environment.cwd(process.pid) !== event.cwd) continue;
       const started = await this.environment.processStartedAt(process.pid);
       const token = process.processStartToken ?? processInstanceToken(process.pid, started);
       if (!token || !started || started.valueOf() > Date.parse(event.receivedAt)) continue;

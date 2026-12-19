@@ -144,6 +144,46 @@ describe("Alfred session search", () => {
     expect(alfredResults(snapshot([]), "").items[0]?.title).toBe("No agent sessions yet");
     expect(alfredResults(snapshot(), "missing").items[0]?.title).toBe("No matching agent sessions");
   });
+
+  it("omits missing project and cwd from Alfred subtitles while preserving multi-folder labels", () => {
+    const personal: SessionSummary = {
+      id: "ag:personal",
+      title: "Weekend trip ideas",
+      subtitle: "Ready to continue",
+      source: "Antigravity",
+      owner: "Antigravity",
+      section: "ready",
+      updatedAt: "2026-09-07T20:05:00.000Z",
+      canOpenOwner: true,
+    };
+    const multiFolder = session({
+      id: "ag:multi",
+      title: "Workspace sync",
+      source: "Antigravity",
+      owner: "Antigravity",
+      project: "agent-visor +1",
+      cwd: "/Users/test/agent-visor",
+      section: "working",
+    });
+
+    const results = alfredResults(snapshot([personal, multiFolder]), "antigravity");
+    expect(results.items).toEqual([
+      {
+        uid: "ag:multi",
+        title: "Workspace sync",
+        subtitle: "Working · Antigravity · agent-visor +1 · Open Antigravity · /Users/test/agent-visor",
+        arg: "ag:multi",
+        valid: true,
+      },
+      {
+        uid: "ag:personal",
+        title: "Weekend trip ideas",
+        subtitle: "Ready · Antigravity · Open Antigravity",
+        arg: "ag:personal",
+        valid: true,
+      },
+    ]);
+  });
 });
 
 describe("private Alfred socket and packaged client", () => {
