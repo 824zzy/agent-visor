@@ -5,7 +5,7 @@ Agent Visor presents agent sessions and helps users return to their conversation
 ## Language
 
 **Needs you**:
-A session with an unanswered question or permission request addressed to the user.
+A session with an unanswered question, a permission request, or an unhandled turn error requiring user attention.
 _Avoid_: Unread message count, ready count
 
 **Ready**:
