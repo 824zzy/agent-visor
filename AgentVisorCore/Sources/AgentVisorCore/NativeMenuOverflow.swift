@@ -455,6 +455,11 @@ private final class NativeMenuFirstMouseButton: NSButton {
         onHoverChange(false)
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        activate()
+        return true
+    }
+
     @objc private func activate() {
         onActivate(NSApp.currentEvent?.modifierFlags ?? [])
     }

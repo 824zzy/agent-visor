@@ -13,6 +13,16 @@ final class TransientPopoverHitRegionPolicyTests: XCTestCase {
         )
     }
 
+    func testMatchingEventWindowStaysInsideEvenWhenHardwarePointerIsOutsidePopoverFrame() {
+        XCTAssertTrue(
+            TransientPopoverHitRegionPolicy.isInside(
+                eventWindowMatches: true,
+                screenPoint: CGPoint(x: 10, y: 10),
+                visiblePopoverFrames: [CGRect(x: 1_100, y: 500, width: 320, height: 420)]
+            )
+        )
+    }
+
     func testGlobalEventInsideVisiblePopoverFrameIsInside() {
         XCTAssertTrue(
             TransientPopoverHitRegionPolicy.isInside(

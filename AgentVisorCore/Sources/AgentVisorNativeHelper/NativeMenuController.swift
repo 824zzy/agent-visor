@@ -706,7 +706,9 @@ final class NativeMenuController: NSObject {
             if event.window is NativePillPanel {
                 self?.updateLayoutFrames()
             } else {
-                self?.handleClick(at: NSEvent.mouseLocation)
+                let point = event.window?.convertPoint(toScreen: event.locationInWindow)
+                    ?? NSEvent.mouseLocation
+                self?.handleClick(at: point, eventWindow: event.window)
             }
             return event
         }
@@ -717,16 +719,21 @@ final class NativeMenuController: NSObject {
         }
     }
 
-    private func handleClick(at point: CGPoint) {
-        let isInsidePopover = popover(overflowPopover, contains: point)
-            || popover(usagePopover, contains: point)
+    private func handleClick(at point: CGPoint, eventWindow: NSWindow? = nil) {
+        let popoverWindows = [overflowPopover, usagePopover].compactMap(visiblePopoverWindow)
+        let isInsidePopover = TransientPopoverHitRegionPolicy.isInside(
+            eventWindowMatches: eventWindow.map { target in
+                popoverWindows.contains { $0 === target }
+            } ?? false,
+            screenPoint: point,
+            visiblePopoverFrames: popoverWindows.map(\.frame)
+        )
+        if isInsidePopover { return }
         guard presentationIsVisible else { return }
         updateLayoutFrames(pointer: point)
         guard renderedGeometryIsFresh() else {
-            if !isInsidePopover {
-                dismissOverflowPopover()
-                dismissUsagePopover()
-            }
+            dismissOverflowPopover()
+            dismissUsagePopover()
             return
         }
         guard let panelHitSnapshot else { return }
@@ -743,10 +750,8 @@ final class NativeMenuController: NSObject {
         case .overflow: activateOverflow()
         case .usage(let id): activateUsage(id)
         case .none:
-            if !isInsidePopover {
-                dismissOverflowPopover()
-                dismissUsagePopover()
-            }
+            dismissOverflowPopover()
+            dismissUsagePopover()
         }
     }
 
@@ -963,10 +968,9 @@ final class NativeMenuController: NSObject {
         updatePresentationVisibility()
     }
 
-    private func popover(_ popover: NSPopover?, contains point: CGPoint) -> Bool {
-        guard let popover, popover.isShown,
-              let window = popover.contentViewController?.view.window else { return false }
-        return window.frame.contains(point)
+    private func visiblePopoverWindow(_ popover: NSPopover?) -> NSWindow? {
+        guard let popover, popover.isShown else { return nil }
+        return popover.contentViewController?.view.window
     }
 
     private func startShortcutRevealMonitoring() {

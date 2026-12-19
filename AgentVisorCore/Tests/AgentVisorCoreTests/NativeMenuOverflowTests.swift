@@ -362,6 +362,16 @@ final class NativeMenuOverflowTests: XCTestCase {
         XCTAssertEqual(selectedID, "hidden")
         XCTAssertTrue(openedSessions)
         XCTAssertTrue(openedSettings)
+
+        selectedID = nil
+        openedSessions = false
+        openedSettings = false
+        XCTAssertTrue(hidden.accessibilityPerformPress())
+        XCTAssertTrue(sessions.accessibilityPerformPress())
+        XCTAssertTrue(settings.accessibilityPerformPress())
+        XCTAssertEqual(selectedID, "hidden")
+        XCTAssertTrue(openedSessions)
+        XCTAssertTrue(openedSettings)
     }
 
     private func allSubviews(of view: NSView) -> [NSView] {
