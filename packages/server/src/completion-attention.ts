@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
-type Completion = { identity: string; activityAt: string; seen: boolean };
+type Completion = { identity: string; activityAt: string; seen: boolean; acknowledgedAt?: string };
 const retentionMs = 7 * 24 * 60 * 60_000;
 
 /** IDs and completion dates only; no transcript, title, or navigation recency. */
@@ -20,9 +20,16 @@ export class CompletionAttention {
       for (const [key, entry] of value.entries) {
         if (typeof key !== "string" || key.length > 1_024
           || typeof entry?.identity !== "string" || entry.identity.length > 1_024
-          || typeof entry.seen !== "boolean" || typeof entry.activityAt !== "string") continue;
+          || typeof entry.seen !== "boolean" || typeof entry.activityAt !== "string"
+          || (entry.acknowledgedAt !== undefined && typeof entry.acknowledgedAt !== "string")) continue;
         const age = this.now().valueOf() - Date.parse(entry.activityAt);
-        if (Number.isFinite(age) && age >= 0 && (!entry.seen || age <= retentionMs)) this.entries.set(key, entry);
+        const seenAge = entry.seen
+          ? this.now().valueOf() - Date.parse(entry.acknowledgedAt ?? entry.activityAt)
+          : 0;
+        if (Number.isFinite(age) && age >= 0
+          && (!entry.seen || (Number.isFinite(seenAge) && seenAge >= 0 && seenAge <= retentionMs))) {
+          this.entries.set(key, entry);
+        }
       }
       this.fingerprint = this.serialize();
     } catch { /* Missing or invalid state never marks a completion seen. */ }
@@ -30,8 +37,10 @@ export class CompletionAttention {
 
   get(key: string, identity: string): Completion | undefined {
     const entry = this.entries.get(key);
-    return entry?.identity === identity && (!entry.seen || Date.parse(entry.activityAt) >= this.now().valueOf() - retentionMs)
-      ? entry : undefined;
+    if (entry?.identity !== identity) return undefined;
+    if (!entry.seen) return entry;
+    const seenAt = Date.parse(entry.acknowledgedAt ?? entry.activityAt);
+    return Number.isFinite(seenAt) && seenAt >= this.now().valueOf() - retentionMs ? entry : undefined;
   }
 
   latest(key: string): Completion | undefined {
@@ -44,7 +53,12 @@ export class CompletionAttention {
   }
 
   acknowledge(key: string, identity: string, activityAt: string): void {
-    this.entries.set(key, { identity, activityAt, seen: true });
+    this.entries.set(key, {
+      identity,
+      activityAt,
+      seen: true,
+      acknowledgedAt: this.now().toISOString(),
+    });
   }
 
   forget(key: string): void { this.entries.delete(key); }
@@ -52,7 +66,8 @@ export class CompletionAttention {
   save(): void {
     const cutoff = this.now().valueOf() - retentionMs;
     for (const [key, entry] of this.entries) {
-      if (entry.seen && Date.parse(entry.activityAt) < cutoff) this.entries.delete(key);
+      const seenAt = Date.parse(entry.acknowledgedAt ?? entry.activityAt);
+      if (entry.seen && (!Number.isFinite(seenAt) || seenAt < cutoff)) this.entries.delete(key);
     }
     // One latest completion per conversation. Rendering limits must not evict
     // unreviewed results (or fresh acknowledgments that would then rearm).

@@ -1,6 +1,9 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { NativeHelperFocusTarget } from "@agent-visor/protocol";
+import {
+  TRANSCRIPT_STALE_CEILING_MS,
+  type NativeHelperFocusTarget,
+} from "@agent-visor/protocol";
 import type {
   DiscoveredProviderSession,
   ProviderAdapter,
@@ -154,6 +157,7 @@ export class AntigravityProvider implements ProviderAdapter {
 
     const runtime = this.observeRuntime(processes);
     this.lastDiscoveryAuthority = "authoritative";
+    const activeSubagentsByRoot = aggregateActiveSubagents(rows);
 
     const sessions: DiscoveredProviderSession[] = [];
     for (const row of rows) {
@@ -176,7 +180,11 @@ export class AntigravityProvider implements ProviderAdapter {
         : number(row.fts_archived) === 1;
       if (archived) continue;
 
-      const isActive = runtime.running && ACTIVE_RUN_STATUSES.has(text(row.status));
+      const activeSubagents = activeSubagentsByRoot.get(id);
+      const runningAgents = runtime.running ? activeSubagents : undefined;
+      const statusText = text(row.status);
+      const isMainActive = ACTIVE_RUN_STATUSES.has(statusText);
+      const isActive = runtime.running && (isMainActive || runningAgents !== undefined);
       const updatedAt = parseTimestamp(row.last_modified_time)
         ?? parseTimestamp(row.last_user_input_time)
         ?? (isActive ? nowDate : undefined);
@@ -187,29 +195,52 @@ export class AntigravityProvider implements ProviderAdapter {
         continue;
       }
 
+      const isTurnFinished = statusText === "CASCADE_RUN_STATUS_IDLE" && activeSubagents === undefined;
+      const replyIso = iso(updatedAt);
+      const replyMs = updatedAt.valueOf();
+      const markedAsUnread = annotation?.markedAsUnread === true;
+      const lastUserViewMs = annotation?.lastUserViewTime?.valueOf();
+      const isViewed = !markedAsUnread && lastUserViewMs !== undefined && lastUserViewMs >= replyMs;
+      const ageMs = nowMs - replyMs;
+      const isFreshUnviewed = !markedAsUnread && !isViewed
+        && ageMs >= 0 && ageMs <= TRANSCRIPT_STALE_CEILING_MS;
+      const trackCompletion = !automation && !isActive && isTurnFinished;
+      const isUnreadCompletion = trackCompletion && (markedAsUnread || isFreshUnviewed);
+      const isReady = runtime.running && isUnreadCompletion;
+      const turnId = trackCompletion
+        ? markedAsUnread ? `antigravity:${replyIso}:unread` : `antigravity:${replyIso}`
+        : undefined;
+
       const workspace = parseWorkspaces(row.workspace_uris);
       const title = annotation?.title || text(row.title) || undefined;
       const controlTarget = runtime.applicationTarget
         ? { kind: "application" as const, target: runtime.applicationTarget }
         : undefined;
+      const isLive = isActive || isReady;
 
       sessions.push({
         id,
         provider: this.id,
         ...(title ? { title } : {}),
-        subtitle: isActive ? "Working in Antigravity" : "Ready to continue in Antigravity",
+        subtitle: isActive
+          ? runningAgents ? runningAgentsSubtitle(runningAgents) : "Working in Antigravity"
+          : "Ready to continue in Antigravity",
+        ...(runningAgents ? { runningAgents } : {}),
         ...(workspace.project ? { project: workspace.project } : {}),
         ...(workspace.cwd ? { cwd: workspace.cwd } : {}),
         owner: runtime.owner,
-        section: isActive ? "working" : "history",
-        updatedAt: iso(updatedAt),
+        section: isActive ? "working" : isReady ? "ready" : "history",
+        updatedAt: replyIso,
+        ...(turnId ? { turnId } : {}),
+        ...(isUnreadCompletion ? { completionAt: replyIso, completionUnseen: true } : {}),
+        ...(trackCompletion && isViewed ? { completionAcknowledged: true } : {}),
         canOpenOwner: controlTarget !== undefined,
         sessionClass: automation ? "automation" : "interactive",
-        conversationState: isActive ? "open" : "unknown",
+        conversationState: isLive ? "open" : "unknown",
         turnState: isActive ? "working" : "ready",
         presence: {
-          state: isActive ? "open" : "unknown",
-          evidence: isActive ? "runtime" : "catalog",
+          state: isLive ? "open" : "unknown",
+          evidence: isLive ? "runtime" : "catalog",
           observedAt,
         },
         ...(controlTarget ? { controlTarget } : {}),
@@ -218,6 +249,93 @@ export class AntigravityProvider implements ProviderAdapter {
     this.lastGoodSessions = structuredClone(sessions);
     return sessions;
   }
+}
+
+function aggregateActiveSubagents(
+  rows: readonly unknown[],
+): Map<string, NonNullable<DiscoveredProviderSession["runningAgents"]>> {
+  const byID = new Map<string, Record<string, unknown>>();
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const id = text(row.conversation_id);
+    if (id) byID.set(id, row);
+  }
+
+  const counts = new Map<string, number>();
+  const namesByRoot = new Map<string, string[]>();
+
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const id = text(row.conversation_id);
+    if (!id || !isSubagentRow(row)) continue;
+    if (isKilledRow(row) || !ACTIVE_RUN_STATUSES.has(text(row.status))) continue;
+
+    const rootID = findRootConversationID(id, row, byID);
+    if (!rootID) continue;
+
+    counts.set(rootID, (counts.get(rootID) ?? 0) + 1);
+    const agentName = text(row.agent_name);
+    if (agentName) {
+      const names = namesByRoot.get(rootID) ?? [];
+      if (!names.includes(agentName)) names.push(agentName);
+      namesByRoot.set(rootID, names);
+    }
+  }
+
+  const aggregated = new Map<string, NonNullable<DiscoveredProviderSession["runningAgents"]>>();
+  for (const [rootID, count] of counts) {
+    const description = summarizeAgentNames(namesByRoot.get(rootID) ?? []);
+    aggregated.set(rootID, {
+      count: Math.min(count, 99),
+      ...(description ? { description } : {}),
+    });
+  }
+  return aggregated;
+}
+
+function findRootConversationID(
+  startID: string,
+  startRow: Record<string, unknown>,
+  byID: ReadonlyMap<string, Record<string, unknown>>,
+): string | undefined {
+  const visited = new Set<string>([startID]);
+  let parentID = text(startRow.parent_conversation_id);
+  while (parentID) {
+    if (visited.has(parentID)) return undefined;
+    visited.add(parentID);
+    const parentRow = byID.get(parentID);
+    if (!parentRow) return undefined;
+    if (!isSubagentRow(parentRow)) return parentID;
+    parentID = text(parentRow.parent_conversation_id);
+  }
+  return undefined;
+}
+
+function summarizeAgentNames(names: readonly string[]): string | undefined {
+  let summary = "";
+  for (const rawName of names) {
+    const name = rawName.trim();
+    if (!name) continue;
+    if (!summary) {
+      summary = name.slice(0, 256).trim();
+      continue;
+    }
+    const candidate = `${summary}, ${name}`;
+    if (candidate.length > 256) break;
+    summary = candidate;
+  }
+  return summary || undefined;
+}
+
+function runningAgentsSubtitle(
+  agents: NonNullable<DiscoveredProviderSession["runningAgents"]>,
+): string {
+  const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
+  return agents.description ? `${count} · ${agents.description}` : count;
+}
+
+function isKilledRow(row: Record<string, unknown>): boolean {
+  return row.killed === true || (number(row.killed) ?? 0) !== 0;
 }
 
 function unavailablePresence(
@@ -313,6 +431,8 @@ function readVarint(
 type AntigravityAnnotation = {
   title?: string;
   archived?: boolean;
+  lastUserViewTime?: Date;
+  markedAsUnread?: boolean;
 };
 
 type PbtxtToken =
@@ -378,6 +498,74 @@ function parseAnnotationPbtxt(source: string): AntigravityAnnotation {
     return combined;
   };
 
+  const readBoolValue = (): boolean | undefined => {
+    const value = peek();
+    if (value?.kind !== "atom") {
+      skipValue();
+      return undefined;
+    }
+    next();
+    if (value.value === "true" || value.value === "1") return true;
+    if (value.value === "false" || value.value === "0") return false;
+    return undefined;
+  };
+
+  const readTimestampMessage = (): Date | undefined => {
+    const open = peek();
+    if (open?.kind !== "punct" || (open.value !== "{" && open.value !== "<")) {
+      skipValue();
+      return undefined;
+    }
+    const closeChar = open.value === "{" ? "}" : ">";
+    next();
+    let seconds: number | undefined;
+    let nanos: number | undefined;
+    let invalid = false;
+
+    while (index < tokens.length) {
+      const token = next();
+      if (!token) break;
+      if (token.kind === "punct") {
+        if (token.value === closeChar) break;
+        if (token.value === "," || token.value === ";") continue;
+        if (token.value === "{") skipComposite("}", 1);
+        else if (token.value === "<") skipComposite(">", 1);
+        else if (token.value === "[") skipComposite("]", 1);
+        continue;
+      }
+      if (token.kind !== "atom") continue;
+      const subField = token.value;
+      if (peek()?.kind === "punct" && peek()?.value === ":") next();
+      if (subField === "seconds" || subField === "nanos") {
+        const value = peek();
+        if (value?.kind === "atom" && /^\d+$/.test(value.value)) {
+          next();
+          const parsed = Number(value.value);
+          if (subField === "seconds") seconds = parsed;
+          else nanos = parsed;
+        } else {
+          invalid = true;
+          skipValue();
+        }
+      } else {
+        skipValue();
+      }
+      if (peek()?.kind === "punct" && (peek()?.value === "," || peek()?.value === ";")) next();
+    }
+
+    if (invalid || seconds === undefined || seconds <= 0 || !Number.isSafeInteger(seconds)) {
+      return undefined;
+    }
+    const validNanos = nanos ?? 0;
+    if (!Number.isSafeInteger(validNanos) || validNanos < 0 || validNanos >= 1_000_000_000) {
+      return undefined;
+    }
+    const ms = seconds * 1_000 + Math.floor(validNanos / 1_000_000);
+    const date = new Date(ms);
+    if (Number.isNaN(date.valueOf()) || date.getUTCFullYear() <= 1) return undefined;
+    return date;
+  };
+
   const skipValue = (): void => {
     const token = peek();
     if (!token) return;
@@ -389,6 +577,7 @@ function parseAnnotationPbtxt(source: string): AntigravityAnnotation {
       if (token.value === "{") { next(); skipComposite("}", 1); return; }
       if (token.value === "<") { next(); skipComposite(">", 1); return; }
       if (token.value === "[") { next(); skipComposite("]", 1); return; }
+      if (token.value === "}" || token.value === ">" || token.value === "]") return;
     }
     next();
   };
@@ -417,14 +606,14 @@ function parseAnnotationPbtxt(source: string): AntigravityAnnotation {
         skipValue();
       }
     } else if (fieldName === "archived") {
-      const value = peek();
-      if (value?.kind === "atom") {
-        next();
-        if (value.value === "true" || value.value === "1") result.archived = true;
-        else if (value.value === "false" || value.value === "0") result.archived = false;
-      } else {
-        skipValue();
-      }
+      const parsed = readBoolValue();
+      if (parsed !== undefined) result.archived = parsed;
+    } else if (fieldName === "marked_as_unread") {
+      const parsed = readBoolValue();
+      if (parsed !== undefined) result.markedAsUnread = parsed;
+    } else if (fieldName === "last_user_view_time") {
+      const parsed = readTimestampMessage();
+      if (parsed !== undefined) result.lastUserViewTime = parsed;
     } else {
       skipValue();
     }

@@ -2009,9 +2009,11 @@ export class SessionRepository {
         || source?.claudeLifecycle?.phase === "ready" || source?.completionAt !== undefined
         || previousSections.get(session.id) === "working"
         || this.hookBySession.get(session.id)?.event === "Stop";
-      if (session.section === "ready" && session.sessionClass !== "automation"
+      if ((session.section === "ready" || source?.completionUnseen === true)
+        && session.sessionClass !== "automation"
         && completed
-        && Number.isFinite(age) && age >= 0 && age <= TRANSCRIPT_STALE_CEILING_MS) {
+        && ((Number.isFinite(age) && age >= 0 && age <= TRANSCRIPT_STALE_CEILING_MS)
+          || source?.completionUnseen === true)) {
         if (durableCompletionUnseen === false) {
           this.completionAttention.acknowledge(key, completion, session.updatedAt);
         } else {
@@ -2042,6 +2044,8 @@ export class SessionRepository {
         ? "history"
         : currentAttention
         ? "needs_you"
+        : session.completionUnseen === true && (session.sessionState?.turn ?? session.section) === "ready"
+        ? "ready"
         : session.section === "ready" && (attention?.seen || this.acknowledgedReadyBySession.has(session.id))
         ? "acknowledged_ready"
         : session.section;
