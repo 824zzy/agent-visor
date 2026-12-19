@@ -298,7 +298,7 @@ export const pillScreenOptionSchema = z.object({
 }).strict();
 
 export const agentConnectionSchema = z.object({
-  id: z.enum(["claude", "auggie", "codex", "cursor", "pi"]),
+  id: z.enum(["claude", "auggie", "codex", "cursor", "pi", "antigravity"]),
   name: z.string().min(1).max(64),
   available: z.boolean(),
   installed: z.boolean(),
@@ -449,7 +449,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     ...requestEnvelope,
     type: z.literal("set_agent_connection"),
-    agent: z.enum(["claude", "auggie", "codex"]),
+    agent: z.enum(["claude", "auggie", "codex", "antigravity"]),
     enabled: z.boolean(),
   }).strict(),
 ]);
@@ -467,7 +467,7 @@ export const hookEventSchema = z.object({
   tool_use_id: z.string().max(256).optional(),
   notification_type: z.string().max(256).optional(),
   message: z.string().max(16_384).optional(),
-  agent: z.enum(["claude", "auggie", "codex", "cursor", "pi"]).optional(),
+  agent: z.enum(["claude", "auggie", "codex", "cursor", "pi", "antigravity"]).optional(),
   permission_suggestions: z.array(z.unknown()).optional(),
   is_idle: z.boolean().optional(),
 });

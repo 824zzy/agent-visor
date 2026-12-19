@@ -1087,8 +1087,13 @@ export class SessionRepository {
   acknowledgeFailure(sessionId: string): void {
     const session = this.snapshotValue.sessions.find(({ id }) => id === sessionId);
     if (session?.failureAlert !== true) return;
-    this.providers.find((provider) => provider.id === "claude_code")
-      ?.acknowledgeFailure?.(sessionId);
+    const providerId = this.controlBySession.get(sessionId)?.provider;
+    if (providerId) {
+      this.providers.find((provider) => provider.id === providerId)
+        ?.acknowledgeFailure?.(sessionId);
+    } else {
+      for (const provider of this.providers) provider.acknowledgeFailure?.(sessionId);
+    }
     this.acknowledgedFailureIDs.add(sessionId);
     this.publish([...this.lastByProvider.values()].flat());
   }
@@ -1351,6 +1356,9 @@ export class SessionRepository {
 
   private async refreshProviders(): Promise<SessionSnapshot> {
     const unavailableFocusAtStart = new Map(this.unavailableFocusBySession);
+    const antigravityHooksAtStart = new Map(
+      [...this.hookBySession.entries()].filter(([, hook]) => hook.provider === "antigravity"),
+    );
     const discovered = await Promise.all(this.providers.map(async (provider) => {
       try {
         const sessions = await provider.discover();
@@ -1363,6 +1371,13 @@ export class SessionRepository {
         if (authority === "unavailable") this.providerInventoryUnavailable.add(provider.id);
         else this.providerInventoryUnavailable.delete(provider.id);
         if (provider.id === "pi") this.piDiscoveryGeneration += 1;
+        if (provider.id === "antigravity" && authority === "authoritative") {
+          for (const [sessionId, startedHook] of antigravityHooksAtStart) {
+            if (this.hookBySession.get(sessionId) === startedHook) {
+              this.hookBySession.delete(sessionId);
+            }
+          }
+        }
         return current;
       } catch {
         this.providerDiscoveryAuthority.set(provider.id, "unavailable");
@@ -1676,6 +1691,7 @@ export class SessionRepository {
       && !claudeTurnHookEvents.has(event.event)) return this.current();
     if (this.isBackgroundClaudeFailure(event)) return this.current();
     let refreshClaudeFailure = false;
+    let refreshAntigravity = false;
     const latestAt = this.latestHookAtBySession.get(event.sessionId);
     if (!latestAt || latestAt <= event.receivedAt) {
       this.latestHookAtBySession.set(event.sessionId, event.receivedAt);
@@ -1701,6 +1717,11 @@ export class SessionRepository {
         }
       }
       refreshClaudeFailure = this.shouldRefreshClaudeFailure(event);
+      if (event.provider === "antigravity" && this.providers.some((provider) => provider.id === "antigravity")) {
+        const matched = this.lastByProvider.get("antigravity")
+          ?.find((candidate) => candidate.id === event.sessionId);
+        refreshAntigravity = !matched || (matched.runningAgents !== undefined && event.event === "Stop");
+      }
       const previous = this.hookBySession.get(event.sessionId);
       // Keep an already accepted fresh start/approval bridge when a delayed
       // Claude Stop is rejected by the authoritative inventory guard. The
@@ -1711,6 +1732,10 @@ export class SessionRepository {
         this.lastByProvider.get("claude_code")?.find(({ id }) => id === event.sessionId),
       );
       if (!shouldIgnorePiHeartbeat(event, previous)) {
+        if (event.provider === "antigravity"
+          && ["StopFailure", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"].includes(event.event)) {
+          this.acknowledgedFailureIDs.delete(event.sessionId);
+        }
         this.providers.find((provider) => provider.id === event.provider)?.noteHook?.(event);
         if (event.provider === "pi") {
           if (event.event === "SessionEnd") {
@@ -1745,7 +1770,7 @@ export class SessionRepository {
       }
     }
     const snapshot = this.publish([...this.lastByProvider.values()].flat());
-    if (refreshClaudeFailure) {
+    if (refreshClaudeFailure || refreshAntigravity) {
       void this.refresh().catch(() => undefined);
     }
     if (event.provider === "pi") this.publishPiRestoration();
@@ -1846,9 +1871,12 @@ export class SessionRepository {
   }
 
   private publish(discovered: DiscoveredProviderSession[]): SessionSnapshot {
-    const freshFailureIDs = new Set(
-      discovered.filter((session) => session.failureAlert === true).map((session) => session.id),
-    );
+    const freshFailureIDs = new Set([
+      ...discovered.filter((session) => session.failureAlert === true).map((session) => session.id),
+      ...[...this.hookBySession.values()]
+        .filter((hook) => hook.provider === "antigravity" && hook.event === "StopFailure")
+        .map((hook) => hook.sessionId),
+    ]);
     for (const sessionId of this.acknowledgedFailureIDs) {
       if (!freshFailureIDs.has(sessionId)) this.acknowledgedFailureIDs.delete(sessionId);
     }
@@ -1890,6 +1918,7 @@ export class SessionRepository {
       }
     }
     const ambientMerged = applyHooks(canonicalDiscovered, this.hookBySession)
+      .map((session) => this.projectAcknowledgedFailure(session))
       .filter(session => !suppressedSource(session));
     const openedRecords = [...this.openedSessionBySession.entries()]
       .filter(([, session]) => !this.isHistorySuppressedSession(session))
@@ -2075,9 +2104,20 @@ export class SessionRepository {
     return {
       ...session,
       section: "history",
-      subtitle: "Claude Code session failed",
+      subtitle: `${providerNames[session.provider]} session failed`,
       turnState: "unknown",
       failureAlert: false,
+      ...(session.provider === "antigravity"
+        ? {
+            conversationState: "unknown" as const,
+            lifecycleStatus: "saved" as const,
+            presence: {
+              state: "unknown" as const,
+              evidence: "catalog" as const,
+              observedAt: session.presence?.observedAt ?? this.now().toISOString(),
+            },
+          }
+        : {}),
     };
   }
 
@@ -2371,6 +2411,48 @@ function applyHooks(
       // A fresh start or approval still wins while transcript discovery lags.
       if (existing.claudeLifecycle
         && Date.parse(hook.receivedAt) <= Date.parse(existing.claudeLifecycle.observedAt)) continue;
+      if (hook.provider === "antigravity") {
+        if (hook.event === "SessionStart" && phase.section === "ready"
+          && existing.section === "history" && existing.failureAlert !== true && !existing.attention) {
+          continue;
+        }
+        if (existing.runningAgents && phase.section === "ready" && hook.event === "Stop") {
+          continue;
+        }
+        const observedAt = hook.activityAt ?? hook.receivedAt;
+        existing.section = phase.section;
+        existing.turnState = phase.turnState;
+        existing.subtitle = phase.subtitle;
+        existing.updatedAt = observedAt;
+        existing.lifecycleStatus = lifecycleStatusForHookPhase(phase);
+        existing.conversationState = "open";
+        existing.presence = { state: "open", evidence: "runtime", observedAt };
+        if (isAntigravityAskQuestionHook(hook)) {
+          existing.attention = { kind: "question", evidence: "current", observedAt };
+          delete existing.failureAlert;
+          delete existing.completionAt;
+          delete existing.completionUnseen;
+          delete existing.completionAcknowledged;
+        } else if (hook.event === "StopFailure") {
+          delete existing.attention;
+          existing.failureAlert = true;
+          delete existing.completionAt;
+          delete existing.completionUnseen;
+          delete existing.completionAcknowledged;
+        } else {
+          delete existing.attention;
+          delete existing.failureAlert;
+          if (phase.section === "working") {
+            delete existing.completionAt;
+            delete existing.completionUnseen;
+            delete existing.completionAcknowledged;
+          } else if (hook.event === "Stop") {
+            existing.completionAt = observedAt;
+            delete existing.completionAcknowledged;
+          }
+        }
+        continue;
+      }
       existing.section = phase.section;
       existing.turnState = phase.turnState;
       existing.subtitle = phase.subtitle;
@@ -2381,7 +2463,7 @@ function applyHooks(
       existing.lifecycleStatus = lifecycleStatusForHookPhase(phase);
       continue;
     }
-    if (hook.provider === "codex" || hook.provider === "pi"
+    if (hook.provider === "codex" || hook.provider === "pi" || hook.provider === "antigravity"
       || (hook.provider === "claude_code" && !hook.tty)) continue;
     sessions.push({ ...hookSession(hook), subtitle: phase.subtitle });
   }
@@ -2687,6 +2769,9 @@ function hookPhase(event: HookSessionEvent): {
     // An idle prompt: the agent waits for the user, not for an approval.
     return { section: "ready", turnState: "ready", subtitle: "Ready to continue" };
   }
+  if (isAntigravityAskQuestionHook(event)) {
+    return { section: "needs_you", turnState: "needs_you", subtitle: "Answer required" };
+  }
   if (event.expectsResponse || event.event === "PermissionRequest"
     || status.includes("approval") || status === "waiting_for_input") {
     return { section: "needs_you", turnState: "needs_you", subtitle: "Approval required" };
@@ -2699,6 +2784,12 @@ function hookPhase(event: HookSessionEvent): {
     return { section: "ready", turnState: "ready", subtitle: "Ready to continue" };
   }
   return { section: "working", turnState: "working", subtitle: "Agent is working" };
+}
+
+function isAntigravityAskQuestionHook(event: HookSessionEvent): boolean {
+  return event.event === "PreToolUse"
+    && event.tool === "ask_question"
+    && event.status.trim().toLowerCase() === "waiting_for_input";
 }
 
 function lifecycleStatusForHookPhase(phase: ReturnType<typeof hookPhase>): SessionLifecycleStatus {

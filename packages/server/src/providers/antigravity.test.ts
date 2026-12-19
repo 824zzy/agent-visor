@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,6 +11,7 @@ import {
   type ProviderEnvironment,
 } from "./environment.js";
 import { liveProviders } from "./index.js";
+import { startHookSocket } from "../hook-socket.js";
 import { SessionRepository } from "../sessions.js";
 import { activateMenuPill, menuPresentation } from "../menu.js";
 import { DesktopSessionNavigation } from "../desktop-navigation.js";
@@ -2451,4 +2452,484 @@ describe("Antigravity Desktop connector", () => {
       rmSync(tempHome, { recursive: true, force: true });
     }
   });
+
+  it("drives instant Working, ask_question Needs you, PostToolUse recovery, and clean Stop/USER_CANCELED settlement over the real hook socket", async () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "agent-visor-ag-hook-flow-"));
+    const socketPath = path.join(tempDir, "hooks.sock");
+    const environment = new AntigravityFixtureEnvironment();
+    environment.files.set(
+      `${home}/.gemini/antigravity/annotations/ag-hook-1.pbtxt`,
+      `last_user_view_time:{seconds:${Math.floor(Date.parse("2026-12-19T07:55:00.000Z") / 1_000)}}`,
+    );
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-hook-1",
+        title: "Hook lifecycle chat",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        last_modified_time: "2026-12-19 07:50:00.000000+00:00",
+        raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+      }),
+    ]);
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], {
+      now: () => environment.now(),
+    });
+    const hookSocket = await startHookSocket({ socketPath, repository });
+    try {
+      const initial = await repository.refresh();
+      expect(initial.sessions).toMatchObject([{
+        id: "ag-hook-1",
+        section: "history",
+        lifecycleStatus: "saved",
+      }]);
+
+      // 1. PreInvocation -> instant Working (before DB updates, and survives a refresh while DB lags)
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-hook-1",
+        hookEventName: "PreInvocation",
+        workspacePaths: ["/Users/me/Code/agent-visor"],
+      });
+      await expect.poll(() => repository.current().sessions[0]).toMatchObject({
+        id: "ag-hook-1",
+        section: "working",
+        lifecycleStatus: "working",
+        presence: { state: "open", evidence: "runtime" },
+        sessionState: { conversation: "open", turn: "working" },
+      });
+      expect(menuPresentation(repository.current(), [], Date.now()).pills[0]).toMatchObject({
+        id: "ag-hook-1",
+        phase: "working",
+        lifecycleStatus: "working",
+        inspector: { status: "Working" },
+      });
+      // Still Working across a DB poll before SQLite flushes RUNNING
+      expect((await repository.refresh()).sessions[0]).toMatchObject({
+        id: "ag-hook-1",
+        section: "working",
+        lifecycleStatus: "working",
+      });
+
+      // 2. PreToolUse (ask_question) -> instant Needs you ("Answer required", kind: "question")
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-hook-1",
+        hookEventName: "PreToolUse",
+        toolCall: { id: "tc-q", name: "ask_question", args: { question: "Proceed?" } },
+      });
+      await expect.poll(() => repository.current().sessions[0]).toMatchObject({
+        id: "ag-hook-1",
+        section: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Answer required",
+        presence: { state: "open", evidence: "runtime" },
+        attention: { kind: "question", evidence: "current" },
+      });
+      expect(menuPresentation(repository.current(), [], Date.now()).pills[0]).toMatchObject({
+        id: "ag-hook-1",
+        phase: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Answer required",
+        inspector: { status: "Needs you" },
+      });
+
+      // Simulate DB catching up to waiting_steps for ask_question
+      environment.sqliteRows.set(antigravityDatabase, [
+        summaryRow({
+          conversation_id: "ag-hook-1",
+          title: "Hook lifecycle chat",
+          status: "CASCADE_RUN_STATUS_RUNNING",
+          last_modified_time: "2026-12-19 07:59:30.000000+00:00",
+          raw_summary_hex: encodeRawSummaryHex({
+            trajectoryType: 4,
+            waitingSteps: [{ stepType: 138, status: 9, stepIndex: 5 }],
+          }),
+        }),
+      ]);
+      expect((await repository.refresh()).sessions[0]).toMatchObject({
+        id: "ag-hook-1",
+        section: "needs_you",
+        subtitle: "Answer required",
+        attention: { kind: "question", evidence: "current" },
+      });
+
+      // 3. PostToolUse (ask_question) -> instantly clears Needs you back to Working even before DB clears waiting_steps
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-hook-1",
+        hookEventName: "PostToolUse",
+        toolCall: { id: "tc-q", name: "ask_question", args: {} },
+      });
+      await expect.poll(() => repository.current().sessions[0]).toMatchObject({
+        id: "ag-hook-1",
+        section: "working",
+        lifecycleStatus: "working",
+        presence: { state: "open", evidence: "runtime" },
+        sessionState: { conversation: "open", turn: "working" },
+      });
+      expect(repository.current().sessions[0]?.attention).toBeUndefined();
+      // Survives poll even if DB briefly still holds the pre-PostToolUse waiting_steps row
+      const duringLag = await repository.refresh();
+      expect(duringLag.sessions[0]).toMatchObject({
+        id: "ag-hook-1",
+        section: "working",
+        lifecycleStatus: "working",
+      });
+      expect(duringLag.sessions[0]?.attention).toBeUndefined();
+
+      // 4. Stop with USER_CANCELED -> clean idle settlement, never failureAlert or Needs you
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-hook-1",
+        hookEventName: "Stop",
+        terminationReason: "USER_CANCELED",
+      });
+      await expect.poll(() => repository.current().sessions[0]).toMatchObject({
+        id: "ag-hook-1",
+        section: "ready",
+        lifecycleStatus: "ready",
+      });
+      expect(repository.current().sessions[0]?.failureAlert).toBeUndefined();
+      expect(repository.current().sessions[0]?.attention).toBeUndefined();
+
+      // 5. DB settles to IDLE and user views chat -> cleanly returns to Saved (old Stop hook must not keep it Ready)
+      environment.sqliteRows.set(antigravityDatabase, [
+        summaryRow({
+          conversation_id: "ag-hook-1",
+          title: "Hook lifecycle chat",
+          status: "CASCADE_RUN_STATUS_IDLE",
+          last_modified_time: "2026-12-19 07:59:45.000000+00:00",
+          raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+        }),
+      ]);
+      environment.files.set(
+        `${home}/.gemini/antigravity/annotations/ag-hook-1.pbtxt`,
+        `last_user_view_time:{seconds:${Math.floor(Date.parse("2026-12-19T08:00:00.000Z") / 1_000)}}`,
+      );
+      const settled = await repository.refresh();
+      expect(settled.sessions[0]).toMatchObject({
+        id: "ag-hook-1",
+        section: "history",
+        lifecycleStatus: "saved",
+        presence: { state: "unknown", evidence: "catalog" },
+      });
+      expect(settled.sessions[0]?.completionUnseen).toBeUndefined();
+      expect(settled.sessions[0]?.failureAlert).toBeUndefined();
+    } finally {
+      await hookSocket.close();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("alerts on Stop ERROR and MAX_TOKEN_BUDGET_EXCEEDED, dismisses via right-click Dismiss failure, recovers on next turn, and clears on app quit", async () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "agent-visor-ag-failure-"));
+    const socketPath = path.join(tempDir, "hooks.sock");
+    const environment = new AntigravityFixtureEnvironment();
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-err-1",
+        title: "Failing turn chat",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        last_modified_time: "2026-12-19 07:59:00.000000+00:00",
+        raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+      }),
+    ]);
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], {
+      now: () => environment.now(),
+    });
+    const hookSocket = await startHookSocket({ socketPath, repository });
+    try {
+      await repository.refresh();
+
+      // 1. Stop with ERROR -> instant Needs you ("Stopped with an error", failureAlert: true)
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-err-1",
+        hookEventName: "Stop",
+        terminationReason: "ERROR",
+        error: "Upstream 500",
+      });
+      await expect.poll(() => repository.current().sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Stopped with an error",
+        failureAlert: true,
+        presence: { state: "open", evidence: "runtime" },
+      });
+      expect(menuPresentation(repository.current(), [], Date.now()).pills).toContainEqual(
+        expect.objectContaining({
+          id: "ag-err-1",
+          phase: "needs_you",
+          lifecycleStatus: "needs_you",
+          subtitle: "Stopped with an error",
+          failureAlert: true,
+        }),
+      );
+
+      // Survives refresh when DB flushes to IDLE (and also while DB briefly lags at RUNNING)
+      expect((await repository.refresh()).sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "needs_you",
+        subtitle: "Stopped with an error",
+        failureAlert: true,
+      });
+      environment.sqliteRows.set(antigravityDatabase, [
+        summaryRow({
+          conversation_id: "ag-err-1",
+          title: "Failing turn chat",
+          status: "CASCADE_RUN_STATUS_IDLE",
+          last_modified_time: "2026-12-19 07:59:10.000000+00:00",
+          raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+        }),
+      ]);
+      expect((await repository.refresh()).sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "needs_you",
+        subtitle: "Stopped with an error",
+        failureAlert: true,
+      });
+
+      // 2. Right-click Dismiss failure -> history, "Antigravity session failed", failureAlert: false, removed from pills
+      const dispatched: unknown[] = [];
+      await activateMenuPill(
+        { version: 1, type: "event", event: "activate_pill", sessionId: "ag-err-1", intent: "dismiss" },
+        repository,
+        (message) => dispatched.push(message),
+      );
+      expect(dispatched).toEqual([]);
+      expect(repository.current().sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "history",
+        subtitle: "Antigravity session failed",
+        failureAlert: false,
+        lifecycleStatus: "saved",
+      });
+      const afterDismissMenu = menuPresentation(repository.current(), [], Date.now());
+      expect(afterDismissMenu.pills).not.toContainEqual(expect.objectContaining({ id: "ag-err-1" }));
+      expect(afterDismissMenu.navigatorPills).toContainEqual(
+        expect.objectContaining({ id: "ag-err-1", failureAlert: false }),
+      );
+
+      // Stays dismissed across subsequent DB refresh
+      expect((await repository.refresh()).sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "history",
+        subtitle: "Antigravity session failed",
+        failureAlert: false,
+      });
+
+      // 3. Starting a new turn clears failureAlert cleanly
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-err-1",
+        hookEventName: "PreInvocation",
+      });
+      await expect.poll(() => repository.current().sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "working",
+        lifecycleStatus: "working",
+      });
+      expect(repository.current().sessions[0]?.failureAlert).toBeUndefined();
+
+      // 4. Subsequent MAX_TOKEN_BUDGET_EXCEEDED re-alerts, and can be dismissed BEFORE refresh() runs
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-err-1",
+        hookEventName: "Stop",
+        terminationReason: "EXECUTOR_TERMINATION_REASON_MAX_TOKEN_BUDGET_EXCEEDED",
+      });
+      await expect.poll(() => repository.current().sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "needs_you",
+        subtitle: "Stopped with an error",
+        failureAlert: true,
+      });
+
+      repository.acknowledgeFailure("ag-err-1");
+      expect(repository.current().sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "history",
+        subtitle: "Antigravity session failed",
+        failureAlert: false,
+      });
+
+      // 5. DB starting a new active run clears dismissed failure; quitting Antigravity clears active failure to Saved
+      environment.sqliteRows.set(antigravityDatabase, [
+        summaryRow({
+          conversation_id: "ag-err-1",
+          title: "Failing turn chat",
+          status: "CASCADE_RUN_STATUS_RUNNING",
+          last_modified_time: "2026-12-19 07:59:50.000000+00:00",
+          raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+        }),
+      ]);
+      const resumed = await repository.refresh();
+      expect(resumed.sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "working",
+        lifecycleStatus: "working",
+      });
+      expect(resumed.sessions[0]?.failureAlert).toBeUndefined();
+
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-err-1",
+        hookEventName: "Stop",
+        terminationReason: "ERROR",
+      });
+      await expect.poll(() => repository.current().sessions[0]?.failureAlert).toBe(true);
+
+      environment.processRows = [];
+      environment.files.set(
+        `${home}/.gemini/antigravity/annotations/ag-err-1.pbtxt`,
+        `last_user_view_time:{seconds:${Math.floor(Date.parse("2026-12-19T08:00:00.000Z") / 1_000)}}`,
+      );
+      environment.sqliteRows.set(antigravityDatabase, [
+        summaryRow({
+          conversation_id: "ag-err-1",
+          title: "Failing turn chat",
+          status: "CASCADE_RUN_STATUS_IDLE",
+          last_modified_time: "2026-12-19 07:59:55.000000+00:00",
+          raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+        }),
+      ]);
+      const afterQuit = await repository.refresh();
+      expect(afterQuit.sessions[0]).toMatchObject({
+        id: "ag-err-1",
+        section: "history",
+        lifecycleStatus: "saved",
+        presence: { state: "unknown", evidence: "catalog" },
+      });
+      expect(afterQuit.sessions[0]?.failureAlert).toBeUndefined();
+    } finally {
+      await hookSocket.close();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("suppresses unmatched subagent hooks without synthesizing phantom sessions and reconciles parent subagent state automatically", async () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "agent-visor-ag-subagent-hook-"));
+    const socketPath = path.join(tempDir, "hooks.sock");
+    const environment = new AntigravityFixtureEnvironment();
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-parent",
+        title: "Coordinate subagent work",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        not_fully_idle: 1,
+        last_modified_time: "2026-12-19 07:59:00.000000+00:00",
+        raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+      }),
+      summaryRow({
+        conversation_id: "ag-sub-1",
+        title: "Explorer helper",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        parent_conversation_id: "ag-parent",
+        nesting_depth: 1,
+        killed: 0,
+        agent_name: "explorer",
+        last_modified_time: "2026-12-19 07:59:10.000000+00:00",
+      }),
+    ]);
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], {
+      now: () => environment.now(),
+    });
+    const hookSocket = await startHookSocket({ socketPath, repository });
+    try {
+      const initial = await repository.refresh();
+      expect(initial.sessions.map((session) => session.id)).toEqual(["ag-parent"]);
+      expect(initial.sessions[0]).toMatchObject({
+        id: "ag-parent",
+        section: "working",
+        runningAgents: { count: 1, description: "explorer" },
+      });
+
+      // Subagent fires every lifecycle/question/error hook -> never appears as a top-level session or pill
+      for (const payload of [
+        { conversationId: "ag-sub-1", hookEventName: "SessionStart" },
+        { conversationId: "ag-sub-1", hookEventName: "PreInvocation" },
+        { conversationId: "ag-sub-1", hookEventName: "PreToolUse", toolCall: { name: "ask_question" } },
+        { conversationId: "ag-sub-1", hookEventName: "PostToolUse", toolCall: { name: "ask_question" } },
+        { conversationId: "ag-sub-1", hookEventName: "Stop", terminationReason: "ERROR", error: "Subagent error" },
+      ]) {
+        await runAntigravityHookScript(socketPath, payload);
+      }
+      await repository.refresh();
+      expect(repository.current().sessions.map((session) => session.id)).toEqual(["ag-parent"]);
+      expect(menuPresentation(repository.current(), [], Date.now()).pills.map((pill) => pill.id))
+        .toEqual(["ag-parent"]);
+      expect(repository.current().sessions[0]).toMatchObject({
+        id: "ag-parent",
+        section: "working",
+        runningAgents: { count: 1, description: "explorer" },
+      });
+
+      // Parent Stop while child subagent is still running must NOT prematurely settle parent to Ready
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-parent",
+        hookEventName: "Stop",
+        terminationReason: "NO_TOOL_CALL",
+      });
+      await expect.poll(() => repository.current().sessions[0]?.section).toBe("working");
+      expect(repository.current().sessions[0]).toMatchObject({
+        id: "ag-parent",
+        section: "working",
+        runningAgents: { count: 1, description: "explorer" },
+      });
+
+      // Subagent finishes in DB and fires Stop -> unmatched subagent hook triggers reconciliation so parent settles automatically
+      environment.sqliteRows.set(antigravityDatabase, [
+        summaryRow({
+          conversation_id: "ag-parent",
+          title: "Coordinate subagent work",
+          status: "CASCADE_RUN_STATUS_IDLE",
+          not_fully_idle: 0,
+          last_modified_time: "2026-12-19 07:59:30.000000+00:00",
+          raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+        }),
+        summaryRow({
+          conversation_id: "ag-sub-1",
+          title: "Explorer helper",
+          status: "CASCADE_RUN_STATUS_IDLE",
+          parent_conversation_id: "ag-parent",
+          nesting_depth: 1,
+          killed: 0,
+          agent_name: "explorer",
+          last_modified_time: "2026-12-19 07:59:30.000000+00:00",
+        }),
+      ]);
+      await runAntigravityHookScript(socketPath, {
+        conversationId: "ag-sub-1",
+        hookEventName: "Stop",
+        terminationReason: "NO_TOOL_CALL",
+      });
+      await expect.poll(() => repository.current().sessions[0]).toMatchObject({
+        id: "ag-parent",
+        section: "ready",
+        lifecycleStatus: "ready",
+        completionUnseen: true,
+      });
+      expect(repository.current().sessions.map((session) => session.id)).toEqual(["ag-parent"]);
+    } finally {
+      await hookSocket.close();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });
+
+function runAntigravityHookScript(socketPath: string, payload: unknown): Promise<string> {
+  const scriptPath = path.resolve("../../AgentVisor/Resources/agent-visor-antigravity-state.py");
+  const child = spawn("python3", [scriptPath], {
+    env: {
+      ...process.env,
+      PYTHONDONTWRITEBYTECODE: "1",
+      AGENT_VISOR_HOOK_SOCKET: socketPath,
+    },
+  });
+  child.stdin!.end(JSON.stringify(payload));
+  let stdout = "";
+  let stderr = "";
+  child.stdout!.on("data", (chunk) => { stdout += chunk; });
+  child.stderr!.on("data", (chunk) => { stderr += chunk; });
+  return new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) => {
+      code === 0 ? resolve(stdout) : reject(new Error(`Hook exited ${code}: ${stderr}`));
+    });
+  });
+}

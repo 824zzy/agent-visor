@@ -61,7 +61,7 @@ export function useNativeServices() {
       action,
     }), [send]);
   const setAgentConnection = useCallback((
-    agent: Extract<AgentConnection["id"], "claude" | "auggie" | "codex">,
+    agent: Extract<AgentConnection["id"], "claude" | "auggie" | "codex" | "antigravity">,
     enabled: boolean,
   ) => send(agentConnectionRequest(agent, enabled, crypto.randomUUID())), [send]);
 
@@ -69,7 +69,7 @@ export function useNativeServices() {
 }
 
 export function agentConnectionRequest(
-  agent: "claude" | "auggie" | "codex",
+  agent: "claude" | "auggie" | "codex" | "antigravity",
   enabled: boolean,
   id: string,
 ) {

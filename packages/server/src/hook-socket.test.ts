@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
-import { sessionLifecyclePresentation } from "@agent-visor/protocol";
+import { hookEventSchema, sessionLifecyclePresentation } from "@agent-visor/protocol";
 import { startHookSocket, type RunningHookSocket } from "./hook-socket.js";
 import { SessionRepository } from "./sessions.js";
 
@@ -272,7 +272,246 @@ describe("hook socket", () => {
     expect("cwd" in published!).toBe(false);
     expect("project" in published!).toBe(false);
   });
+
+  it("runs the real Antigravity Python hook script across lifecycle, ask_question, and Stop outcomes with strict protojson stdout", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-ag-hooks-"));
+    const socketPath = path.join(root, "hooks.sock");
+    const receivedRaw: Record<string, unknown>[] = [];
+    const rawServer = net.createServer((socket) => {
+      const chunks: Buffer[] = [];
+      socket.on("data", (chunk) => chunks.push(chunk));
+      socket.once("end", () => {
+        receivedRaw.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      rawServer.once("listening", resolve);
+      rawServer.once("error", reject);
+      rawServer.listen(socketPath);
+    });
+
+    try {
+      const startOut = await antigravityPythonHook(socketPath, {
+        conversationId: "ag-personal",
+        hookEventName: "SessionStart",
+        workspacePaths: [],
+      });
+      expect(startOut.stdout.trim()).toBe("{}");
+      expect(startOut.stderr).toBe("");
+
+      const preInvOut = await antigravityPythonHook(socketPath, {
+        conversationId: "ag-work",
+        hookEventName: "PreInvocation",
+        workspacePaths: ["/Users/me/Code/agent-visor"],
+        transcriptPath: "/Users/me/.gemini/antigravity/brain/ag-work/transcript.jsonl",
+      });
+      expect(preInvOut.stdout.trim()).toBe("{}");
+
+      const preToolOut = await antigravityPythonHook(socketPath, {
+        conversationId: "ag-work",
+        hookEventName: "PreToolUse",
+        cwd: "/Users/me/Code/agent-visor",
+        toolCall: { id: "tc-1", name: "run_command", args: { command: "npm test" } },
+      });
+      expect(preToolOut.stdout.trim()).toBe("{}");
+
+      const askOut = await antigravityPythonHook(socketPath, {
+        conversationId: "ag-work",
+        hookEventName: "PreToolUse",
+        cwd: "/Users/me/Code/agent-visor",
+        toolCall: { id: "tc-2", name: "ask_question", args: { question: "Ship?" } },
+      });
+      expect(askOut.stdout.trim()).toBe("{}");
+
+      const postToolOut = await antigravityPythonHook(socketPath, {
+        conversationId: "ag-work",
+        hookEventName: "PostToolUse",
+        cwd: "/Users/me/Code/agent-visor",
+        toolCall: { id: "tc-2", name: "ask_question", args: {} },
+      });
+      expect(postToolOut.stdout.trim()).toBe("{}");
+
+      const stopNormalOut = await antigravityPythonHook(socketPath, {
+        conversationId: "ag-work",
+        hookEventName: "Stop",
+        terminationReason: "NO_TOOL_CALL",
+      });
+      expect(stopNormalOut.stdout.trim()).toBe('{"decision":"allow"}');
+
+      const stopCanceledOut = await antigravityPythonHook(socketPath, {
+        conversationId: "ag-work",
+        hookEventName: "Stop",
+        terminationReason: "EXECUTOR_TERMINATION_REASON_USER_CANCELED",
+      });
+      expect(stopCanceledOut.stdout.trim()).toBe('{"decision":"allow"}');
+
+      const stopErrorOut = await antigravityPythonHook(socketPath, {
+        conversationId: "ag-work",
+        hookEventName: "Stop",
+        terminationReason: "ERROR",
+        error: "Rate limit exceeded",
+      });
+      expect(stopErrorOut.stdout.trim()).toBe('{"decision":"allow"}');
+
+      const stopBudgetOut = await antigravityPythonHook(socketPath, {
+        conversationId: "ag-work",
+        hookEventName: "Stop",
+        terminationReason: "EXECUTOR_TERMINATION_REASON_MAX_TOKEN_BUDGET_EXCEEDED",
+        error: "x".repeat(2_000),
+      });
+      expect(stopBudgetOut.stdout.trim()).toBe('{"decision":"allow"}');
+
+      await expect.poll(() => receivedRaw.length).toBe(9);
+      for (const payload of receivedRaw) {
+        expect(hookEventSchema.strict().safeParse(payload).success).toBe(true);
+      }
+
+      expect(receivedRaw[0]).toEqual({
+        agent: "antigravity",
+        session_id: "ag-personal",
+        event: "SessionStart",
+        status: "idle",
+      });
+      expect(receivedRaw[1]).toEqual({
+        agent: "antigravity",
+        session_id: "ag-work",
+        cwd: "/Users/me/Code/agent-visor",
+        session_file: "/Users/me/.gemini/antigravity/brain/ag-work/transcript.jsonl",
+        event: "PreInvocation",
+        status: "processing",
+      });
+      expect(receivedRaw[2]).toEqual({
+        agent: "antigravity",
+        session_id: "ag-work",
+        cwd: "/Users/me/Code/agent-visor",
+        event: "PreToolUse",
+        status: "running_tool",
+        tool: "run_command",
+      });
+      expect(receivedRaw[3]).toEqual({
+        agent: "antigravity",
+        session_id: "ag-work",
+        cwd: "/Users/me/Code/agent-visor",
+        event: "PreToolUse",
+        status: "waiting_for_input",
+        tool: "ask_question",
+      });
+      expect(receivedRaw[4]).toEqual({
+        agent: "antigravity",
+        session_id: "ag-work",
+        cwd: "/Users/me/Code/agent-visor",
+        event: "PostToolUse",
+        status: "processing",
+        tool: "ask_question",
+      });
+      expect(receivedRaw[5]).toEqual({
+        agent: "antigravity",
+        session_id: "ag-work",
+        event: "Stop",
+        status: "idle",
+      });
+      expect(receivedRaw[6]).toEqual({
+        agent: "antigravity",
+        session_id: "ag-work",
+        event: "Stop",
+        status: "idle",
+      });
+      expect(receivedRaw[7]).toEqual({
+        agent: "antigravity",
+        session_id: "ag-work",
+        event: "StopFailure",
+        status: "error",
+        message: "Rate limit exceeded",
+      });
+      expect(receivedRaw[8]).toMatchObject({
+        agent: "antigravity",
+        session_id: "ag-work",
+        event: "StopFailure",
+        status: "error",
+      });
+      expect((receivedRaw[8]!.message as string).length).toBeLessThanOrEqual(1_024);
+    } finally {
+      await new Promise<void>((resolve) => rawServer.close(() => resolve()));
+    }
+  });
+
+  it("delivers Antigravity hook script payloads to startHookSocket as fire-and-forget and exits cleanly offline or on malformed stdin", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-ag-offline-"));
+    const missingSocket = path.join(root, "does-not-exist.sock");
+
+    const offlineStart = Date.now();
+    const offlinePre = await antigravityPythonHook(missingSocket, {
+      conversationId: "ag-offline",
+      hookEventName: "PreInvocation",
+    });
+    const offlineStop = await antigravityPythonHook(missingSocket, {
+      conversationId: "ag-offline",
+      hookEventName: "Stop",
+      terminationReason: "NO_TOOL_CALL",
+    });
+    expect(Date.now() - offlineStart).toBeLessThan(2_000);
+    expect(offlinePre.stdout.trim()).toBe("{}");
+    expect(offlinePre.stderr).toBe("");
+    expect(offlineStop.stdout.trim()).toBe('{"decision":"allow"}');
+    expect(offlineStop.stderr).toBe("");
+
+    const malformed = await antigravityPythonHookRaw(missingSocket, "{not-valid-json");
+    expect(malformed.stdout.trim()).toBe("{}");
+    expect(malformed.stderr).toBe("");
+
+    const socketPath = path.join(root, "live.sock");
+    const repository = new SessionRepository([]);
+    running = await startHookSocket({ socketPath, repository });
+    const liveOut = await antigravityPythonHook(socketPath, {
+      conversationId: "ag-live",
+      hookEventName: "PreToolUse",
+      toolCall: { name: "ask_question" },
+    });
+    expect(liveOut.stdout.trim()).toBe("{}");
+    await expect.poll(() => repository.hookRecord("ag-live")).toMatchObject({
+      provider: "antigravity",
+      event: "PreToolUse",
+      status: "waiting_for_input",
+      tool: "ask_question",
+      expectsResponse: false,
+    });
+    expect(repository.pendingAction("ag-live")).toBeUndefined();
+  });
 });
+
+function antigravityPythonHook(
+  socketPath: string,
+  input: unknown,
+): Promise<{ stdout: string; stderr: string }> {
+  return antigravityPythonHookRaw(socketPath, JSON.stringify(input));
+}
+
+function antigravityPythonHookRaw(
+  socketPath: string,
+  stdin: string,
+): Promise<{ stdout: string; stderr: string }> {
+  const scriptPath = path.resolve("../../AgentVisor/Resources/agent-visor-antigravity-state.py");
+  const child = spawn("python3", [scriptPath], {
+    env: {
+      ...process.env,
+      PYTHONDONTWRITEBYTECODE: "1",
+      AGENT_VISOR_HOOK_SOCKET: socketPath,
+    },
+  });
+  hooks.add(child);
+  child.stdin!.end(stdin);
+  let stdout = "";
+  let stderr = "";
+  child.stdout!.on("data", (value) => { stdout += value; });
+  child.stderr!.on("data", (value) => { stderr += value; });
+  return new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) => {
+      hooks.delete(child);
+      code === 0 ? resolve({ stdout, stderr }) : reject(new Error(`Antigravity hook exited ${code}: ${stderr}`));
+    });
+  });
+}
 
 function pythonHook(socketPath: string, input: unknown): Promise<string> {
   const child = spawn("python3", ["-c", `

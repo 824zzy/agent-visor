@@ -9,6 +9,9 @@ describe("native services messages", () => {
     expect(agentConnectionRequest("claude", true, "agent-1")).toEqual({
       type: "set_agent_connection", id: "agent-1", agent: "claude", enabled: true,
     });
+    expect(agentConnectionRequest("antigravity", true, "agent-ag")).toEqual({
+      type: "set_agent_connection", id: "agent-ag", agent: "antigravity", enabled: true,
+    });
   });
 
   it("accepts only a typed native services state", () => {

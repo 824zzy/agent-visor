@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promi
 import path from "node:path";
 
 export type AgentConnection = {
-  id: "claude" | "codex" | "cursor" | "auggie" | "pi";
+  id: "claude" | "codex" | "cursor" | "auggie" | "pi" | "antigravity";
   name: string;
   available: boolean;
   installed: boolean;
@@ -40,7 +40,9 @@ const auggieEvents: readonly HookEvent[] = [
 export class AgentConnectionsRepository {
   private pendingChange = Promise.resolve();
 
-  constructor(private readonly options: { home: string; resources: string }) {}
+  constructor(
+    private readonly options: { home: string; resources: string; antigravityAppPath?: string },
+  ) {}
 
   current(): AgentConnection[] {
     const codexRoot = path.join(this.options.home, ".codex");
@@ -68,7 +70,7 @@ export class AgentConnectionsRepository {
       available: exists(path.join(this.options.home, ".pi/agent"))
         || executableAvailable(this.options.home, "pi"),
       installed: exists(piExtension),
-    }];
+    }, this.antigravityState];
   }
 
   refresh(): Promise<void> {
@@ -82,6 +84,14 @@ export class AgentConnectionsRepository {
       const hooks = path.join(this.options.home, ".claude/hooks");
       await mkdir(hooks, { recursive: true });
       await copyAtomic(path.join(this.options.resources, "agent-visor-state.py"), path.join(hooks, "agent-visor-state.py"));
+    }
+    if (this.antigravityState.installed) {
+      const hooks = path.join(this.options.home, ".gemini/antigravity/hooks");
+      await mkdir(hooks, { recursive: true });
+      await copyAtomic(
+        path.join(this.options.resources, "agent-visor-antigravity-state.py"),
+        path.join(hooks, "agent-visor-antigravity-state.py"),
+      );
     }
     const root = path.join(this.options.home, ".pi/agent");
     const pi = this.current().find(({ id }) => id === "pi");
@@ -116,6 +126,11 @@ export class AgentConnectionsRepository {
       else await this.uninstallAuggie();
       return;
     }
+    if (agent === "antigravity") {
+      if (enabled) await this.installAntigravity();
+      else await this.uninstallAntigravity();
+      return;
+    }
     throw new Error(`${agent} connection control is unavailable.`);
   }
 
@@ -124,6 +139,17 @@ export class AgentConnectionsRepository {
     return {
       id: "claude", name: "Claude Code", control: "toggle",
       available: true, installed: hasInstalledHook(path.join(root, "settings.json"), "agent-visor-state.py"),
+    };
+  }
+
+  private get antigravityState(): AgentConnection {
+    const dataRoot = path.join(this.options.home, ".gemini/antigravity");
+    const appPath = this.options.antigravityAppPath ?? "/Applications/Antigravity.app";
+    const configPath = path.join(this.options.home, ".gemini/config/hooks.json");
+    return {
+      id: "antigravity", name: "Antigravity", control: "toggle",
+      available: exists(dataRoot) || exists(appPath),
+      installed: hasInstalledAntigravityHook(configPath, "agent-visor-antigravity-state.py"),
     };
   }
 
@@ -169,6 +195,54 @@ export class AgentConnectionsRepository {
   private async uninstallAuggie(): Promise<void> {
     await uninstallHook(path.join(this.options.home, ".augment"), "settings.json", "agent-visor-state-auggie.sh");
   }
+
+  private async installAntigravity(): Promise<void> {
+    if (!this.antigravityState.available) {
+      throw new Error("Antigravity is not available.");
+    }
+    const configPath = path.join(this.options.home, ".gemini/config/hooks.json");
+    const hooksDirectory = path.join(this.options.home, ".gemini/antigravity/hooks");
+    const scriptName = "agent-visor-antigravity-state.py";
+    const script = path.join(hooksDirectory, scriptName);
+    const config = await readObject(configPath);
+    const existingBlock = config["agent-visor"];
+    if (existingBlock !== undefined
+      && (!existingBlock || typeof existingBlock !== "object" || Array.isArray(existingBlock))) {
+      throw new Error(`Invalid hooks in ${configPath}.`);
+    }
+    await mkdir(hooksDirectory, { recursive: true });
+    await copyAtomic(path.join(this.options.resources, scriptName), script);
+    const command = `python3 ${shellQuote(script)}`;
+    const handler = () => ({ type: "command", command, timeout: 5 });
+    config["agent-visor"] = {
+      SessionStart: [handler()],
+      PreInvocation: [handler()],
+      PreToolUse: [{ matcher: "*", hooks: [handler()] }],
+      PostToolUse: [{ matcher: "*", hooks: [handler()] }],
+      Stop: [handler()],
+    };
+    await writeObjectAtomic(configPath, config);
+  }
+
+  private async uninstallAntigravity(): Promise<void> {
+    const configPath = path.join(this.options.home, ".gemini/config/hooks.json");
+    const script = path.join(this.options.home, ".gemini/antigravity/hooks/agent-visor-antigravity-state.py");
+    if (!exists(configPath)) {
+      await unlink(script).catch(() => undefined);
+      return;
+    }
+    const config = await readObject(configPath);
+    const existingBlock = config["agent-visor"];
+    if (existingBlock !== undefined
+      && (!existingBlock || typeof existingBlock !== "object" || Array.isArray(existingBlock))) {
+      throw new Error(`Invalid hooks in ${configPath}.`);
+    }
+    await unlink(script).catch(() => undefined);
+    if ("agent-visor" in config) {
+      delete config["agent-visor"];
+      await writeObjectAtomic(configPath, config);
+    }
+  }
 }
 
 function exists(target: string): boolean {
@@ -201,6 +275,18 @@ function executableAvailable(home: string, name: string, extra: string[] = []): 
 function hasInstalledHook(settingsPath: string, script: string): boolean {
   try {
     return readFileSync(settingsPath, "utf8").includes(script);
+  } catch {
+    return false;
+  }
+}
+
+function hasInstalledAntigravityHook(configPath: string, script: string): boolean {
+  try {
+    const value: unknown = JSON.parse(readFileSync(configPath, "utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const block = (value as Record<string, unknown>)["agent-visor"];
+    if (!block || typeof block !== "object" || Array.isArray(block)) return false;
+    return JSON.stringify(block).includes(script);
   } catch {
     return false;
   }

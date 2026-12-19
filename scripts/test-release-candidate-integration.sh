@@ -68,6 +68,7 @@ done
 for integration in \
     agent-visor-state.py \
     agent-visor-codex-state.py \
+    agent-visor-antigravity-state.py \
     agent-visor-state-auggie.sh \
     agent-visor-pi.ts.txt; do
     printf '\n' > "$APP_PATH/Contents/Resources/AgentIntegrations/$integration"

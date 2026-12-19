@@ -85,13 +85,17 @@ describe("native services", () => {
     const home = path.join(root, "home");
     const resources = path.join(root, "resources");
     await mkdir(path.join(home, ".claude"), { recursive: true });
+    await mkdir(path.join(home, ".gemini/antigravity"), { recursive: true });
     await mkdir(resources, { recursive: true });
     await writeFile(path.join(resources, "agent-visor-state.py"), "# hook\n");
+    await writeFile(path.join(resources, "agent-visor-antigravity-state.py"), "# ag hook\n");
     const settings = await SettingsRepository.open({ root, readLegacy: async () => ({}) });
     const services = new NativeServicesRepository({
       settings,
       helper: new FakeNativeHelper({ trusted: true }),
-      connections: new AgentConnectionsRepository({ home, resources }),
+      connections: new AgentConnectionsRepository({
+        home, resources, antigravityAppPath: path.join(root, "Applications/Antigravity.app"),
+      }),
       currentVersion: "2.7.0",
       checkUpdates: async () => ({ status: "up_to_date", currentVersion: "2.7.0" }),
       emitDesktop: () => undefined,
@@ -105,6 +109,19 @@ describe("native services", () => {
     })).toBeUndefined();
     expect(services.current().agents.find(({ id }) => id === "claude"))
       .toMatchObject({ installed: true, control: "toggle" });
+
+    expect(services.current().agents.find(({ id }) => id === "antigravity"))
+      .toMatchObject({ name: "Antigravity", available: true, installed: false, control: "toggle" });
+    expect(await services.action({
+      type: "set_agent_connection", id: "agent-ag-on", agent: "antigravity", enabled: true,
+    })).toBeUndefined();
+    expect(services.current().agents.find(({ id }) => id === "antigravity"))
+      .toMatchObject({ installed: true, control: "toggle" });
+    expect(await services.action({
+      type: "set_agent_connection", id: "agent-ag-off", agent: "antigravity", enabled: false,
+    })).toBeUndefined();
+    expect(services.current().agents.find(({ id }) => id === "antigravity"))
+      .toMatchObject({ installed: false, control: "toggle" });
   });
 
   it("publishes available pill screens from the signed helper", async () => {

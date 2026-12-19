@@ -318,7 +318,7 @@ describe("session snapshot protocol", () => {
     const sixAgents = {
       ...state,
       agents: Array.from({ length: 6 }, (_, index) => ({
-        id: (["claude", "auggie", "codex", "cursor", "pi", "claude"] as const)[index]!,
+        id: (["claude", "auggie", "codex", "cursor", "pi", "antigravity"] as const)[index]!,
         name: `Agent ${index + 1}`,
         available: true,
         installed: false,
@@ -348,8 +348,14 @@ describe("session snapshot protocol", () => {
       type: "set_agent_connection", id: "agent-1", agent: "claude", enabled: true,
     }).success).toBe(true);
     expect(clientMessageSchema.safeParse({
+      type: "set_agent_connection", id: "agent-ag", agent: "antigravity", enabled: true,
+    }).success).toBe(true);
+    expect(clientMessageSchema.safeParse({
       type: "set_agent_connection", id: "agent-2", agent: "cursor", enabled: true,
     }).success).toBe(false);
+    expect(hookEventSchema.safeParse({
+      session_id: "ag-1", event: "PreInvocation", status: "processing", agent: "antigravity",
+    }).success).toBe(true);
     expect(clientMessageSchema.safeParse({
       type: "native_service_action", id: "native-2", action: "invented",
     }).success).toBe(false);

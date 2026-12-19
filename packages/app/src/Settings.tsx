@@ -65,7 +65,7 @@ export function Settings({
   palette: Palette;
   act(action: "request_accessibility" | "open_accessibility_settings"
     | "request_notifications" | "check_updates" | "open_update"): void;
-  setAgentConnection(agent: "claude" | "auggie" | "codex", enabled: boolean): void;
+  setAgentConnection(agent: "claude" | "auggie" | "codex" | "antigravity", enabled: boolean): void;
 }) {
   const styles = useMemo(() => createStyles(palette), [palette]);
   const [category, setCategory] = useState<SettingsCategory>("general");
@@ -216,7 +216,7 @@ export function Settings({
                   detail={agent.installed ? "Connected" : "Not connected"}
                   key={agent.id}
                   label={agent.name}
-                  onPress={() => setAgentConnection(agent.id as "claude" | "auggie" | "codex", !agent.installed)}
+                  onPress={() => setAgentConnection(agent.id as "claude" | "auggie" | "codex" | "antigravity", !agent.installed)}
                   styles={styles}
                 />
               : <ValueRow key={agent.id} label={agent.name} value="Not detected" styles={styles} />

@@ -263,6 +263,7 @@ mkdir -p "$RESOURCES/AgentIntegrations"
 for integration in \
     agent-visor-state.py \
     agent-visor-codex-state.py \
+    agent-visor-antigravity-state.py \
     agent-visor-state-auggie.sh \
     agent-visor-pi.ts.txt; do
     if [[ ! -f "$ROOT/AgentVisor/Resources/$integration" ]]; then

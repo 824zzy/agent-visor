@@ -6,6 +6,7 @@ import {
 } from "@agent-visor/protocol";
 import type {
   DiscoveredProviderSession,
+  HookSessionEvent,
   ProviderAdapter,
   ProviderDiscoveryAuthority,
 } from "../sessions.js";
@@ -122,10 +123,34 @@ export function observeAntigravityDesktopRuntime(
   };
 }
 
+type AntigravityDbSnapshot = {
+  status: string;
+  modifiedRaw: string;
+  waitingKey: "question" | "permission" | "none";
+};
+
+type AntigravityHookState = {
+  kind: "working" | "question" | "idle";
+  observedAt: string;
+  dbStatusAtHook: string;
+  dbModifiedAtHook: string;
+  dbWaitingAtHook: "question" | "permission" | "none";
+};
+
+type AntigravityFailureState = {
+  observedAt: string;
+  acknowledged: boolean;
+  sawIdleSinceFailure: boolean;
+  dbModifiedAtHook: string;
+};
+
 export class AntigravityProvider implements ProviderAdapter {
   readonly id = "antigravity" as const;
   private lastDiscoveryAuthority: ProviderDiscoveryAuthority = "authoritative";
   private lastGoodSessions: DiscoveredProviderSession[] = [];
+  private readonly lastDbRowBySession = new Map<string, AntigravityDbSnapshot>();
+  private readonly hookStateBySession = new Map<string, AntigravityHookState>();
+  private readonly failureBySession = new Map<string, AntigravityFailureState>();
 
   constructor(
     private readonly environment: ProviderEnvironment,
@@ -137,6 +162,53 @@ export class AntigravityProvider implements ProviderAdapter {
 
   discoveryAuthority(): ProviderDiscoveryAuthority {
     return this.lastDiscoveryAuthority;
+  }
+
+  acknowledgeFailure(sessionId: string): void {
+    const failure = this.failureBySession.get(sessionId);
+    if (!failure) return;
+    failure.acknowledged = true;
+  }
+
+  noteHook(event: HookSessionEvent): void {
+    if (event.provider !== "antigravity") return;
+    const dbSnap = this.lastDbRowBySession.get(event.sessionId);
+    const observedAt = event.activityAt ?? event.receivedAt;
+    const status = event.status.trim().toLowerCase();
+    const snapshotFields = {
+      observedAt,
+      dbStatusAtHook: dbSnap?.status ?? "",
+      dbModifiedAtHook: dbSnap?.modifiedRaw ?? "",
+      dbWaitingAtHook: dbSnap?.waitingKey ?? ("none" as const),
+    };
+    if (event.event === "StopFailure") {
+      this.hookStateBySession.delete(event.sessionId);
+      this.failureBySession.set(event.sessionId, {
+        observedAt,
+        acknowledged: false,
+        sawIdleSinceFailure: !dbSnap || !ACTIVE_RUN_STATUSES.has(dbSnap.status),
+        dbModifiedAtHook: dbSnap?.modifiedRaw ?? "",
+      });
+      return;
+    }
+    if (event.event === "PreToolUse" && event.tool === "ask_question" && status === "waiting_for_input") {
+      this.failureBySession.delete(event.sessionId);
+      this.hookStateBySession.set(event.sessionId, { kind: "question", ...snapshotFields });
+      return;
+    }
+    if (event.event === "PreInvocation" || event.event === "PreToolUse" || event.event === "PostToolUse") {
+      this.failureBySession.delete(event.sessionId);
+      this.hookStateBySession.set(event.sessionId, { kind: "working", ...snapshotFields });
+      return;
+    }
+    if (event.event === "Stop") {
+      this.failureBySession.delete(event.sessionId);
+      this.hookStateBySession.set(event.sessionId, { kind: "idle", ...snapshotFields });
+      return;
+    }
+    if (event.event === "SessionStart") {
+      this.hookStateBySession.delete(event.sessionId);
+    }
   }
 
   async discover(): Promise<DiscoveredProviderSession[]> {
@@ -165,7 +237,12 @@ export class AntigravityProvider implements ProviderAdapter {
 
     const runtime = this.observeRuntime(processes);
     this.lastDiscoveryAuthority = "authoritative";
+    if (!runtime.running) {
+      this.hookStateBySession.clear();
+      this.failureBySession.clear();
+    }
     const activeSubagentsByRoot = aggregateActiveSubagents(rows);
+    const nextDbRows = new Map<string, AntigravityDbSnapshot>();
 
     const sessions: DiscoveredProviderSession[] = [];
     for (const row of rows) {
@@ -191,12 +268,13 @@ export class AntigravityProvider implements ProviderAdapter {
       const activeSubagents = activeSubagentsByRoot.get(id);
       const runningAgents = runtime.running ? activeSubagents : undefined;
       const statusText = text(row.status);
+      const modifiedRaw = text(row.last_modified_time);
       const isMainActive = ACTIVE_RUN_STATUSES.has(statusText);
-      const isActive = runtime.running && (isMainActive || runningAgents !== undefined);
+      const isDbActive = runtime.running && (isMainActive || runningAgents !== undefined);
       const hasWaitingSteps = runtime.running && rawSummary.ok && rawSummary.waitingSteps.length > 0;
       const updatedAt = parseTimestamp(row.last_modified_time)
         ?? parseTimestamp(row.last_user_input_time)
-        ?? (isActive || hasWaitingSteps ? nowDate : undefined);
+        ?? (isDbActive || hasWaitingSteps ? nowDate : undefined);
       if (!updatedAt) continue;
 
       const automation = isAutomationConversation(sourceText, rawSummary.trajectorySource);
@@ -205,10 +283,10 @@ export class AntigravityProvider implements ProviderAdapter {
       }
 
       const allowTranscriptFallback = !automation
-        && (isActive
+        && (isDbActive
           || number(row.not_fully_idle) === 1
           || nowMs - updatedAt.valueOf() <= this.environment.observedWindowMs);
-      const waitingAttention = runtime.running
+      const dbWaitingAttention = runtime.running
         ? await resolveWaitingAttention(
             this.environment,
             paths.brainDirectory,
@@ -218,7 +296,67 @@ export class AntigravityProvider implements ProviderAdapter {
           )
         : undefined;
 
-      const isTurnFinished = statusText === "CASCADE_RUN_STATUS_IDLE" && activeSubagents === undefined;
+      const dbWaitingKey = dbWaitingAttention ?? "none";
+      nextDbRows.set(id, { status: statusText, modifiedRaw, waitingKey: dbWaitingKey });
+
+      const isDbTurnFinished = statusText === "CASCADE_RUN_STATUS_IDLE" && activeSubagents === undefined;
+      let isActive = isDbActive;
+      let waitingAttention = dbWaitingAttention;
+      let isTurnFinished = isDbTurnFinished;
+      let hookReadyOverride = false;
+
+      const hookState = runtime.running ? this.hookStateBySession.get(id) : undefined;
+      if (hookState) {
+        const dbMatchesSnapshot = statusText === hookState.dbStatusAtHook
+          && modifiedRaw === hookState.dbModifiedAtHook
+          && dbWaitingKey === hookState.dbWaitingAtHook;
+        if (hookState.kind === "working") {
+          if (isDbActive && dbWaitingAttention === undefined) {
+            this.hookStateBySession.delete(id);
+          } else if (dbMatchesSnapshot) {
+            isActive = true;
+            waitingAttention = undefined;
+            isTurnFinished = false;
+          } else {
+            this.hookStateBySession.delete(id);
+          }
+        } else if (hookState.kind === "question") {
+          if (dbWaitingAttention === "question") {
+            this.hookStateBySession.delete(id);
+          } else if (dbMatchesSnapshot || (isMainActive && dbWaitingAttention === undefined)) {
+            waitingAttention = "question";
+          } else {
+            this.hookStateBySession.delete(id);
+          }
+        } else if (hookState.kind === "idle") {
+          if (isDbTurnFinished) {
+            this.hookStateBySession.delete(id);
+          } else if (dbMatchesSnapshot && activeSubagents === undefined) {
+            isActive = false;
+            waitingAttention = undefined;
+            isTurnFinished = true;
+            hookReadyOverride = true;
+          } else {
+            this.hookStateBySession.delete(id);
+          }
+        }
+      }
+
+      let failure = runtime.running && !automation ? this.failureBySession.get(id) : undefined;
+      if (failure) {
+        if (waitingAttention !== undefined) {
+          this.failureBySession.delete(id);
+          failure = undefined;
+        } else if (isDbActive) {
+          if (failure.sawIdleSinceFailure || modifiedRaw !== failure.dbModifiedAtHook) {
+            this.failureBySession.delete(id);
+            failure = undefined;
+          }
+        } else {
+          failure.sawIdleSinceFailure = true;
+        }
+      }
+
       const replyIso = iso(updatedAt);
       const replyMs = updatedAt.valueOf();
       const markedAsUnread = annotation?.markedAsUnread === true;
@@ -227,13 +365,17 @@ export class AntigravityProvider implements ProviderAdapter {
       const ageMs = nowMs - replyMs;
       const isFreshUnviewed = !markedAsUnread && !isViewed
         && ageMs >= 0 && ageMs <= TRANSCRIPT_STALE_CEILING_MS;
-      const trackCompletion = !automation && waitingAttention === undefined && !isActive && isTurnFinished;
-      const isUnreadCompletion = trackCompletion && (markedAsUnread || isFreshUnviewed);
+      const trackCompletion = !automation && failure === undefined
+        && waitingAttention === undefined && !isActive && isTurnFinished;
+      const isUnreadCompletion = trackCompletion && (hookReadyOverride || markedAsUnread || isFreshUnviewed);
       const isReady = runtime.running && isUnreadCompletion;
       const turnId = trackCompletion
         ? markedAsUnread ? `antigravity:${replyIso}:unread` : `antigravity:${replyIso}`
         : undefined;
-      const isLive = waitingAttention !== undefined || isActive || isReady;
+      const hasUnacknowledgedFailure = failure !== undefined && !failure.acknowledged;
+      const hasAcknowledgedFailure = failure !== undefined && failure.acknowledged;
+      const isLive = hasUnacknowledgedFailure
+        || (!hasAcknowledgedFailure && (waitingAttention !== undefined || isActive || isReady));
 
       const workspace = parseWorkspaces(row.workspace_uris);
       const title = annotation?.title || text(row.title) || undefined;
@@ -247,38 +389,55 @@ export class AntigravityProvider implements ProviderAdapter {
         id,
         provider: this.id,
         ...(title ? { title } : {}),
-        subtitle: waitingAttention === "question"
-          ? "Answer required"
-          : waitingAttention === "permission"
-            ? "Approval required"
-            : isActive
-              ? runningAgents ? runningAgentsSubtitle(runningAgents) : "Working in Antigravity"
-              : "Ready to continue in Antigravity",
-        ...(waitingAttention === undefined && runningAgents ? { runningAgents } : {}),
+        subtitle: hasUnacknowledgedFailure
+          ? "Stopped with an error"
+          : hasAcknowledgedFailure
+            ? "Antigravity session failed"
+            : waitingAttention === "question"
+              ? "Answer required"
+              : waitingAttention === "permission"
+                ? "Approval required"
+                : isActive
+                  ? runningAgents ? runningAgentsSubtitle(runningAgents) : "Working in Antigravity"
+                  : "Ready to continue in Antigravity",
+        ...(failure === undefined && waitingAttention === undefined && runningAgents ? { runningAgents } : {}),
         ...(workspace.project ? { project: workspace.project } : {}),
         ...(workspace.cwd ? { cwd: workspace.cwd } : {}),
         owner: runtime.owner,
-        section: waitingAttention !== undefined
+        section: hasUnacknowledgedFailure
           ? "needs_you"
-          : isActive
-            ? "working"
-            : isReady
-              ? "ready"
-              : "history",
+          : hasAcknowledgedFailure
+            ? "history"
+            : waitingAttention !== undefined
+              ? "needs_you"
+              : isActive
+                ? "working"
+                : isReady
+                  ? "ready"
+                  : "history",
         updatedAt: replyIso,
         ...(turnId ? { turnId } : {}),
         ...(isUnreadCompletion ? { completionAt: replyIso, completionUnseen: true } : {}),
         ...(trackCompletion && isViewed ? { completionAcknowledged: true } : {}),
+        ...(failure !== undefined ? { failureAlert: !failure.acknowledged } : {}),
         canOpenOwner: controlTarget !== undefined,
         sessionClass: automation ? "automation" : "interactive",
         conversationState: isLive ? "open" : "unknown",
-        turnState: waitingAttention !== undefined ? "needs_you" : isActive ? "working" : "ready",
+        turnState: hasUnacknowledgedFailure
+          ? "needs_you"
+          : hasAcknowledgedFailure
+            ? "unknown"
+            : waitingAttention !== undefined
+              ? "needs_you"
+              : isActive
+                ? "working"
+                : "ready",
         presence: {
           state: isLive ? "open" : "unknown",
           evidence: isLive ? "runtime" : "catalog",
           observedAt,
         },
-        ...(waitingAttention !== undefined
+        ...(failure === undefined && waitingAttention !== undefined
           ? {
               attention: {
                 kind: waitingAttention,
@@ -289,6 +448,16 @@ export class AntigravityProvider implements ProviderAdapter {
           : {}),
         ...(controlTarget ? { controlTarget } : {}),
       });
+    }
+    this.lastDbRowBySession.clear();
+    for (const [id, snapshot] of nextDbRows) {
+      this.lastDbRowBySession.set(id, snapshot);
+    }
+    for (const id of this.hookStateBySession.keys()) {
+      if (!nextDbRows.has(id)) this.hookStateBySession.delete(id);
+    }
+    for (const id of this.failureBySession.keys()) {
+      if (!nextDbRows.has(id)) this.failureBySession.delete(id);
     }
     this.lastGoodSessions = structuredClone(sessions);
     return sessions;
