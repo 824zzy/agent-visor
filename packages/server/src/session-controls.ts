@@ -21,6 +21,17 @@ type ActionReservation = {
   active: boolean;
 };
 
+export type NativeSessionControlsOptions = {
+  openURL?: (url: string) => Promise<void>;
+  openClaudeBackground?: (target: ClaudeBackgroundTarget) => Promise<void>;
+  openCursor?: (cwd: string) => Promise<void>;
+  openCmux?: (target: CmuxSurfaceTarget, isCurrent: () => boolean) => Promise<void>;
+  openHerdr?: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>;
+  prepareHerdr?: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>;
+  openVSCodeClaude?: (target: VSCodeClaudeTabTarget, sessionId: string) => Promise<void>;
+  openApplication?: (application: string) => Promise<void>;
+};
+
 // ponytail: bound queued + running provider actions per session. Raise this
 // only with a memory/latency review.
 export const MAX_NATIVE_SESSION_ACTIONS_PER_SESSION = 32;
@@ -48,24 +59,67 @@ export class NativeSessionControls implements SessionControls {
   /** The latest requested target; alternating clicks must still supersede an older promise. */
   private latestClaudeFocusKey: string | undefined;
 
+  private readonly helper: NativeHelperAdapter;
+  private readonly openURL: (url: string) => Promise<void>;
+  private readonly openClaudeBackground: (target: ClaudeBackgroundTarget) => Promise<void>;
+  private readonly openCursor: (cwd: string) => Promise<void>;
+  private readonly openCmux: (target: CmuxSurfaceTarget, isCurrent: () => boolean) => Promise<void>;
+  private readonly openHerdr: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>;
+  private readonly prepareHerdr: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>;
+  private readonly openVSCodeClaude: (target: VSCodeClaudeTabTarget, sessionId: string) => Promise<void>;
+  private readonly openApplication: (application: string) => Promise<void>;
+
+  constructor(helper: NativeHelperAdapter, options?: NativeSessionControlsOptions);
   constructor(
-    private readonly helper: NativeHelperAdapter,
-    private readonly openURL: (url: string) => Promise<void> = async () => {
+    helper: NativeHelperAdapter,
+    openURL?: (url: string) => Promise<void>,
+    openClaudeBackground?: (target: ClaudeBackgroundTarget) => Promise<void>,
+    openCursor?: (cwd: string) => Promise<void>,
+    openCmux?: (target: CmuxSurfaceTarget, isCurrent: () => boolean) => Promise<void>,
+    openHerdr?: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>,
+    prepareHerdr?: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>,
+    openVSCodeClaude?: (target: VSCodeClaudeTabTarget, sessionId: string) => Promise<void>,
+    openApplication?: (application: string) => Promise<void>,
+  );
+  constructor(
+    helper: NativeHelperAdapter,
+    openURLOrOptions?: ((url: string) => Promise<void>) | NativeSessionControlsOptions,
+    openClaudeBackground?: (target: ClaudeBackgroundTarget) => Promise<void>,
+    openCursor?: (cwd: string) => Promise<void>,
+    openCmux?: (target: CmuxSurfaceTarget, isCurrent: () => boolean) => Promise<void>,
+    openHerdr?: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>,
+    prepareHerdr?: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>,
+    openVSCodeClaude?: (target: VSCodeClaudeTabTarget, sessionId: string) => Promise<void>,
+    openApplication?: (application: string) => Promise<void>,
+  ) {
+    this.helper = helper;
+    const options: NativeSessionControlsOptions = typeof openURLOrOptions === "object" && openURLOrOptions !== null
+      ? openURLOrOptions
+      : {
+          ...(openURLOrOptions ? { openURL: openURLOrOptions } : {}),
+          ...(openClaudeBackground ? { openClaudeBackground } : {}),
+          ...(openCursor ? { openCursor } : {}),
+          ...(openCmux ? { openCmux } : {}),
+          ...(openHerdr ? { openHerdr } : {}),
+          ...(prepareHerdr ? { prepareHerdr } : {}),
+          ...(openVSCodeClaude ? { openVSCodeClaude } : {}),
+          ...(openApplication ? { openApplication } : {}),
+        };
+    this.openURL = options.openURL ?? (async () => {
       throw new Error("Exact application focus is unavailable.");
-    },
-    private readonly openClaudeBackground: (target: ClaudeBackgroundTarget) => Promise<void> = openClaudeBackgroundSession,
-    private readonly openCursor: (cwd: string) => Promise<void> = openCursorWorkspace,
-    private readonly openCmux: (target: CmuxSurfaceTarget, isCurrent: () => boolean) => Promise<void> = focusCmuxSurface,
-    private readonly openHerdr: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>
-      = (target, isCurrent) => focusHerdrSurface(target, this.helper, isCurrent),
-    private readonly prepareHerdr: (target: HerdrSurfaceTarget, isCurrent: () => boolean) => Promise<void>
-      = (target, isCurrent) => prepareHerdrSurface(target, this.helper, isCurrent),
-    private readonly openVSCodeClaude: (target: VSCodeClaudeTabTarget, sessionId: string) => Promise<void>
-      = openVSCodeClaudeTab,
-    private readonly openApplication: (application: string) => Promise<void> = async () => {
+    });
+    this.openClaudeBackground = options.openClaudeBackground ?? openClaudeBackgroundSession;
+    this.openCursor = options.openCursor ?? openCursorWorkspace;
+    this.openCmux = options.openCmux ?? focusCmuxSurface;
+    this.openHerdr = options.openHerdr
+      ?? ((target, isCurrent) => focusHerdrSurface(target, this.helper, isCurrent));
+    this.prepareHerdr = options.prepareHerdr
+      ?? ((target, isCurrent) => prepareHerdrSurface(target, this.helper, isCurrent));
+    this.openVSCodeClaude = options.openVSCodeClaude ?? openVSCodeClaudeTab;
+    this.openApplication = options.openApplication ?? (async () => {
       throw new Error("Application launch is unavailable.");
-    },
-  ) {}
+    });
+  }
 
   isAvailable(): boolean {
     return this.helper.isAvailable?.() !== false;

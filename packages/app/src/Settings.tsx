@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
+  isToggleableAgentID,
   type AppSettings,
   type AppSettingsPatch,
   type NativeServicesState,
+  type ToggleableAgentID,
 } from "@agent-visor/protocol";
 import { pillScreenChoices } from "./pill-screen-choice";
 import type { Palette } from "./theme";
@@ -65,7 +67,7 @@ export function Settings({
   palette: Palette;
   act(action: "request_accessibility" | "open_accessibility_settings"
     | "request_notifications" | "check_updates" | "open_update"): void;
-  setAgentConnection(agent: "claude" | "auggie" | "codex" | "antigravity", enabled: boolean): void;
+  setAgentConnection(agent: ToggleableAgentID, enabled: boolean): void;
 }) {
   const styles = useMemo(() => createStyles(palette), [palette]);
   const [category, setCategory] = useState<SettingsCategory>("general");
@@ -209,23 +211,31 @@ export function Settings({
         </Section> : null}
 
         {category === "agents" ? <Section title="Agents" subtitle="Connect agents for exact live status and approvals" styles={styles}>
-          {state.agents.map((agent) => agent.control === "toggle"
-            ? agent.available
-              ? <ActionRow
-                  action={agent.installed ? "Disconnect" : "Connect"}
-                  detail={agent.installed ? "Connected" : "Not connected"}
-                  key={agent.id}
-                  label={agent.name}
-                  onPress={() => setAgentConnection(agent.id as "claude" | "auggie" | "codex" | "antigravity", !agent.installed)}
-                  styles={styles}
-                />
-              : <ValueRow key={agent.id} label={agent.name} value="Not detected" styles={styles} />
-            : <ValueRow
+          {state.agents.map((agent) => {
+            const toggleableId = agent.control === "toggle" && isToggleableAgentID(agent.id)
+              ? agent.id
+              : undefined;
+            if (toggleableId) {
+              return agent.available
+                ? <ActionRow
+                    action={agent.installed ? "Disconnect" : "Connect"}
+                    detail={agent.installed ? "Connected" : "Not connected"}
+                    key={agent.id}
+                    label={agent.name}
+                    onPress={() => setAgentConnection(toggleableId, !agent.installed)}
+                    styles={styles}
+                  />
+                : <ValueRow key={agent.id} label={agent.name} value="Not detected" styles={styles} />;
+            }
+            return (
+              <ValueRow
                 key={agent.id}
                 label={agent.name}
                 value={!agent.available ? "Not detected" : agent.installed ? "Connected automatically" : "Observed automatically"}
                 styles={styles}
-              />)}
+              />
+            );
+          })}
           <StepRow
             label="Observed session window"
             value={`${settings.observedWindowHours}h`}

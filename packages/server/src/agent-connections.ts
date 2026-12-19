@@ -205,11 +205,7 @@ export class AgentConnectionsRepository {
     const scriptName = "agent-visor-antigravity-state.py";
     const script = path.join(hooksDirectory, scriptName);
     const config = await readObject(configPath);
-    const existingBlock = config["agent-visor"];
-    if (existingBlock !== undefined
-      && (!existingBlock || typeof existingBlock !== "object" || Array.isArray(existingBlock))) {
-      throw new Error(`Invalid hooks in ${configPath}.`);
-    }
+    assertValidAntigravityBlock(config, configPath);
     await mkdir(hooksDirectory, { recursive: true });
     await copyAtomic(path.join(this.options.resources, scriptName), script);
     const command = `python3 ${shellQuote(script)}`;
@@ -232,11 +228,7 @@ export class AgentConnectionsRepository {
       return;
     }
     const config = await readObject(configPath);
-    const existingBlock = config["agent-visor"];
-    if (existingBlock !== undefined
-      && (!existingBlock || typeof existingBlock !== "object" || Array.isArray(existingBlock))) {
-      throw new Error(`Invalid hooks in ${configPath}.`);
-    }
+    assertValidAntigravityBlock(config, configPath);
     await unlink(script).catch(() => undefined);
     if ("agent-visor" in config) {
       delete config["agent-visor"];
@@ -280,12 +272,23 @@ function hasInstalledHook(settingsPath: string, script: string): boolean {
   }
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function assertValidAntigravityBlock(config: Record<string, unknown>, configPath: string): void {
+  const existingBlock = config["agent-visor"];
+  if (existingBlock !== undefined && !isPlainObject(existingBlock)) {
+    throw new Error(`Invalid hooks in ${configPath}.`);
+  }
+}
+
 function hasInstalledAntigravityHook(configPath: string, script: string): boolean {
   try {
     const value: unknown = JSON.parse(readFileSync(configPath, "utf8"));
-    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-    const block = (value as Record<string, unknown>)["agent-visor"];
-    if (!block || typeof block !== "object" || Array.isArray(block)) return false;
+    if (!isPlainObject(value)) return false;
+    const block = value["agent-visor"];
+    if (!isPlainObject(block)) return false;
     return JSON.stringify(block).includes(script);
   } catch {
     return false;
@@ -295,8 +298,8 @@ function hasInstalledAntigravityHook(configPath: string, script: string): boolea
 async function readObject(target: string): Promise<Record<string, unknown>> {
   try {
     const value: unknown = JSON.parse(await readFile(target, "utf8"));
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("must contain a JSON object");
-    return value as Record<string, unknown>;
+    if (!isPlainObject(value)) throw new Error("must contain a JSON object");
+    return value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw new Error(`Cannot read agent settings at ${target}: ${String(error)}`);
@@ -304,8 +307,7 @@ async function readObject(target: string): Promise<Record<string, unknown>> {
 }
 
 function objectValue(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown> : {};
+  return isPlainObject(value) ? value : {};
 }
 
 function arrayValue(value: unknown): unknown[] {

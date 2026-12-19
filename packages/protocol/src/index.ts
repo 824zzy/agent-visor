@@ -297,6 +297,8 @@ export const pillScreenOptionSchema = z.object({
   isMain: z.boolean(),
 }).strict();
 
+export const toggleableAgentIDSchema = z.enum(["claude", "auggie", "codex", "antigravity"]);
+
 export const agentConnectionSchema = z.object({
   id: z.enum(["claude", "auggie", "codex", "cursor", "pi", "antigravity"]),
   name: z.string().min(1).max(64),
@@ -449,7 +451,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     ...requestEnvelope,
     type: z.literal("set_agent_connection"),
-    agent: z.enum(["claude", "auggie", "codex", "antigravity"]),
+    agent: toggleableAgentIDSchema,
     enabled: z.boolean(),
   }).strict(),
 ]);
@@ -1098,7 +1100,12 @@ export const nativeHelperResponseSchema = z.union([
   ]),
 ]);
 
+export type ToggleableAgentID = z.infer<typeof toggleableAgentIDSchema>;
 export type AgentConnection = z.infer<typeof agentConnectionSchema>;
+
+export function isToggleableAgentID(id: AgentConnection["id"]): id is ToggleableAgentID {
+  return toggleableAgentIDSchema.safeParse(id).success;
+}
 export type AppSettings = z.infer<typeof appSettingsSchema>;
 export type AppSettingsPatch = z.infer<typeof appSettingsPatchSchema>;
 export type PendingAction = z.infer<typeof pendingActionSchema>;

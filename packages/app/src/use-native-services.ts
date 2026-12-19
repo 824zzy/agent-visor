@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   serverMessageSchema,
-  type AgentConnection,
   type AppSettingsPatch,
   type NativeServicesState,
+  type ToggleableAgentID,
 } from "@agent-visor/protocol";
 import { connectDaemon, type DaemonConnection } from "./daemon-connection";
 import { daemonUrl } from "./use-session-snapshot";
@@ -61,7 +61,7 @@ export function useNativeServices() {
       action,
     }), [send]);
   const setAgentConnection = useCallback((
-    agent: Extract<AgentConnection["id"], "claude" | "auggie" | "codex" | "antigravity">,
+    agent: ToggleableAgentID,
     enabled: boolean,
   ) => send(agentConnectionRequest(agent, enabled, crypto.randomUUID())), [send]);
 
@@ -69,7 +69,7 @@ export function useNativeServices() {
 }
 
 export function agentConnectionRequest(
-  agent: "claude" | "auggie" | "codex" | "antigravity",
+  agent: ToggleableAgentID,
   enabled: boolean,
   id: string,
 ) {

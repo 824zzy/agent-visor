@@ -276,8 +276,12 @@ export interface ProviderAdapter {
   /** Exact provider lifetime for a bounded retained-history reconciliation. */
   historyLifetime?(sessionId: string): Promise<RetainedHistoryLifetime>;
   noteHook?(event: HookSessionEvent): void;
+  /** Overlay an unrefreshed hook event onto a discovered row for providers that own hook reconciliation. */
+  projectHook?(session: DiscoveredProviderSession, hook: HookSessionEvent): DiscoveredProviderSession;
   /** Sessions the last discovery proved are not conversations; their hooks are dropped. */
   hiddenSessionIds?(): ReadonlySet<string>;
+  /** Notify a provider when the user explicitly acknowledges a Ready/Unopened completion. */
+  acknowledgeReady?(sessionId: string): void;
   /** Acknowledge a provider-owned failure while retaining its history row. */
   acknowledgeFailure?(sessionId: string): void;
   /** Validate one explicit provider repair without launching or persisting. */
@@ -1070,10 +1074,14 @@ export class SessionRepository {
     if (completion === undefined || this.acknowledgedReadyBySession.get(sessionId) === completion) return;
     this.acknowledgedReadyBySession.set(sessionId, completion);
     const source = this.controlBySession.get(sessionId);
-    if (source) this.completionAttention.acknowledge(
-      `${source.provider}:${sessionId}`, completion, source.updatedAt,
-    );
-    if (source) this.persistRetainedCompletionState(source, completion, false);
+    if (source) {
+      this.providers.find((provider) => provider.id === source.provider)
+        ?.acknowledgeReady?.(sessionId);
+      this.completionAttention.acknowledge(
+        `${source.provider}:${sessionId}`, completion, source.updatedAt,
+      );
+      this.persistRetainedCompletionState(source, completion, false);
+    }
     this.publish([...this.lastByProvider.values()].flat());
   }
 
@@ -1283,7 +1291,7 @@ export class SessionRepository {
           // Claude does not expose a generic resolver. The last provider
           // snapshot is still affirmative frontend/runtime evidence; do not
           // turn it into Status unavailable merely because it was resolved.
-          record = applyHooks([discovered], this.hookBySession)[0] ?? discovered;
+          record = applyHooks([discovered], this.hookBySession, this.providers)[0] ?? discovered;
           hasAmbientEvidence = record.presence?.state === "open"
             || (record.presence?.evidence === "catalog" && record.controlTarget?.kind === "cursor_claude_tab"
               && record.controlTarget.restored === true);
@@ -1302,7 +1310,7 @@ export class SessionRepository {
     // A hook can enrich a resolved provider record, but it cannot replace its
     // archive/existence evidence. applyHooks keeps Codex lifecycle boundaries
     // authoritative when a hook is stale or belongs to an older turn.
-    const merged = applyHooks([resolved], this.hookBySession);
+    const merged = applyHooks([resolved], this.hookBySession, this.providers);
     const record = merged.find((candidate) => candidate.id === sessionId) ?? resolved;
     const previousRoute = this.openedSessionBySession.get(sessionId)
       ?? this.transcriptRecordBySession.get(sessionId);
@@ -1917,7 +1925,7 @@ export class SessionRepository {
         }
       }
     }
-    const ambientMerged = applyHooks(canonicalDiscovered, this.hookBySession)
+    const ambientMerged = applyHooks(canonicalDiscovered, this.hookBySession, this.providers)
       .map((session) => this.projectAcknowledgedFailure(session))
       .filter(session => !suppressedSource(session));
     const openedRecords = [...this.openedSessionBySession.entries()]
@@ -1926,7 +1934,7 @@ export class SessionRepository {
         // Hook events can arrive between exact refreshes. Keep the opened
         // record's provider identity while applying the same current hook facts
         // that drive the ambient view.
-        const hooked = applyHooks([session], this.hookBySession)[0] ?? session;
+        const hooked = applyHooks([session], this.hookBySession, this.providers)[0] ?? session;
         const copy = structuredClone(this.projectAcknowledgedFailure(hooked));
         // The merged record receives presentation-only section/lifecycle and
         // attention overlays below. Keep the exact cache isolated so those
@@ -2354,11 +2362,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function applyHooks(
   discovered: DiscoveredProviderSession[],
   hookBySession: Map<string, HookSessionEvent>,
+  providers: readonly ProviderAdapter[] = [],
 ): DiscoveredProviderSession[] {
   const sessions = discovered.map((session) => ({ ...session }));
+  const providerByID = new Map(providers.map((provider) => [provider.id, provider]));
   for (const hook of hookBySession.values()) {
     const phase = hookPhase(hook);
-    const existing = sessions.find((session) => session.id === hook.sessionId);
+    const existingIndex = sessions.findIndex((session) => session.id === hook.sessionId);
+    const existing = existingIndex >= 0 ? sessions[existingIndex] : undefined;
     if (existing) {
       // An idle Desktop launch reports a loaded conversation. Its receipt
       // time cannot replace the last turn's activity or completion identity.
@@ -2411,46 +2422,9 @@ function applyHooks(
       // A fresh start or approval still wins while transcript discovery lags.
       if (existing.claudeLifecycle
         && Date.parse(hook.receivedAt) <= Date.parse(existing.claudeLifecycle.observedAt)) continue;
-      if (hook.provider === "antigravity") {
-        if (hook.event === "SessionStart" && phase.section === "ready"
-          && existing.section === "history" && existing.failureAlert !== true && !existing.attention) {
-          continue;
-        }
-        if (existing.runningAgents && phase.section === "ready" && hook.event === "Stop") {
-          continue;
-        }
-        const observedAt = hook.activityAt ?? hook.receivedAt;
-        existing.section = phase.section;
-        existing.turnState = phase.turnState;
-        existing.subtitle = phase.subtitle;
-        existing.updatedAt = observedAt;
-        existing.lifecycleStatus = lifecycleStatusForHookPhase(phase);
-        existing.conversationState = "open";
-        existing.presence = { state: "open", evidence: "runtime", observedAt };
-        if (isAntigravityAskQuestionHook(hook)) {
-          existing.attention = { kind: "question", evidence: "current", observedAt };
-          delete existing.failureAlert;
-          delete existing.completionAt;
-          delete existing.completionUnseen;
-          delete existing.completionAcknowledged;
-        } else if (hook.event === "StopFailure") {
-          delete existing.attention;
-          existing.failureAlert = true;
-          delete existing.completionAt;
-          delete existing.completionUnseen;
-          delete existing.completionAcknowledged;
-        } else {
-          delete existing.attention;
-          delete existing.failureAlert;
-          if (phase.section === "working") {
-            delete existing.completionAt;
-            delete existing.completionUnseen;
-            delete existing.completionAcknowledged;
-          } else if (hook.event === "Stop") {
-            existing.completionAt = observedAt;
-            delete existing.completionAcknowledged;
-          }
-        }
+      const hookProvider = providerByID.get(hook.provider);
+      if (hookProvider?.projectHook) {
+        sessions[existingIndex] = hookProvider.projectHook(existing, hook);
         continue;
       }
       existing.section = phase.section;
@@ -2769,9 +2743,6 @@ function hookPhase(event: HookSessionEvent): {
     // An idle prompt: the agent waits for the user, not for an approval.
     return { section: "ready", turnState: "ready", subtitle: "Ready to continue" };
   }
-  if (isAntigravityAskQuestionHook(event)) {
-    return { section: "needs_you", turnState: "needs_you", subtitle: "Answer required" };
-  }
   if (event.expectsResponse || event.event === "PermissionRequest"
     || status.includes("approval") || status === "waiting_for_input") {
     return { section: "needs_you", turnState: "needs_you", subtitle: "Approval required" };
@@ -2784,12 +2755,6 @@ function hookPhase(event: HookSessionEvent): {
     return { section: "ready", turnState: "ready", subtitle: "Ready to continue" };
   }
   return { section: "working", turnState: "working", subtitle: "Agent is working" };
-}
-
-function isAntigravityAskQuestionHook(event: HookSessionEvent): boolean {
-  return event.event === "PreToolUse"
-    && event.tool === "ask_question"
-    && event.status.trim().toLowerCase() === "waiting_for_input";
 }
 
 function lifecycleStatusForHookPhase(phase: ReturnType<typeof hookPhase>): SessionLifecycleStatus {

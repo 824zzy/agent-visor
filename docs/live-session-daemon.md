@@ -24,6 +24,7 @@ Each provider keeps a separate adapter and naming parser:
 - Cursor pairs CLI processes and recent IDE transcripts through Cursor’s project-key rules.
 - Zed reads hosted thread identity, title authority, worktrees, and underlying provider identity from Zed’s database.
 - Auggie remains hook-only because its transcript layout is not verified.
+- Antigravity reads its local SQLite summary database and structured `.pbtxt` annotations in read-only mode, folds active child subagents into their parent row, and merges optional lifecycle hooks without synthesizing standalone subagent sessions.
 
 No generic title parser combines provider formats.
 

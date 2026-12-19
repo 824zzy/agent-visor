@@ -231,17 +231,10 @@ await runDaemon(async (lifetime) => {
 
   if (lifetime.stopping) return;
   const helperAdapter = nativeHelper ?? new UnavailableNativeHelper();
-  sessionControls = new NativeSessionControls(
-    helperAdapter,
-    url => desktopNavigation.open(url),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    application => desktopNavigation.openApplication(application),
-  );
+  sessionControls = new NativeSessionControls(helperAdapter, {
+    openURL: url => desktopNavigation.open(url),
+    openApplication: application => desktopNavigation.openApplication(application),
+  });
   repository.setControls(sessionControls);
   try {
     alfredSocket = await startAlfredSocket({

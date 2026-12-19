@@ -195,17 +195,9 @@ describe("native session controls", () => {
 
     const sentMessages: Array<{ type: string; action: string; application?: string; requestId: string }> = [];
     const desktop = new DesktopSessionNavigation((message) => { sentMessages.push(message); });
-    const wired = new NativeSessionControls(
-      helper,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      (application) => desktop.openApplication(application),
-    );
+    const wired = new NativeSessionControls(helper, {
+      openApplication: (application) => desktop.openApplication(application),
+    });
 
     const launchPromise = wired.focus(closedAntigravity);
     await vi.waitFor(() => expect(sentMessages).toHaveLength(1));
