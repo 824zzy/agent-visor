@@ -19,6 +19,7 @@ export type AntigravityRuntimeState = {
   readonly owner: string;
   readonly running: boolean;
   readonly applicationTarget?: NativeHelperFocusTarget;
+  readonly launchApplication?: "Antigravity";
 };
 
 const ANTIGRAVITY_SUMMARY_SQL = `
@@ -107,6 +108,7 @@ export function observeAntigravityDesktopRuntime(
   return {
     owner: "Antigravity",
     running: applicationTarget !== undefined,
+    launchApplication: "Antigravity",
     ...(applicationTarget ? { applicationTarget } : {}),
   };
 }
@@ -191,7 +193,9 @@ export class AntigravityProvider implements ProviderAdapter {
       const title = annotation?.title || text(row.title) || undefined;
       const controlTarget = runtime.applicationTarget
         ? { kind: "application" as const, target: runtime.applicationTarget }
-        : undefined;
+        : runtime.launchApplication
+          ? { kind: "open_application" as const, application: runtime.launchApplication }
+          : undefined;
 
       sessions.push({
         id,

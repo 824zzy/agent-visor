@@ -13,6 +13,7 @@ import {
 import { liveProviders } from "./index.js";
 import { SessionRepository } from "../sessions.js";
 import { activateMenuPill, menuPresentation } from "../menu.js";
+import { DesktopSessionNavigation } from "../desktop-navigation.js";
 import { NativeSessionControls } from "../session-controls.js";
 import { FakeNativeHelper } from "../native-helper.js";
 import { switcherResults, switcherRow } from "../../../app/src/switcher-model.js";
@@ -554,17 +555,8 @@ describe("Antigravity Desktop connector", () => {
     ]);
   });
 
-  it("emits Saved with canOpenOwner false for all chats when Antigravity.app is closed", async () => {
+  it("keeps non-archived chats Saved and launchable when Antigravity.app is closed without using a stale PID", async () => {
     const environment = new AntigravityFixtureEnvironment();
-    // Only a leftover helper or unrelated process — main GUI app is closed
-    environment.processRows = [
-      {
-        pid: 79,
-        parentPID: 1,
-        command: "/Applications/Antigravity.app/Contents/Resources/bin/language_server",
-        arguments: "language_server --stdio",
-      },
-    ];
     environment.sqliteRows.set(antigravityDatabase, [
       summaryRow({
         conversation_id: "stale-running",
@@ -578,7 +570,43 @@ describe("Antigravity Desktop connector", () => {
       }),
     ]);
 
+    const helper = new FakeNativeHelper();
+    const sentMessages: Array<{ type: string; action: string; application?: string; requestId: string }> = [];
+    const desktop = new DesktopSessionNavigation((message) => { sentMessages.push(message); });
     const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
+    repository.setControls(new NativeSessionControls(
+      helper,
+      (url) => desktop.open(url),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (application) => desktop.openApplication(application),
+    ));
+
+    // While Antigravity.app is running, clicks focus the live PID and do not launch a duplicate instance.
+    await repository.refresh();
+    const runningEffects: unknown[] = [];
+    await activateMenuPill(
+      { version: 1, type: "event", event: "activate_pill", sessionId: "stale-running" },
+      repository,
+      (message) => runningEffects.push(message),
+    );
+    expect(runningEffects).toEqual([]);
+    expect(helper.focusRequests).toEqual([{ pid: 77, bundleIdentifier: "com.google.antigravity" }]);
+    expect(sentMessages).toEqual([]);
+
+    // Quit Antigravity.app (only a leftover helper/language_server remains — no main GUI process).
+    environment.processRows = [
+      {
+        pid: 79,
+        parentPID: 1,
+        command: "/Applications/Antigravity.app/Contents/Resources/bin/language_server",
+        arguments: "language_server --stdio",
+      },
+    ];
     const snapshot = await repository.refresh();
     expect(snapshot.sessions).toHaveLength(2);
     for (const session of snapshot.sessions) {
@@ -587,9 +615,198 @@ describe("Antigravity Desktop connector", () => {
         lifecycleStatus: "saved",
         presence: { state: "unknown", evidence: "catalog" },
         sessionState: { conversation: "unknown", turn: "ready" },
-        canOpenOwner: false,
+        canOpenOwner: true,
+      });
+      expect(switcherRow(session, now)).toMatchObject({
+        statusLabel: "Saved",
+        canOpen: true,
       });
     }
+
+    const menu = menuPresentation(snapshot, [], now.valueOf());
+    expect(menu.pills.map((pill) => pill.id).sort()).toEqual(["saved-idle", "stale-running"]);
+    expect(switcherResults(snapshot.sessions, "Antigravity", now).map((s) => s.id).sort()).toEqual([
+      "saved-idle",
+      "stale-running",
+    ]);
+
+    // Clicking a closed-app Saved pill launches Antigravity via DesktopSessionNavigation instead of stale PID 77.
+    const launchEffects: unknown[] = [];
+    const launchClick = activateMenuPill(
+      { version: 1, type: "event", event: "activate_pill", sessionId: "saved-idle" },
+      repository,
+      (message) => launchEffects.push(message),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]).toMatchObject({
+      type: "native_action",
+      action: "open_application",
+      application: "Antigravity",
+    });
+    desktop.receive({
+      type: "session_application_result",
+      requestId: sentMessages[0]!.requestId,
+      ok: true,
+    });
+    await launchClick;
+    expect(launchEffects).toEqual([]);
+    expect(helper.focusRequests).toHaveLength(1);
+
+    // A failed launch reports an honest failure notice.
+    const failedEffects: unknown[] = [];
+    const failedClick = activateMenuPill(
+      { version: 1, type: "event", event: "activate_pill", sessionId: "stale-running" },
+      repository,
+      (message) => failedEffects.push(message),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sentMessages).toHaveLength(2);
+    desktop.receive({
+      type: "session_application_result",
+      requestId: sentMessages[1]!.requestId,
+      ok: false,
+    });
+    await failedClick;
+    expect(failedEffects).toEqual([{
+      type: "native_effect",
+      action: "session_focus_failed",
+      message: "Antigravity could not be opened.",
+    }]);
+    desktop.close();
+  });
+
+  it("acknowledges only the clicked Saved Antigravity Unopened completion after launch succeeds and keeps attention on failure", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    environment.processRows = [];
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-unseen-1",
+        title: "First unread saved chat",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        last_modified_time: "2026-12-19 07:58:00.000000+00:00",
+      }),
+      summaryRow({
+        conversation_id: "ag-unseen-2",
+        title: "Second unread saved chat",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        last_modified_time: "2026-12-19 07:57:00.000000+00:00",
+      }),
+    ]);
+
+    const baseProvider = new AntigravityProvider(environment);
+    const providerWithUnseenCompletions = {
+      id: baseProvider.id,
+      discover: async () => (await baseProvider.discover()).map((session) => ({
+        ...session,
+        completionAt: session.updatedAt,
+        completionUnseen: true,
+      })),
+    };
+
+    const helper = new FakeNativeHelper();
+    const sentMessages: Array<{ type: string; action: string; application?: string; requestId: string }> = [];
+    const desktop = new DesktopSessionNavigation((message) => { sentMessages.push(message); });
+    const repository = new SessionRepository([providerWithUnseenCompletions], { now: () => now });
+    repository.setControls(new NativeSessionControls(
+      helper,
+      (url) => desktop.open(url),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (application) => desktop.openApplication(application),
+    ));
+
+    const initial = await repository.refresh();
+    expect(menuPresentation(initial, [], now.valueOf()).pills).toMatchObject([
+      {
+        id: "ag-unseen-1",
+        lifecycleStatus: "saved",
+        completionUnseen: true,
+        attentionTier: "ready",
+        inspector: { status: "Saved", detailRows: [{ label: "Review", value: "Unopened" }] },
+      },
+      {
+        id: "ag-unseen-2",
+        lifecycleStatus: "saved",
+        completionUnseen: true,
+        attentionTier: "ready",
+        inspector: { status: "Saved", detailRows: [{ label: "Review", value: "Unopened" }] },
+      },
+    ]);
+
+    // Launch failure keeps attention intact on both chats and emits an honest failure notice.
+    const failedEffects: unknown[] = [];
+    const failedClick = activateMenuPill(
+      { version: 1, type: "event", event: "activate_pill", sessionId: "ag-unseen-1" },
+      repository,
+      (message) => failedEffects.push(message),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sentMessages).toHaveLength(1);
+    expect(repository.current().sessions.find((s) => s.id === "ag-unseen-1")?.completionUnseen).toBe(true);
+    desktop.receive({ type: "session_application_result", requestId: sentMessages[0]!.requestId, ok: false });
+    await failedClick;
+
+    expect(failedEffects).toEqual([{
+      type: "native_effect",
+      action: "session_focus_failed",
+      message: "Antigravity could not be opened.",
+    }]);
+    expect(repository.current().sessions.find((s) => s.id === "ag-unseen-1")).toMatchObject({
+      completionUnseen: true,
+      canOpenOwner: true,
+    });
+    expect(repository.current().sessions.find((s) => s.id === "ag-unseen-2")?.completionUnseen).toBe(true);
+
+    // Launch success acknowledges ONLY the clicked chat while leaving the other chat unopened.
+    const okEffects: unknown[] = [];
+    const okClick = activateMenuPill(
+      { version: 1, type: "event", event: "activate_pill", sessionId: "ag-unseen-1" },
+      repository,
+      (message) => okEffects.push(message),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sentMessages).toHaveLength(2);
+    // Unrelated correlation ID or wrong reply type must not acknowledge early.
+    desktop.receive({ type: "session_url_result", requestId: sentMessages[1]!.requestId, ok: true });
+    desktop.receive({ type: "session_application_result", requestId: "unrelated", ok: true });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(repository.current().sessions.find((s) => s.id === "ag-unseen-1")?.completionUnseen).toBe(true);
+
+    desktop.receive({ type: "session_application_result", requestId: sentMessages[1]!.requestId, ok: true });
+    await okClick;
+
+    expect(okEffects).toEqual([]);
+    expect(repository.current().sessions.find((s) => s.id === "ag-unseen-1")?.completionUnseen).toBeUndefined();
+    expect(repository.current().sessions.find((s) => s.id === "ag-unseen-2")?.completionUnseen).toBe(true);
+
+    // Persists acknowledgment across a subsequent refresh while the other completion remains unopened.
+    const refreshed = await repository.refresh();
+    expect(refreshed.sessions.find((s) => s.id === "ag-unseen-1")?.completionUnseen).toBeUndefined();
+    expect(refreshed.sessions.find((s) => s.id === "ag-unseen-2")?.completionUnseen).toBe(true);
+
+    // Disconnecting the desktop channel mid-launch also preserves attention and reports failure.
+    const disconnectEffects: unknown[] = [];
+    const disconnectClick = activateMenuPill(
+      { version: 1, type: "event", event: "activate_pill", sessionId: "ag-unseen-2" },
+      repository,
+      (message) => disconnectEffects.push(message),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    desktop.close();
+    await disconnectClick;
+
+    expect(disconnectEffects).toEqual([{
+      type: "native_effect",
+      action: "session_focus_failed",
+      message: "Antigravity could not be opened.",
+    }]);
+    expect(repository.current().sessions.find((s) => s.id === "ag-unseen-2")?.completionUnseen).toBe(true);
+    expect(helper.focusRequests).toEqual([]);
   });
 
   it("parses Go/GORM microsecond timestamps and treats 0001-01-01 zero-time sentinels as absent", async () => {

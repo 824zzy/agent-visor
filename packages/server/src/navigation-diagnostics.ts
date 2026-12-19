@@ -29,7 +29,7 @@ type Details = {
 };
 type Recorder = (stage: Stage, details?: Details) => void;
 const context = new AsyncLocalStorage<Recorder>();
-const targetKinds = new Set(["url", "cursor_workspace", "cursor_claude_tab", "vscode_claude_tab", "codex_thread", "claude_background", "terminal", "application", "cmux_surface", "herdr_surface"]);
+const targetKinds = new Set(["url", "open_application", "cursor_workspace", "cursor_claude_tab", "vscode_claude_tab", "codex_thread", "claude_background", "terminal", "application", "cmux_surface", "herdr_surface"]);
 const methods = new Set(["focus", "focus_cursor_claude_tab", "open_codex_thread", "focus_terminal", "open_claude_attach", "focus_ghostty_terminal", "ghostty_binding_status", "resolve_ghostty_binding", "focus_ghostty_binding", "prepare_ghostty_binding", "prepare_terminal",
   "client.target", "client.list", "client.get", "client.focus_exclusive", "client.bind_begin", "client.bind_end"]);
 const outcomes = new Set(["accepted", "failed", "timeout", "connection_closed", "invalid_response"]);

@@ -234,6 +234,13 @@ await runDaemon(async (lifetime) => {
   sessionControls = new NativeSessionControls(
     helperAdapter,
     url => desktopNavigation.open(url),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    application => desktopNavigation.openApplication(application),
   );
   repository.setControls(sessionControls);
   try {
