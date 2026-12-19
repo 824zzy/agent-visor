@@ -42,6 +42,7 @@ import {
 } from "./use-session-snapshot";
 
 const agentImages: Record<string, number> = {
+  antigravity: require("../assets/agents/antigravity.png"),
   auggie: require("../assets/agents/auggie.png"),
   claude: require("../assets/agents/claude.png"),
   codex: require("../assets/agents/codex.png"),

@@ -315,6 +315,21 @@ describe("session snapshot protocol", () => {
       update: { status: "up_to_date", currentVersion: "2.7.0" },
     };
     expect(nativeServicesStateSchema.parse(state)).toEqual(state);
+    const sixAgents = {
+      ...state,
+      agents: Array.from({ length: 6 }, (_, index) => ({
+        id: (["claude", "auggie", "codex", "cursor", "pi", "claude"] as const)[index]!,
+        name: `Agent ${index + 1}`,
+        available: true,
+        installed: false,
+        control: "read_only" as const,
+      })),
+    };
+    expect(nativeServicesStateSchema.safeParse(sixAgents).success).toBe(true);
+    expect(nativeServicesStateSchema.safeParse({
+      ...state,
+      agents: [...sixAgents.agents, sixAgents.agents[0]!],
+    }).success).toBe(false);
     expect(clientMessageSchema.safeParse({ type: "get_native_services" }).success).toBe(true);
     expect(clientMessageSchema.safeParse({
       type: "focus_session", id: "focus-1", sessionId: "pi-123",

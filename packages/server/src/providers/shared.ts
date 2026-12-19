@@ -26,6 +26,7 @@ export function ownerForProcess(pid: number, processes: ProcessRecord[]): string
     if (identity.includes("/zed") && identity.includes(".app/")) return "Zed";
     if (identity.includes("/claude.app/")) return "Claude";
     if (identity.includes("/codex.app/")) return "Codex";
+    if (identity.includes("/antigravity.app/")) return "Antigravity";
     process = byPID.get(process.parentPID);
   }
 
@@ -54,6 +55,8 @@ export function applicationTargetForProcess(
           ? "com.microsoft.VSCodeInsiders"
         : /\/Zed(?: Preview| Nightly| Dev)?\.app\/Contents\/MacOS\/zed$/.test(command)
           ? "dev.zed.Zed"
+        : command.endsWith("/Antigravity.app/Contents/MacOS/Antigravity")
+          ? "com.google.antigravity"
           : undefined;
     if (bundleIdentifier) return { pid: current.pid, bundleIdentifier };
     current = byPID.get(current.parentPID);

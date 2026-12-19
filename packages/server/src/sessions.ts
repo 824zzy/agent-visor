@@ -66,7 +66,7 @@ import {
   type ResumeWorkingDirectoryValidation,
 } from "./resume.js";
 
-export type ProviderID = "claude_code" | "codex" | "pi" | "cursor" | "zed" | "auggie" | "paseo";
+export type ProviderID = "claude_code" | "codex" | "pi" | "cursor" | "zed" | "auggie" | "paseo" | "antigravity";
 export type ProviderDiscoveryAuthority = "authoritative" | "unavailable";
 /** Provider evidence for a retained row; absence and read failures are unknown. */
 export type RetainedHistoryLifetime = "open" | "archived" | "deleted" | "unknown";
@@ -370,6 +370,7 @@ const providerNames: Record<ProviderID, string> = {
   cursor: "Cursor",
   zed: "Zed",
   auggie: "Auggie",
+  antigravity: "Antigravity",
 };
 
 export class SessionRepository {

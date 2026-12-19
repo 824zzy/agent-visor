@@ -313,7 +313,7 @@ export const nativeServicesStateSchema = z.object({
     accessibility: z.enum(["granted", "needed"]),
     notifications: z.enum(["not_determined", "denied", "authorized"]),
   }).strict(),
-  agents: z.array(agentConnectionSchema).max(5),
+  agents: z.array(agentConnectionSchema).max(6),
   codexHomes: z.array(z.object({
     path: z.string().min(1).max(1_024),
     status: z.enum(["running", "saved", "missing", "unreadable"]),

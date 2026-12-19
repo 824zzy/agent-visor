@@ -2,6 +2,7 @@ import { createReadStream, watch as watchFile } from "node:fs";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { NativeHelperGhosttyTerminalView } from "@agent-visor/protocol";
 import { machineWork, runProcess, summaryWork } from "../machine.js";
 import { readCodexCliObservation, type CodexCliObservation } from "./codex-cli-observer.js";
@@ -553,11 +554,20 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
 
   async sqlite(database: string, sql: string): Promise<unknown[]> {
     return machineWork.run(async () => {
-      const result = await runProcess(
+      const options = { deadlineMs: 1_500, maxOutputBytes: 5 * 1_048_576 };
+      let result = await runProcess(
         "/usr/bin/sqlite3",
         ["-readonly", "-cmd", ".timeout 500", "-json", database, sql],
-        { deadlineMs: 1_500, maxOutputBytes: 5 * 1_048_576 },
+        options,
       );
+      if (result.status !== "success" && await isEmptyOrAbsentWal(`${database}-wal`)) {
+        const immutableURI = `${pathToFileURL(path.resolve(database)).href}?mode=ro&immutable=1`;
+        result = await runProcess(
+          "/usr/bin/sqlite3",
+          ["-readonly", "-cmd", ".timeout 500", "-json", immutableURI, sql],
+          options,
+        );
+      }
       if (result.status !== "success") throw new Error("Provider database read failed");
       if (!result.stdout.trim()) return [];
       try {
@@ -605,6 +615,15 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
       if (!value && this.claudeExecutablePath === pending) this.claudeExecutablePath = undefined;
       return value;
     });
+  }
+}
+
+async function isEmptyOrAbsentWal(walPath: string): Promise<boolean> {
+  try {
+    const info = await stat(walPath);
+    return info.isFile() && info.size === 0;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "ENOENT";
   }
 }
 
