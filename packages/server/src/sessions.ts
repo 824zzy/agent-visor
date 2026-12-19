@@ -113,6 +113,7 @@ export type SessionControlTarget =
     displayed?: import("@agent-visor/protocol").NativeHelperGhosttyTerminalView;
   } }
   | { kind: "vscode_claude_tab"; target: import("./vscode-claude-tab.js").VSCodeClaudeTabTarget }
+  | { kind: "open_application"; application: "Antigravity" }
   | { kind: "url"; url: string };
 
 export type DiscoveredProviderSession = {

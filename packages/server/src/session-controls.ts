@@ -62,6 +62,9 @@ export class NativeSessionControls implements SessionControls {
       = (target, isCurrent) => prepareHerdrSurface(target, this.helper, isCurrent),
     private readonly openVSCodeClaude: (target: VSCodeClaudeTabTarget, sessionId: string) => Promise<void>
       = openVSCodeClaudeTab,
+    private readonly openApplication: (application: string) => Promise<void> = async () => {
+      throw new Error("Application launch is unavailable.");
+    },
   ) {}
 
   isAvailable(): boolean {
@@ -114,6 +117,7 @@ export class NativeSessionControls implements SessionControls {
         ...(control.kind === "codex_thread" ? { pid: control.target.pid, home: control.target.home } : {}),
       });
       if (control.kind === "url") await this.openURL(control.url);
+      else if (control.kind === "open_application") await this.openApplication(control.application);
       else if (control.kind === "cursor_workspace") await this.openCursor(control.cwd);
       else if (control.kind === "cursor_claude_tab") {
         if (!control.tab || !control.processStartToken || !session.cwd || !this.helper.focusCursorClaudeTab) {

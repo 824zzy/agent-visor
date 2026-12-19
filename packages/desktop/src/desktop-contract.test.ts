@@ -8,6 +8,7 @@ import {
   electronDataName,
   electronStagingDataName,
   integrationResourcesPath,
+  launchableApplicationBundleId,
   nativeActionFromDaemonMessage,
   nativeEffectFromDaemonMessage,
   ownerApplication,
@@ -383,7 +384,74 @@ describe("desktop launch contract", () => {
   it("allows only known owner applications", () => {
     expect(ownerApplication("Ghostty")).toBe("Ghostty");
     expect(ownerApplication("Claude Code")).toBe("Claude");
+    expect(ownerApplication("Antigravity")).toBe("Antigravity");
     expect(ownerApplication("arbitrary --argument")).toBeUndefined();
+    expect(ownerApplication("toString")).toBeUndefined();
+  });
+
+  it("allowlists only Antigravity for correlated application launch and rejects untrusted names or malformed correlation IDs", () => {
+    const requestId = "4c1dcd85-d86a-4f69-bc64-8a840b86d210";
+    expect(launchableApplicationBundleId("Antigravity")).toBe("com.google.antigravity");
+    for (const untrusted of [
+      "",
+      "antigravity",
+      " Antigravity ",
+      "Safari",
+      "Terminal",
+      "com.google.antigravity",
+      "Antigravity --args",
+      "-a Calculator",
+      "toString",
+      "constructor",
+    ]) {
+      expect(launchableApplicationBundleId(untrusted)).toBeUndefined();
+      expect(nativeActionFromDaemonMessage({
+        type: "native_action",
+        action: "open_application",
+        application: untrusted,
+        requestId,
+      })).toBeUndefined();
+    }
+
+    expect(nativeActionFromDaemonMessage({
+      type: "native_action",
+      action: "open_application",
+      application: "Antigravity",
+    })).toEqual({
+      action: "open_application",
+      application: "Antigravity",
+    });
+
+    expect(nativeActionFromDaemonMessage({
+      type: "native_action",
+      action: "open_application",
+      application: "Antigravity",
+      requestId,
+    })).toEqual({
+      action: "open_application",
+      application: "Antigravity",
+      requestId,
+    });
+
+    for (const invalidRequestId of ["", "not-an-id", 42]) {
+      expect(nativeActionFromDaemonMessage({
+        type: "native_action",
+        action: "open_application",
+        application: "Antigravity",
+        requestId: invalidRequestId,
+      })).toBeUndefined();
+    }
+
+    expect(nativeActionFromDaemonMessage({
+      type: "native_action",
+      action: "open_owner",
+      owner: "Antigravity",
+      sessionId: "ag-1",
+    })).toEqual({
+      action: "open_owner",
+      owner: "Antigravity",
+      sessionId: "ag-1",
+    });
   });
 
   it("reads the daemon credential from Electron's isolated preload argument", () => {

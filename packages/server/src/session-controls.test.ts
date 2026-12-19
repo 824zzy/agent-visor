@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DesktopSessionNavigation } from "./desktop-navigation.js";
 import { FakeNativeHelper } from "./native-helper.js";
 import {
   MAX_NATIVE_SESSION_ACTIONS_PER_SESSION,
@@ -174,6 +175,76 @@ describe("native session controls", () => {
     }));
 
     expect(urls).toEqual(["codex://threads/019f3931-ec11-7f31-8400-1c8624aa9e4d"]);
+  });
+
+  it("launches closed allowlisted applications through the correlated desktop launch route and fails honestly when unwired", async () => {
+    const helper = new FakeNativeHelper();
+    const unwired = new NativeSessionControls(helper);
+    const closedAntigravity = session({
+      id: "ag-saved",
+      provider: "antigravity",
+      owner: "Antigravity",
+      section: "history",
+      turnState: "ready",
+      conversationState: "unknown",
+      controlTarget: { kind: "open_application", application: "Antigravity" },
+    });
+
+    await expect(unwired.focus(closedAntigravity)).rejects.toThrow(/unavailable/i);
+    expect(helper.focusRequests).toEqual([]);
+
+    const sentMessages: Array<{ type: string; action: string; application?: string; requestId: string }> = [];
+    const desktop = new DesktopSessionNavigation((message) => { sentMessages.push(message); });
+    const wired = new NativeSessionControls(
+      helper,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (application) => desktop.openApplication(application),
+    );
+
+    const launchPromise = wired.focus(closedAntigravity);
+    await vi.waitFor(() => expect(sentMessages).toHaveLength(1));
+    const firstRequest = sentMessages[0]!;
+    expect(firstRequest).toMatchObject({
+      type: "native_action",
+      action: "open_application",
+      application: "Antigravity",
+    });
+    expect(firstRequest.requestId).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
+
+    // Wrong result type or unrelated requestId must not settle the launch
+    desktop.receive({ type: "session_url_result", requestId: firstRequest.requestId, ok: true });
+    desktop.receive({ type: "session_application_result", requestId: "unrelated", ok: true });
+    desktop.receive({ type: "session_application_result", requestId: firstRequest.requestId, ok: true });
+    await expect(launchPromise).resolves.toBeUndefined();
+    expect(helper.focusRequests).toEqual([]);
+
+    // Honest rejection on ok: false
+    const failingLaunch = wired.focus(closedAntigravity);
+    await vi.waitFor(() => expect(sentMessages).toHaveLength(2));
+    desktop.receive({ type: "session_application_result", requestId: sentMessages[1]!.requestId, ok: false });
+    await expect(failingLaunch).rejects.toThrow(/Antigravity/i);
+
+    // Honest rejection on timeout and disconnect
+    vi.useFakeTimers();
+    const timedOut = wired.focus(closedAntigravity);
+    await vi.waitFor(() => expect(sentMessages).toHaveLength(3));
+    const timedOutExpectation = expect(timedOut).rejects.toThrow(/Antigravity/i);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await timedOutExpectation;
+
+    const disconnected = wired.focus(closedAntigravity);
+    await vi.waitFor(() => expect(sentMessages).toHaveLength(4));
+    const disconnectedExpectation = expect(disconnected).rejects.toThrow(/Antigravity/i);
+    desktop.close();
+    await disconnectedExpectation;
+
+    await expect(desktop.openApplication("Antigravity")).rejects.toThrow(/unavailable/i);
   });
 
   it("rejects a focus over the per-session action cap before it reaches the helper", async () => {

@@ -21,6 +21,7 @@ import {
   daemonUrlFromReadyMessage,
   electronDataName,
   integrationResourcesPath,
+  launchableApplicationBundleId,
   nativeActionFromDaemonMessage,
   nativeEffectFromDaemonMessage,
   ownerApplication,
@@ -406,6 +407,20 @@ async function startDaemon(): Promise<{ process: ChildProcess; url: string }> {
           await showSettings();
           return;
         }
+        if (action.action === "open_application") {
+          let ok = false;
+          try {
+            const bundleId = launchableApplicationBundleId(action.application);
+            if (!bundleId) throw new Error(`Unsupported application launch target: ${action.application}`);
+            await openApplicationByBundleId(bundleId, action.application);
+            ok = true;
+          } finally {
+            if (action.requestId && child.connected) {
+              child.send({ type: "session_application_result", requestId: action.requestId, ok }, () => {});
+            }
+          }
+          return;
+        }
         if (action.action === "open_session_url") {
           let ok = false;
           try {
@@ -503,9 +518,17 @@ function productVersion(): string {
   }
 }
 
+async function openApplicationByBundleId(bundleId: string, application: string): Promise<void> {
+  await runOpen(["-b", bundleId], application);
+}
+
 async function openApplication(application: string): Promise<void> {
+  await runOpen(["-a", application], application);
+}
+
+async function runOpen(args: string[], application: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn("/usr/bin/open", ["-a", application], { stdio: "ignore" });
+    const child = spawn("/usr/bin/open", args, { stdio: "ignore" });
     const deadline = setTimeout(() => {
       child.kill("SIGTERM");
       reject(new Error(`Opening ${application} timed out.`));
