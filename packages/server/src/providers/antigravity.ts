@@ -13,6 +13,7 @@ export type AntigravityDataPaths = {
   readonly root: string;
   readonly summaryDatabase: string;
   readonly annotationsDirectory: string;
+  readonly brainDirectory: string;
 };
 
 export type AntigravityRuntimeState = {
@@ -85,6 +86,10 @@ const ASYNC_AUTOMATION_TRAJECTORY_SOURCES = new Set([
   10, // CORTEX_TRAJECTORY_SOURCE_ASYNC_CM
 ]);
 
+// exa.cortex_pb.CortexStepType (gemini_coder.Step field #1 inside CascadeTrajectorySummary #8 waiting_steps).
+const CORTEX_STEP_TYPE_ASK_QUESTION = 138;
+const TRANSCRIPT_TAIL_BYTES = 65_536;
+
 const AUTOMATION_SOURCE_PATTERN = /(?:^|_)(?:AUTO_CASCADE|AUTOMATION|SCHEDULED?|ASYNC)(?:_|$)/i;
 
 export function antigravityDesktopPaths(home: string): AntigravityDataPaths {
@@ -93,6 +98,7 @@ export function antigravityDesktopPaths(home: string): AntigravityDataPaths {
     root,
     summaryDatabase: path.join(root, "conversation_summaries.db"),
     annotationsDirectory: path.join(root, "annotations"),
+    brainDirectory: path.join(root, "brain"),
   };
 }
 
@@ -177,15 +183,31 @@ export class AntigravityProvider implements ProviderAdapter {
       if (archived) continue;
 
       const isActive = runtime.running && ACTIVE_RUN_STATUSES.has(text(row.status));
+      const hasWaitingSteps = runtime.running && rawSummary.ok && rawSummary.waitingSteps.length > 0;
       const updatedAt = parseTimestamp(row.last_modified_time)
         ?? parseTimestamp(row.last_user_input_time)
-        ?? (isActive ? nowDate : undefined);
+        ?? (isActive || hasWaitingSteps ? nowDate : undefined);
       if (!updatedAt) continue;
 
       const automation = isAutomationConversation(sourceText, rawSummary.trajectorySource);
       if (automation && nowMs - updatedAt.valueOf() > this.environment.observedWindowMs) {
         continue;
       }
+
+      const allowTranscriptFallback = !automation
+        && (isActive
+          || number(row.not_fully_idle) === 1
+          || nowMs - updatedAt.valueOf() <= this.environment.observedWindowMs);
+      const waitingAttention = runtime.running
+        ? await resolveWaitingAttention(
+            this.environment,
+            paths.brainDirectory,
+            id,
+            rawSummary,
+            allowTranscriptFallback,
+          )
+        : undefined;
+      const isLive = waitingAttention !== undefined || isActive;
 
       const workspace = parseWorkspaces(row.workspace_uris);
       const title = annotation?.title || text(row.title) || undefined;
@@ -197,21 +219,36 @@ export class AntigravityProvider implements ProviderAdapter {
         id,
         provider: this.id,
         ...(title ? { title } : {}),
-        subtitle: isActive ? "Working in Antigravity" : "Ready to continue in Antigravity",
+        subtitle: waitingAttention === "question"
+          ? "Answer required"
+          : waitingAttention === "permission"
+            ? "Approval required"
+            : isActive
+              ? "Working in Antigravity"
+              : "Ready to continue in Antigravity",
         ...(workspace.project ? { project: workspace.project } : {}),
         ...(workspace.cwd ? { cwd: workspace.cwd } : {}),
         owner: runtime.owner,
-        section: isActive ? "working" : "history",
+        section: waitingAttention !== undefined ? "needs_you" : isActive ? "working" : "history",
         updatedAt: iso(updatedAt),
         canOpenOwner: controlTarget !== undefined,
         sessionClass: automation ? "automation" : "interactive",
-        conversationState: isActive ? "open" : "unknown",
-        turnState: isActive ? "working" : "ready",
+        conversationState: isLive ? "open" : "unknown",
+        turnState: waitingAttention !== undefined ? "needs_you" : isActive ? "working" : "ready",
         presence: {
-          state: isActive ? "open" : "unknown",
-          evidence: isActive ? "runtime" : "catalog",
+          state: isLive ? "open" : "unknown",
+          evidence: isLive ? "runtime" : "catalog",
           observedAt,
         },
+        ...(waitingAttention !== undefined
+          ? {
+              attention: {
+                kind: waitingAttention,
+                evidence: "current" as const,
+                observedAt,
+              },
+            }
+          : {}),
         ...(controlTarget ? { controlTarget } : {}),
       });
     }
@@ -226,6 +263,14 @@ function unavailablePresence(
 ): DiscoveredProviderSession {
   return {
     ...session,
+    ...(session.attention
+      ? {
+          attention: {
+            ...session.attention,
+            evidence: "last_known" as const,
+          },
+        }
+      : {}),
     presence: {
       state: "unknown",
       evidence: "unavailable",
@@ -234,10 +279,96 @@ function unavailablePresence(
   };
 }
 
+type WaitingStepKind = "question" | "permission" | "unknown";
+
 type DecodedRawSummary = {
+  ok: boolean;
   trajectorySource?: number;
   trajectoryType?: number;
+  waitingSteps: WaitingStepKind[];
 };
+
+async function resolveWaitingAttention(
+  environment: ProviderEnvironment,
+  brainDirectory: string,
+  conversationId: string,
+  summary: DecodedRawSummary,
+  allowTranscriptFallback: boolean,
+): Promise<"question" | "permission" | undefined> {
+  if (summary.ok) {
+    if (summary.waitingSteps.length === 0) return undefined;
+    if (summary.waitingSteps.includes("question")) return "question";
+    if (summary.waitingSteps.includes("unknown")) {
+      return await hasUnansweredTranscriptAskQuestion(environment, brainDirectory, conversationId)
+        ? "question"
+        : "permission";
+    }
+    return "permission";
+  }
+  if (!allowTranscriptFallback) return undefined;
+  return await hasUnansweredTranscriptAskQuestion(environment, brainDirectory, conversationId)
+    ? "question"
+    : undefined;
+}
+
+async function hasUnansweredTranscriptAskQuestion(
+  environment: ProviderEnvironment,
+  brainDirectory: string,
+  conversationId: string,
+): Promise<boolean> {
+  if (!isSafeConversationId(conversationId)) return false;
+  const transcriptPath = path.join(
+    brainDirectory,
+    conversationId,
+    ".system_generated",
+    "logs",
+    "transcript.jsonl",
+  );
+  const content = await environment.readHeadTail(transcriptPath, TRANSCRIPT_TAIL_BYTES);
+  if (!content) return false;
+  return parseUnansweredAskQuestion(content.tail);
+}
+
+function parseUnansweredAskQuestion(tail: string): boolean {
+  let latestPlanner: { hasAskQuestion: boolean; toolCallCount: number } | undefined;
+  let genericSincePlanner = 0;
+
+  for (const rawLine of tail.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith("{")) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!isRecord(parsed) || typeof parsed.type !== "string") continue;
+
+    if (parsed.type === "USER_INPUT") {
+      latestPlanner = undefined;
+      genericSincePlanner = 0;
+    } else if (parsed.type === "PLANNER_RESPONSE") {
+      genericSincePlanner = 0;
+      if (parsed.status === "CANCELED") {
+        latestPlanner = undefined;
+      } else {
+        const toolCalls = Array.isArray(parsed.tool_calls)
+          ? parsed.tool_calls.filter(isRecord)
+          : [];
+        latestPlanner = {
+          hasAskQuestion: toolCalls.some((call) => call.name === "ask_question"),
+          toolCallCount: toolCalls.length,
+        };
+      }
+    } else if (parsed.type === "GENERIC" && latestPlanner !== undefined) {
+      genericSincePlanner += 1;
+    }
+  }
+
+  return latestPlanner !== undefined
+    && latestPlanner.hasAskQuestion
+    && genericSincePlanner < latestPlanner.toolCallCount;
+}
 
 function isSubagentRow(row: Record<string, unknown>): boolean {
   return (number(row.nesting_depth) ?? 0) > 0 || text(row.parent_conversation_id) !== "";
@@ -257,41 +388,135 @@ function isAutomationConversation(sourceText: string, trajectorySource: number |
 }
 
 function decodeRawSummary(hex: string): DecodedRawSummary {
-  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return {};
+  const unavailable: DecodedRawSummary = { ok: false, waitingSteps: [] };
+  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return unavailable;
   const buffer = Buffer.from(hex, "hex");
-  const result: DecodedRawSummary = {};
+  const result: DecodedRawSummary = { ok: true, waitingSteps: [] };
   let offset = 0;
 
   while (offset < buffer.length) {
     const tag = readVarint(buffer, offset);
-    if (!tag) return {};
+    if (!tag) return unavailable;
     offset = tag.nextOffset;
-    const fieldNumber = Number(tag.value >> 3n);
+    const fieldNumberBig = tag.value >> 3n;
+    if (fieldNumberBig <= 0n || fieldNumberBig > 536_870_911n) return unavailable;
+    const fieldNumber = Number(fieldNumberBig);
     const wireType = Number(tag.value & 7n);
-    if (fieldNumber <= 0) return {};
 
     if (wireType === 0) {
+      if (fieldNumber === 8) return unavailable;
       const value = readVarint(buffer, offset);
-      if (!value) return {};
+      if (!value) return unavailable;
       offset = value.nextOffset;
-      if (fieldNumber === 20) result.trajectorySource = Number(value.value);
-      else if (fieldNumber === 22) result.trajectoryType = Number(value.value);
+      if (fieldNumber === 20 && value.value <= BigInt(Number.MAX_SAFE_INTEGER)) {
+        result.trajectorySource = Number(value.value);
+      } else if (fieldNumber === 22 && value.value <= BigInt(Number.MAX_SAFE_INTEGER)) {
+        result.trajectoryType = Number(value.value);
+      }
     } else if (wireType === 1) {
-      if (offset + 8 > buffer.length) return {};
+      if (fieldNumber === 8 || fieldNumber === 20 || fieldNumber === 22) return unavailable;
+      if (offset + 8 > buffer.length) return unavailable;
       offset += 8;
     } else if (wireType === 2) {
+      if (fieldNumber === 20 || fieldNumber === 22) return unavailable;
       const length = readVarint(buffer, offset);
-      if (!length || length.value > BigInt(buffer.length - length.nextOffset)) return {};
-      offset = length.nextOffset + Number(length.value);
+      if (!length || length.value > BigInt(buffer.length - length.nextOffset)) return unavailable;
+      const endOffset = length.nextOffset + Number(length.value);
+      if (fieldNumber === 8) {
+        result.waitingSteps.push(decodeWaitingStep(buffer.subarray(length.nextOffset, endOffset)));
+      }
+      offset = endOffset;
     } else if (wireType === 5) {
-      if (offset + 4 > buffer.length) return {};
+      if (fieldNumber === 8 || fieldNumber === 20 || fieldNumber === 22) return unavailable;
+      if (offset + 4 > buffer.length) return unavailable;
       offset += 4;
     } else {
-      return {};
+      return unavailable;
     }
   }
 
   return result;
+}
+
+function decodeWaitingStep(buffer: Buffer): WaitingStepKind {
+  if (buffer.length === 0) return "unknown";
+  let offset = 0;
+  let stepBuffer: Buffer | undefined;
+
+  while (offset < buffer.length) {
+    const tag = readVarint(buffer, offset);
+    if (!tag) return "unknown";
+    offset = tag.nextOffset;
+    const fieldNumberBig = tag.value >> 3n;
+    if (fieldNumberBig <= 0n || fieldNumberBig > 536_870_911n) return "unknown";
+    const fieldNumber = Number(fieldNumberBig);
+    const wireType = Number(tag.value & 7n);
+
+    if (wireType === 0) {
+      if (fieldNumber === 1) return "unknown";
+      const value = readVarint(buffer, offset);
+      if (!value) return "unknown";
+      offset = value.nextOffset;
+    } else if (wireType === 1) {
+      if (fieldNumber === 1 || offset + 8 > buffer.length) return "unknown";
+      offset += 8;
+    } else if (wireType === 2) {
+      const length = readVarint(buffer, offset);
+      if (!length || length.value > BigInt(buffer.length - length.nextOffset)) return "unknown";
+      const endOffset = length.nextOffset + Number(length.value);
+      if (fieldNumber === 1) stepBuffer = buffer.subarray(length.nextOffset, endOffset);
+      offset = endOffset;
+    } else if (wireType === 5) {
+      if (fieldNumber === 1 || offset + 4 > buffer.length) return "unknown";
+      offset += 4;
+    } else {
+      return "unknown";
+    }
+  }
+
+  return stepBuffer ? decodeStepType(stepBuffer) : "unknown";
+}
+
+function decodeStepType(buffer: Buffer): WaitingStepKind {
+  if (buffer.length === 0) return "unknown";
+  let offset = 0;
+  let stepType: number | undefined;
+
+  while (offset < buffer.length) {
+    const tag = readVarint(buffer, offset);
+    if (!tag) return "unknown";
+    offset = tag.nextOffset;
+    const fieldNumberBig = tag.value >> 3n;
+    if (fieldNumberBig <= 0n || fieldNumberBig > 536_870_911n) return "unknown";
+    const fieldNumber = Number(fieldNumberBig);
+    const wireType = Number(tag.value & 7n);
+
+    if (wireType === 0) {
+      const value = readVarint(buffer, offset);
+      if (!value) return "unknown";
+      offset = value.nextOffset;
+      if (fieldNumber === 1) {
+        if (value.value > BigInt(Number.MAX_SAFE_INTEGER)) return "unknown";
+        stepType = Number(value.value);
+      }
+    } else if (wireType === 1) {
+      if (fieldNumber === 1 || offset + 8 > buffer.length) return "unknown";
+      offset += 8;
+    } else if (wireType === 2) {
+      if (fieldNumber === 1) return "unknown";
+      const length = readVarint(buffer, offset);
+      if (!length || length.value > BigInt(buffer.length - length.nextOffset)) return "unknown";
+      offset = length.nextOffset + Number(length.value);
+    } else if (wireType === 5) {
+      if (fieldNumber === 1 || offset + 4 > buffer.length) return "unknown";
+      offset += 4;
+    } else {
+      return "unknown";
+    }
+  }
+
+  if (stepType === undefined || stepType === 0) return "unknown";
+  return stepType === CORTEX_STEP_TYPE_ASK_QUESTION ? "question" : "permission";
 }
 
 function readVarint(
@@ -325,7 +550,7 @@ async function readAntigravityAnnotation(
   annotationsDirectory: string,
   conversationId: string,
 ): Promise<AntigravityAnnotation | undefined> {
-  if (!isSafeAnnotationId(conversationId)) return undefined;
+  if (!isSafeConversationId(conversationId)) return undefined;
   const content = await environment.read(
     path.join(annotationsDirectory, `${conversationId}.pbtxt`),
     64 * 1_024,
@@ -334,7 +559,7 @@ async function readAntigravityAnnotation(
   return parseAnnotationPbtxt(content);
 }
 
-function isSafeAnnotationId(id: string): boolean {
+function isSafeConversationId(id: string): boolean {
   return id.length > 0
     && id !== "."
     && id !== ".."
