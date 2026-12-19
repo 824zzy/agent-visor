@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AntigravityProvider } from "./antigravity.js";
 import {
   LiveProviderEnvironment,
@@ -53,6 +53,7 @@ class AntigravityFixtureEnvironment implements ProviderEnvironment {
     [antigravityDatabase, { modifiedAt: now, size: 4_096 }],
   ]);
   files = new Map<string, string>();
+  headTails = new Map<string, { head: string; tail: string }>();
   sqliteRows = new Map<string, unknown[]>();
   sqliteError?: Error;
 
@@ -64,7 +65,9 @@ class AntigravityFixtureEnvironment implements ProviderEnvironment {
   async isDirectory(target: string): Promise<boolean> { return this.directories.has(target); }
   async stamp(target: string): Promise<FileStamp | undefined> { return this.stamps.get(target); }
   async read(target: string): Promise<string | undefined> { return this.files.get(target); }
-  async readHeadTail(): Promise<{ head: string; tail: string } | undefined> { return undefined; }
+  async readHeadTail(target: string): Promise<{ head: string; tail: string } | undefined> {
+    return this.headTails.get(target);
+  }
   async scanLinePrefixes(): Promise<number> { return 0; }
   async sqlite(database: string): Promise<unknown[]> {
     if (this.sqliteError) throw this.sqliteError;
@@ -102,8 +105,32 @@ function encodeVarint(value: number): number[] {
   return bytes;
 }
 
+type WaitingStepFixture =
+  | { stepType?: number; stepIndex?: number; status?: number }
+  | { rawBytes: number[] };
+
+function encodeWaitingStepBytes(entry: WaitingStepFixture): number[] {
+  if ("rawBytes" in entry) return entry.rawBytes;
+  const stepBytes: number[] = [];
+  if (entry.stepType !== undefined) {
+    stepBytes.push((1 << 3) | 0, ...encodeVarint(entry.stepType));
+  }
+  if (entry.status !== undefined) {
+    stepBytes.push((4 << 3) | 0, ...encodeVarint(entry.status));
+  }
+  const wrapper: number[] = [];
+  if (stepBytes.length > 0) {
+    wrapper.push((1 << 3) | 2, ...encodeVarint(stepBytes.length), ...stepBytes);
+  }
+  if (entry.stepIndex !== undefined) {
+    wrapper.push((2 << 3) | 0, ...encodeVarint(entry.stepIndex));
+  }
+  return wrapper;
+}
+
 function encodeRawSummaryHex(fields: {
   summary?: string;
+  waitingSteps?: WaitingStepFixture[];
   source?: number;
   trajectoryType?: number;
 }): string {
@@ -111,6 +138,10 @@ function encodeRawSummaryHex(fields: {
   if (fields.summary !== undefined) {
     const encoded = Buffer.from(fields.summary, "utf8");
     bytes.push((1 << 3) | 2, ...encodeVarint(encoded.length), ...encoded);
+  }
+  for (const waiting of fields.waitingSteps ?? []) {
+    const payload = encodeWaitingStepBytes(waiting);
+    bytes.push((8 << 3) | 2, ...encodeVarint(payload.length), ...payload);
   }
   if (fields.source !== undefined) {
     bytes.push(...encodeVarint((20 << 3) | 0), ...encodeVarint(fields.source));
@@ -952,6 +983,701 @@ describe("Antigravity Desktop connector", () => {
       const restartedRepo = new SessionRepository([new AntigravityProvider(restartedEnv)], { now: () => now });
       const restartedSnapshot = await restartedRepo.refresh();
       expect(restartedSnapshot.sessions).toEqual(firstSnapshot.sessions);
+    } finally {
+      rmSync(tempHome, { recursive: true, force: true });
+    }
+  });
+
+  it("projects Needs you from raw_summary waiting_steps for questions and command approvals, prefers question, skips transcript reads when step type is clear, and clears once resolved", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    const transcriptReads = vi.spyOn(environment, "readHeadTail");
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-question",
+        title: "Choose deployment target",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        last_modified_time: "2026-12-19 07:57:00.000000+00:00",
+        raw_summary_hex: encodeRawSummaryHex({
+          trajectoryType: 4,
+          waitingSteps: [{ stepType: 138, status: 9, stepIndex: 12 }],
+        }),
+      }),
+      summaryRow({
+        conversation_id: "ag-approval",
+        title: "Run database migration",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        last_modified_time: "2026-12-19 07:58:00.000000+00:00",
+        raw_summary_hex: encodeRawSummaryHex({
+          trajectoryType: 4,
+          waitingSteps: [{ stepType: 21, status: 9, stepIndex: 7 }],
+        }),
+      }),
+      summaryRow({
+        conversation_id: "ag-both",
+        title: "Mixed waiting steps",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        last_modified_time: "2026-12-19 07:56:00.000000+00:00",
+        raw_summary_hex: encodeRawSummaryHex({
+          trajectoryType: 4,
+          waitingSteps: [
+            { stepType: 21, status: 9, stepIndex: 4 },
+            { stepType: 138, status: 9, stepIndex: 5 },
+          ],
+        }),
+      }),
+      summaryRow({
+        conversation_id: "ag-working",
+        title: "Still building",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        last_modified_time: "2026-12-19 07:59:00.000000+00:00",
+        raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+      }),
+    ]);
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
+    const snapshot = await repository.refresh();
+    const byID = new Map(snapshot.sessions.map((session) => [session.id, session]));
+
+    expect(transcriptReads).not.toHaveBeenCalled();
+
+    expect(byID.get("ag-question")).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      presence: { state: "open", evidence: "runtime", observedAt: now.toISOString() },
+      sessionState: { conversation: "open", turn: "needs_you" },
+      attention: { kind: "question", evidence: "current", observedAt: now.toISOString() },
+    });
+    expect(byID.get("ag-approval")).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Approval required",
+      presence: { state: "open", evidence: "runtime", observedAt: now.toISOString() },
+      sessionState: { conversation: "open", turn: "needs_you" },
+      attention: { kind: "permission", evidence: "current", observedAt: now.toISOString() },
+    });
+    expect(byID.get("ag-both")).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      attention: { kind: "question", evidence: "current", observedAt: now.toISOString() },
+    });
+
+    const menu = menuPresentation(snapshot, [], now.valueOf());
+    expect(menu.pills.map((pill) => pill.id)).toEqual([
+      "ag-approval",
+      "ag-question",
+      "ag-both",
+      "ag-working",
+    ]);
+    expect(menu.pills[0]).toMatchObject({
+      id: "ag-approval",
+      phase: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Approval required",
+      inspector: { status: "Needs you" },
+    });
+    expect(menu.pills[1]).toMatchObject({
+      id: "ag-question",
+      phase: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      inspector: { status: "Needs you" },
+    });
+    expect(switcherRow(byID.get("ag-question")!, now)).toMatchObject({
+      statusLabel: "Needs you",
+      tone: "attention",
+    });
+
+    // Next poll: waiting steps resolved
+    environment.currentNow = new Date("2026-12-19T08:00:10.000Z");
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-question",
+        title: "Choose deployment target",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        last_modified_time: "2026-12-19 08:00:08.000000+00:00",
+        raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+      }),
+      summaryRow({
+        conversation_id: "ag-approval",
+        title: "Run database migration",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        last_modified_time: "2026-12-19 08:00:09.000000+00:00",
+        raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+      }),
+    ]);
+
+    const resolved = await repository.refresh();
+    const resolvedByID = new Map(resolved.sessions.map((session) => [session.id, session]));
+    expect(resolvedByID.get("ag-question")).toMatchObject({
+      section: "working",
+      lifecycleStatus: "working",
+      sessionState: { conversation: "open", turn: "working" },
+    });
+    expect(resolvedByID.get("ag-question")?.attention).toBeUndefined();
+    expect(resolvedByID.get("ag-approval")).toMatchObject({
+      section: "history",
+      lifecycleStatus: "saved",
+      sessionState: { conversation: "unknown", turn: "ready" },
+    });
+    expect(resolvedByID.get("ag-approval")?.attention).toBeUndefined();
+    expect(transcriptReads).not.toHaveBeenCalled();
+  });
+
+  it("falls back to bounded transcript tail inspection when waiting_steps lacks a clear step type, distinguishing ask_question from default approval", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    const transcriptReads = vi.spyOn(environment, "readHeadTail");
+    const questionTranscriptPath = `${home}/.gemini/antigravity/brain/ag-opaque-question/.system_generated/logs/transcript.jsonl`;
+    const approvalTranscriptPath = `${home}/.gemini/antigravity/brain/ag-opaque-approval/.system_generated/logs/transcript.jsonl`;
+
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-opaque-question",
+        title: "Clarify schema choice",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        raw_summary_hex: encodeRawSummaryHex({
+          trajectoryType: 4,
+          // waiting_steps present with step_index only (no inner Step)
+          waitingSteps: [{ stepIndex: 9 }],
+        }),
+      }),
+      summaryRow({
+        conversation_id: "ag-opaque-approval",
+        title: "Approve terraform apply",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        raw_summary_hex: encodeRawSummaryHex({
+          trajectoryType: 4,
+          // waiting_steps present with truncated inner bytes
+          waitingSteps: [{ rawBytes: [0x0a, 0x05, 0x08] }],
+        }),
+      }),
+      summaryRow({
+        conversation_id: "ag-unspecified-no-transcript",
+        title: "Approve file write without transcript",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        raw_summary_hex: encodeRawSummaryHex({
+          trajectoryType: 4,
+          // waiting_steps present with CORTEX_STEP_TYPE_UNSPECIFIED (0)
+          waitingSteps: [{ stepType: 0, status: 9, stepIndex: 3 }],
+        }),
+      }),
+    ]);
+
+    const questionTail = [
+      'partial_truncated_prefix","status":"DONE"}',
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 7 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 8,
+        tool_calls: [{ name: "ask_question", args: { question: "Use SQLite?" } }],
+      }),
+    ].join("\n");
+    environment.headTails.set(questionTranscriptPath, { head: "", tail: questionTail });
+
+    const approvalTail = [
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 1 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 2,
+        tool_calls: [{ name: "run_command", args: { CommandLine: "terraform apply" } }],
+      }),
+    ].join("\n");
+    environment.headTails.set(approvalTranscriptPath, { head: approvalTail, tail: approvalTail });
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
+    const snapshot = await repository.refresh();
+    const byID = new Map(snapshot.sessions.map((session) => [session.id, session]));
+
+    expect(transcriptReads).toHaveBeenCalledWith(questionTranscriptPath, 65_536);
+    expect(transcriptReads).toHaveBeenCalledWith(approvalTranscriptPath, 65_536);
+    expect(transcriptReads).toHaveBeenCalledTimes(3);
+
+    expect(byID.get("ag-opaque-question")).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      attention: { kind: "question", evidence: "current", observedAt: now.toISOString() },
+    });
+    expect(byID.get("ag-opaque-approval")).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Approval required",
+      attention: { kind: "permission", evidence: "current", observedAt: now.toISOString() },
+    });
+    expect(byID.get("ag-unspecified-no-transcript")).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Approval required",
+      attention: { kind: "permission", evidence: "current", observedAt: now.toISOString() },
+    });
+  });
+
+  it("fails closed when raw_summary_hex is missing, truncated, or wire-shifted, detecting unanswered ask_question from transcript tail and clearing once answered", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    const transcriptPath = (id: string) =>
+      `${home}/.gemini/antigravity/brain/${id}/.system_generated/logs/transcript.jsonl`;
+
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-truncated-blob",
+        title: "Truncated blob with multi-tool ask_question",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        raw_summary_hex: "0AFF",
+      }),
+      summaryRow({
+        conversation_id: "ag-shifted-wire",
+        title: "Shifted field #8 wire type",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        // Field #8 encoded with wire type 0 (varint) instead of length-delimited message (wire type 2)
+        raw_summary_hex: "4001",
+      }),
+      summaryRow({
+        conversation_id: "ag-missing-answered",
+        title: "Missing blob already answered",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        raw_summary_hex: "",
+      }),
+      summaryRow({
+        conversation_id: "ag-missing-superseded",
+        title: "Missing blob superseded by user input",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        raw_summary_hex: "",
+      }),
+      summaryRow({
+        conversation_id: "ag-missing-followed-by-reply",
+        title: "Missing blob followed by planner reply",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        raw_summary_hex: "",
+      }),
+      summaryRow({
+        conversation_id: "ag-missing-canceled",
+        title: "Missing blob with canceled planner response",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        raw_summary_hex: "",
+      }),
+    ]);
+
+    const partialMultiTool = [
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 1 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 2,
+        tool_calls: [
+          { name: "read_file", args: { Path: "/tmp/a" } },
+          { name: "ask_question", args: { question: "Proceed?" } },
+        ],
+      }),
+      JSON.stringify({ type: "GENERIC", status: "DONE", step_index: 3 }),
+      JSON.stringify({ type: "CHECKPOINT", status: "DONE", step_index: 4 }),
+    ].join("\n");
+    environment.headTails.set(transcriptPath("ag-truncated-blob"), {
+      head: partialMultiTool,
+      tail: partialMultiTool,
+    });
+
+    const singleUnanswered = [
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 1 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 2,
+        tool_calls: [{ name: "ask_question", args: { question: "Pick env" } }],
+      }),
+    ].join("\n");
+    environment.headTails.set(transcriptPath("ag-shifted-wire"), {
+      head: singleUnanswered,
+      tail: singleUnanswered,
+    });
+
+    const fullyAnswered = [
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 1 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 2,
+        tool_calls: [
+          { name: "read_file", args: {} },
+          { name: "ask_question", args: {} },
+        ],
+      }),
+      JSON.stringify({ type: "GENERIC", status: "DONE", step_index: 3 }),
+      JSON.stringify({ type: "GENERIC", status: "DONE", step_index: 4 }),
+    ].join("\n");
+    environment.headTails.set(transcriptPath("ag-missing-answered"), {
+      head: fullyAnswered,
+      tail: fullyAnswered,
+    });
+
+    const superseded = [
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 1 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 2,
+        tool_calls: [{ name: "ask_question", args: {} }],
+      }),
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 3 }),
+    ].join("\n");
+    environment.headTails.set(transcriptPath("ag-missing-superseded"), {
+      head: superseded,
+      tail: superseded,
+    });
+
+    const followedByReply = [
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 1 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 2,
+        tool_calls: [{ name: "ask_question", args: {} }],
+      }),
+      JSON.stringify({ type: "PLANNER_RESPONSE", status: "DONE", step_index: 3, content: "Done." }),
+    ].join("\n");
+    environment.headTails.set(transcriptPath("ag-missing-followed-by-reply"), {
+      head: followedByReply,
+      tail: followedByReply,
+    });
+
+    const canceledPlanner = [
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 1 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "CANCELED",
+        step_index: 2,
+        tool_calls: [{ name: "ask_question", args: {} }],
+      }),
+    ].join("\n");
+    environment.headTails.set(transcriptPath("ag-missing-canceled"), {
+      head: canceledPlanner,
+      tail: canceledPlanner,
+    });
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
+    const snapshot = await repository.refresh();
+    const byID = new Map(snapshot.sessions.map((session) => [session.id, session]));
+
+    // Zero conversations dropped despite malformed/shifted/missing blobs
+    expect(snapshot.sessions).toHaveLength(6);
+
+    expect(byID.get("ag-truncated-blob")).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      attention: { kind: "question", evidence: "current", observedAt: now.toISOString() },
+    });
+    expect(byID.get("ag-shifted-wire")).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      attention: { kind: "question", evidence: "current", observedAt: now.toISOString() },
+    });
+    for (const id of [
+      "ag-missing-answered",
+      "ag-missing-superseded",
+      "ag-missing-followed-by-reply",
+      "ag-missing-canceled",
+    ]) {
+      expect(byID.get(id)).toMatchObject({
+        section: "history",
+        lifecycleStatus: "saved",
+      });
+      expect(byID.get(id)?.attention).toBeUndefined();
+    }
+
+    // Next refresh: matching GENERIC tool result is written -> Needs you clears promptly
+    const nowAnswered = `${singleUnanswered}\n${JSON.stringify({ type: "GENERIC", status: "DONE", step_index: 3 })}`;
+    environment.headTails.set(transcriptPath("ag-shifted-wire"), {
+      head: nowAnswered,
+      tail: nowAnswered,
+    });
+    const cleared = await repository.refresh();
+    const clearedRow = cleared.sessions.find((session) => session.id === "ag-shifted-wire")!;
+    expect(clearedRow).toMatchObject({
+      section: "history",
+      lifecycleStatus: "saved",
+    });
+    expect(clearedRow.attention).toBeUndefined();
+  });
+
+  it("downgrades current Needs you attention to last_known during temporary DB read errors and recovers cleanly", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-waiting-question",
+        title: "Need user answer",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        raw_summary_hex: encodeRawSummaryHex({
+          trajectoryType: 4,
+          waitingSteps: [{ stepType: 138, status: 9, stepIndex: 5 }],
+        }),
+      }),
+    ]);
+
+    const repository = new SessionRepository(
+      [new AntigravityProvider(environment)],
+      { now: () => environment.now() },
+    );
+    const initial = await repository.refresh();
+    expect(initial.sessions[0]).toMatchObject({
+      id: "ag-waiting-question",
+      lifecycleStatus: "needs_you",
+      attention: { kind: "question", evidence: "current", observedAt: now.toISOString() },
+    });
+
+    environment.currentNow = new Date("2026-12-19T08:00:15.000Z");
+    environment.sqliteError = new Error("Provider database read failed");
+    const unavailable = await repository.refresh();
+    expect(unavailable.sessions[0]).toMatchObject({
+      id: "ag-waiting-question",
+      lifecycleStatus: "unavailable",
+      presence: { state: "unknown", evidence: "unavailable", observedAt: "2026-12-19T08:00:15.000Z" },
+      attention: { kind: "question", evidence: "last_known", observedAt: now.toISOString() },
+    });
+    const unavailableMenu = menuPresentation(unavailable, [], environment.currentNow.valueOf());
+    expect(unavailableMenu.navigatorPills[0]).toMatchObject({
+      lifecycleStatus: "unavailable",
+      inspector: {
+        status: "Status unavailable",
+        detailRows: [
+          {
+            label: "Presence",
+            value: "Status unavailable: Agent Visor could not verify whether this conversation is open.",
+          },
+          {
+            label: "Attention",
+            value: "Last known: Needs you",
+          },
+        ],
+      },
+    });
+
+    environment.sqliteError = undefined;
+    environment.currentNow = new Date("2026-12-19T08:00:25.000Z");
+    const recovered = await repository.refresh();
+    expect(recovered.sessions[0]).toMatchObject({
+      id: "ag-waiting-question",
+      lifecycleStatus: "needs_you",
+      presence: { state: "open", evidence: "runtime", observedAt: "2026-12-19T08:00:25.000Z" },
+      attention: { kind: "question", evidence: "current", observedAt: "2026-12-19T08:00:25.000Z" },
+    });
+  });
+
+  it("never mistakes historical RUNNING background command lines for live Working or Needs you", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    const transcriptReads = vi.spyOn(environment, "readHeadTail");
+    const transcriptPath = (id: string) =>
+      `${home}/.gemini/antigravity/brain/${id}/.system_generated/logs/transcript.jsonl`;
+
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-bg-trailing-running",
+        title: "Started dev server earlier",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        not_fully_idle: 1,
+        raw_summary_hex: "",
+      }),
+      summaryRow({
+        conversation_id: "ag-bg-running-then-reply",
+        title: "Finished after background launch",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        not_fully_idle: 1,
+        raw_summary_hex: "0AFF",
+      }),
+    ]);
+
+    const trailingRunning = [
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 1 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 2,
+        tool_calls: [{ name: "run_command", args: { CommandLine: "npm run dev" } }],
+      }),
+      JSON.stringify({ type: "GENERIC", status: "RUNNING", step_index: 3 }),
+    ].join("\n");
+    environment.headTails.set(transcriptPath("ag-bg-trailing-running"), {
+      head: trailingRunning,
+      tail: trailingRunning,
+    });
+
+    const runningThenReply = [
+      trailingRunning,
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 4,
+        content: "The dev server is now running in the background.",
+      }),
+    ].join("\n");
+    environment.headTails.set(transcriptPath("ag-bg-running-then-reply"), {
+      head: runningThenReply,
+      tail: runningThenReply,
+    });
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
+    const snapshot = await repository.refresh();
+
+    // Transcript tail WAS inspected because raw_summary_hex was missing/malformed
+    expect(transcriptReads).toHaveBeenCalledTimes(2);
+    expect(snapshot.sessions).toHaveLength(2);
+    for (const session of snapshot.sessions) {
+      expect(session).toMatchObject({
+        section: "history",
+        lifecycleStatus: "saved",
+        presence: { state: "unknown", evidence: "catalog" },
+        sessionState: { conversation: "unknown", turn: "ready" },
+      });
+      expect(session.attention).toBeUndefined();
+    }
+  });
+
+  it("never reads transcripts for routine idle chats with valid raw_summary_hex or when Antigravity.app is closed", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    const transcriptReads = vi.spyOn(environment, "readHeadTail");
+    const transcriptPath = (id: string) =>
+      `${home}/.gemini/antigravity/brain/${id}/.system_generated/logs/transcript.jsonl`;
+
+    const staleQuestionTail = [
+      JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 1 }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 2,
+        tool_calls: [{ name: "ask_question", args: { question: "Stale?" } }],
+      }),
+    ].join("\n");
+    environment.headTails.set(transcriptPath("ag-routine-idle-1"), {
+      head: staleQuestionTail,
+      tail: staleQuestionTail,
+    });
+    environment.headTails.set(transcriptPath("ag-routine-idle-2"), {
+      head: staleQuestionTail,
+      tail: staleQuestionTail,
+    });
+    environment.headTails.set(transcriptPath("ag-closed-waiting"), {
+      head: staleQuestionTail,
+      tail: staleQuestionTail,
+    });
+
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-routine-idle-1",
+        title: "Routine idle chat one",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        raw_summary_hex: encodeRawSummaryHex({ summary: "Routine idle chat one", trajectoryType: 4 }),
+      }),
+      summaryRow({
+        conversation_id: "ag-routine-idle-2",
+        title: "Routine idle chat two",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        not_fully_idle: 1,
+        raw_summary_hex: encodeRawSummaryHex({ summary: "Routine idle chat two", trajectoryType: 4 }),
+      }),
+    ]);
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
+    const idleSnapshot = await repository.refresh();
+    expect(transcriptReads).not.toHaveBeenCalled();
+    expect(idleSnapshot.sessions).toHaveLength(2);
+    for (const session of idleSnapshot.sessions) {
+      expect(session).toMatchObject({
+        section: "history",
+        lifecycleStatus: "saved",
+      });
+      expect(session.attention).toBeUndefined();
+    }
+
+    // When Antigravity.app is closed, even waiting_steps and malformed blobs stay Saved with zero transcript reads
+    environment.processRows = [];
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-closed-waiting",
+        title: "Was waiting before quit",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        raw_summary_hex: encodeRawSummaryHex({
+          trajectoryType: 4,
+          waitingSteps: [{ stepType: 138, status: 9, stepIndex: 4 }],
+        }),
+      }),
+      summaryRow({
+        conversation_id: "ag-closed-malformed",
+        title: "Malformed blob while closed",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        raw_summary_hex: "0AFF",
+      }),
+    ]);
+
+    const closedSnapshot = await repository.refresh();
+    expect(transcriptReads).not.toHaveBeenCalled();
+    expect(closedSnapshot.sessions).toHaveLength(2);
+    for (const session of closedSnapshot.sessions) {
+      expect(session).toMatchObject({
+        section: "history",
+        lifecycleStatus: "saved",
+        presence: { state: "unknown", evidence: "catalog" },
+        canOpenOwner: true,
+      });
+      expect(session.attention).toBeUndefined();
+    }
+  });
+
+  it.skipIf(process.platform !== "darwin")("tail-reads only the bounded end of a large on-disk transcript.jsonl and skips truncated leading partial lines", async () => {
+    const tempHome = mkdtempSync(path.join(tmpdir(), "agent-visor-antigravity-tail-"));
+    try {
+      const antigravityDir = path.join(tempHome, ".gemini", "antigravity");
+      const database = path.join(antigravityDir, "conversation_summaries.db");
+      const transcriptDir = path.join(antigravityDir, "brain", "conv-large-tail", ".system_generated", "logs");
+      mkdirSync(transcriptDir, { recursive: true });
+
+      const opaqueWaitingHex = encodeRawSummaryHex({
+        trajectoryType: 4,
+        waitingSteps: [{ stepIndex: 99 }],
+      });
+
+      execFileSync("/usr/bin/sqlite3", [database, [
+        "PRAGMA journal_mode=WAL;",
+        "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, last_modified_time TEXT, workspace_uris TEXT, status TEXT, source TEXT, project_id TEXT, agent_name TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, battle_id TEXT, winning_conversation_id TEXT, not_fully_idle INTEGER, killed INTEGER, last_user_input_time TEXT, last_user_input_step_index INTEGER, app_data_dir TEXT, raw_summary BLOB, group_id TEXT);",
+        "CREATE TABLE conversations_fts (conversation_id TEXT, chunk_index INTEGER, archived INTEGER);",
+        `INSERT INTO conversation_summaries VALUES ('conv-large-tail', 'Large transcript chat', '', 99, '2026-12-19 07:59:00.000000+00:00', '', 'CASCADE_RUN_STATUS_RUNNING', '', '', '', '', 0, '', '', 0, 0, '2026-12-19 07:58:00.000000+00:00', 98, '', X'${opaqueWaitingHex}', '');`,
+      ].join(" ")]);
+
+      // Build a >90 KB transcript so the 65,536-byte tail starts mid-line inside filler JSON
+      const fillerLine = JSON.stringify({
+        type: "GENERIC",
+        status: "DONE",
+        content: "x".repeat(900),
+      });
+      const lines = Array.from({ length: 100 }, () => fillerLine);
+      lines.push(JSON.stringify({ type: "USER_INPUT", status: "DONE", step_index: 98 }));
+      lines.push(JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        step_index: 99,
+        tool_calls: [{ name: "ask_question", args: { question: "Deploy now?" } }],
+      }));
+      writeFileSync(path.join(transcriptDir, "transcript.jsonl"), `${lines.join("\n")}\n`);
+
+      class RealTailEnvironment extends LiveProviderEnvironment {
+        override async processes(): Promise<ProcessRecord[]> {
+          return runningAntigravityProcesses;
+        }
+      }
+
+      const env = new RealTailEnvironment(tempHome, { now: () => now });
+      const repo = new SessionRepository([new AntigravityProvider(env)], { now: () => now });
+      const snapshot = await repo.refresh();
+
+      expect(snapshot.sessions).toMatchObject([{
+        id: "conv-large-tail",
+        section: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Answer required",
+        attention: { kind: "question", evidence: "current", observedAt: now.toISOString() },
+      }]);
     } finally {
       rmSync(tempHome, { recursive: true, force: true });
     }
