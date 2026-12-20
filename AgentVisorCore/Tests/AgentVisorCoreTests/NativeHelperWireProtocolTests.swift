@@ -186,6 +186,8 @@ final class NativeHelperWireProtocolTests: XCTestCase {
             #"{"version":1,"id":"focus","method":"focus","params":{"target":{"pid":42,"bundleIdentifier":"com.mitchellh.ghostty","windowId":7}}}"#,
             #"{"version":1,"id":"focus-terminal","method":"focus_terminal","params":{"target":{"application":"Ghostty","pid":42,"processStartToken":"2026-08-22T08:00:00Z","tty":"ttys012","cwd":"/tmp/project"}}}"#,
             #"{"version":1,"id":"open-codex-thread","method":"open_codex_thread","params":{"target":{"pid":70220,"home":"/Users/me/.codex-copilot","threadId":"019f3931-ec11-7f31-8400-1c8624aa9e4d"}}}"#,
+            #"{"version":1,"id":"focus-antigravity-conversation","method":"focus_antigravity_conversation","params":{"target":{"pid":36326,"bundleIdentifier":"com.google.antigravity","conversationId":"432b0318-5040-4a02-aec5-fcefb5ca21c2","projectName":"agent-visor"}}}"#,
+            #"{"version":1,"id":"focus-antigravity-personal","method":"focus_antigravity_conversation","params":{"target":{"pid":36326,"bundleIdentifier":"com.google.antigravity","conversationId":"e9b69f28-987d-48ab-acd3-ac62bea28fd8"}}}"#,
             #"{"version":1,"id":"send-terminal","method":"send_terminal","params":{"target":{"application":"Ghostty","pid":42,"processStartToken":"2026-08-22T08:00:00Z","tty":"/dev/ttys012","cwd":"/tmp/project"},"text":"Continue","submit":true}}"#,
             #"{"version":1,"id":"cancel-terminal","method":"cancel_terminal","params":{"target":{"application":"Ghostty","pid":42,"processStartToken":"2026-08-22T08:00:00Z","tty":"/dev/ttys012","cwd":"/tmp/project"}}}"#,
             #"{"version":1,"id":"cycle-permission","method":"cycle_permission_mode","params":{"target":{"application":"Ghostty","pid":42,"processStartToken":"2026-08-22T08:00:00Z","tty":"/dev/ttys012","cwd":"/tmp/project"}}}"#,
@@ -196,7 +198,7 @@ final class NativeHelperWireProtocolTests: XCTestCase {
             [
                 "screens", "access", "notifications", "request-notifications",
                 "request-access", "open-access", "pi-restoration",
-                "pills", "legacy-pills", "focus", "focus-terminal", "open-codex-thread", "send-terminal", "cancel-terminal", "cycle-permission",
+                "pills", "legacy-pills", "focus", "focus-terminal", "open-codex-thread", "focus-antigravity-conversation", "focus-antigravity-personal", "send-terminal", "cancel-terminal", "cycle-permission",
             ]
         )
     }
@@ -371,6 +373,12 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         assertInvalid(#"{"version":1,"id":"bad","method":"focus","params":{"target":{"pid":42,"bundleIdentifier":"app","provider":"Pi"}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"open_codex_thread","params":{"target":{"pid":42,"home":"relative","threadId":"019f3931-ec11-7f31-8400-1c8624aa9e4d"}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"open_codex_thread","params":{"target":{"pid":42,"home":"/tmp","threadId":"019f3931-ec11-7f31-8400-1c8624aa9e4d","url":"file:///tmp"}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.example.other","conversationId":"432b0318-5040-4a02-aec5-fcefb5ca21c2"}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"abc..def"}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"a/b"}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"abc-123","projectName":""}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"abc-123","projectName":null}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"abc-123","title":"Extra"}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"focus_terminal","params":{"target":{"application":"Ghostty","tty":"/dev/null","cwd":"/"}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"cancel_terminal","params":{"target":{"application":"Ghostty","pid":42,"tty":"ttys012","cwd":"/","extra":true}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"A","subtitle":"Ready","source":"Pi","project":"agent-visor","owner":"Ghostty","phase":"ready","priority":1,"accessibilityLabel":"A","provider":"Pi"}],"usageGlances":[]}}"#)

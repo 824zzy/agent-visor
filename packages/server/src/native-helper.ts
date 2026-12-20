@@ -13,6 +13,7 @@ import {
   type NativeHelperFocusTarget,
   type NativeHelperCursorClaudeTabTarget,
   type NativeHelperCodexThreadTarget,
+  type NativeHelperAntigravityConversationTarget,
   type NativeHelperClaudeAttachTarget,
   type NativeHelperGhosttyResumeDispatch,
   type NativeHelperGhosttyResumeTarget,
@@ -67,6 +68,7 @@ export interface NativeHelperAdapter {
   ): Promise<void>;
   focus(target: NativeHelperFocusTarget): Promise<void>;
   focusCursorClaudeTab?(target: NativeHelperCursorClaudeTabTarget): Promise<void>;
+  focusAntigravityConversation?(target: NativeHelperAntigravityConversationTarget): Promise<void>;
   openCodexThread(target: NativeHelperCodexThreadTarget): Promise<void>;
   /** Attach to a Claude background job in a new window of the running terminal. */
   openClaudeAttach(target: NativeHelperClaudeAttachTarget): Promise<void>;
@@ -161,6 +163,7 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     this.ghosttyBindingFocusRequests.push(structuredClone(target));
   }
   readonly focusRequests: NativeHelperFocusTarget[] = [];
+  readonly antigravityConversationRequests: NativeHelperAntigravityConversationTarget[] = [];
   readonly codexThreadRequests: NativeHelperCodexThreadTarget[] = [];
   readonly claudeAttachRequests: NativeHelperClaudeAttachTarget[] = [];
   readonly ghosttyResumeRequests: NativeHelperGhosttyResumeTarget[] = [];
@@ -288,6 +291,10 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     this.focusRequests.push(structuredClone(target));
   }
 
+  async focusAntigravityConversation(target: NativeHelperAntigravityConversationTarget): Promise<void> {
+    this.antigravityConversationRequests.push(structuredClone(target));
+  }
+
   async prepareTerminal(target: NativeHelperTerminalTarget, conversationOnly = true): Promise<void> {
     this.terminalPreparationRequests.push(structuredClone(target));
     this.terminalPreparationPolicies.push(conversationOnly);
@@ -343,6 +350,7 @@ export class UnavailableNativeHelper implements NativeHelperAdapter {
   async openAccessibilitySettings(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async presentPills(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async focus(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
+  async focusAntigravityConversation(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async openCodexThread(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async openClaudeAttach(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async openGhosttyResume(): Promise<NativeHelperGhosttyResumeDispatch> {
@@ -506,6 +514,10 @@ export class NativeHelperProcess implements NativeHelperAdapter {
 
   async focusCursorClaudeTab(target: NativeHelperCursorClaudeTabTarget): Promise<void> {
     await this.accepted("focus_cursor_claude_tab", { target });
+  }
+
+  async focusAntigravityConversation(target: NativeHelperAntigravityConversationTarget): Promise<void> {
+    await this.accepted("focus_antigravity_conversation", { target });
   }
 
   async prepareTerminal(target: NativeHelperTerminalTarget, conversationOnly = true): Promise<void> {

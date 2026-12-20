@@ -435,6 +435,8 @@ private func response(
                 : .error(id: id, code: .failed, message: "The requested application could not be focused.")
         case .focusCursorClaudeTab(let id, let target):
             return NativeCursorClaudeTabController.focusResponse(id: id, target: target)
+        case .focusAntigravityConversation(let id, let target):
+            return NativeAntigravityConversationController.focusResponse(id: id, target: target)
         case .openCodexThread(let id, let target):
             let result = DispatchQueue.main.sync {
                 MainActor.assumeIsolated { NativeCodexThreadController.open(target) }

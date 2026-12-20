@@ -280,7 +280,7 @@ describe("Antigravity Desktop connector", () => {
       meta: "Saved · Antigravity · agent-visor · 10m",
     });
 
-    // Clicking a pill activates the running Antigravity GUI process via its macOS bundle ID
+    // Clicking a pill routes to conversation-level focus on the running Antigravity GUI process
     const dispatched: unknown[] = [];
     await activateMenuPill(
       { version: 1, type: "event", event: "activate_pill", sessionId: "ag-running" },
@@ -288,9 +288,15 @@ describe("Antigravity Desktop connector", () => {
       (message) => dispatched.push(message),
     );
     expect(dispatched).toEqual([]);
-    expect(helper.focusRequests).toEqual([
-      { pid: 77, bundleIdentifier: "com.google.antigravity" },
+    expect(helper.antigravityConversationRequests).toEqual([
+      {
+        pid: 77,
+        bundleIdentifier: "com.google.antigravity",
+        conversationId: "ag-running",
+        projectName: "agent-visor",
+      },
     ]);
+    expect(helper.focusRequests).toEqual([]);
   });
 
   it("formats 0-folder personal chats, decoded 1-folder workspaces, and multi-folder workspaces cleanly", async () => {
@@ -378,6 +384,36 @@ describe("Antigravity Desktop connector", () => {
     });
     expect(switcherResults(snapshot.sessions, "weekend", now).map((s) => s.id)).toEqual(["personal-empty"]);
     expect(switcherResults(snapshot.sessions, "Antigravity", now)).toHaveLength(5);
+
+    // Conversation focus targets omit projectName for personal chats and use primary folder name for multi-folder chats.
+    const discovered = await new AntigravityProvider(environment).discover();
+    const controlByID = new Map(discovered.map((item) => [item.id, item.controlTarget]));
+    expect(controlByID.get("personal-empty")).toEqual({
+      kind: "antigravity_conversation",
+      target: {
+        pid: 77,
+        bundleIdentifier: "com.google.antigravity",
+        conversationId: "personal-empty",
+      },
+    });
+    expect(controlByID.get("encoded-single")).toEqual({
+      kind: "antigravity_conversation",
+      target: {
+        pid: 77,
+        bundleIdentifier: "com.google.antigravity",
+        conversationId: "encoded-single",
+        projectName: "agent-visor",
+      },
+    });
+    expect(controlByID.get("multi-folder")).toEqual({
+      kind: "antigravity_conversation",
+      target: {
+        pid: 77,
+        bundleIdentifier: "com.google.antigravity",
+        conversationId: "multi-folder",
+        projectName: "agent-visor",
+      },
+    });
   });
 
   it("parses .pbtxt annotations structurally for custom titles and archive status with FTS fallback", async () => {
@@ -688,7 +724,7 @@ describe("Antigravity Desktop connector", () => {
       openApplication: (application) => desktop.openApplication(application),
     }));
 
-    // While Antigravity.app is running, clicks focus the live PID and do not launch a duplicate instance.
+    // While Antigravity.app is running, clicks focus the exact conversation on the live PID and do not launch a duplicate instance.
     await repository.refresh();
     const runningEffects: unknown[] = [];
     await activateMenuPill(
@@ -697,7 +733,15 @@ describe("Antigravity Desktop connector", () => {
       (message) => runningEffects.push(message),
     );
     expect(runningEffects).toEqual([]);
-    expect(helper.focusRequests).toEqual([{ pid: 77, bundleIdentifier: "com.google.antigravity" }]);
+    expect(helper.antigravityConversationRequests).toEqual([
+      {
+        pid: 77,
+        bundleIdentifier: "com.google.antigravity",
+        conversationId: "stale-running",
+        projectName: "agent-visor",
+      },
+    ]);
+    expect(helper.focusRequests).toEqual([]);
     expect(sentMessages).toEqual([]);
 
     // Quit Antigravity.app (only a leftover helper/language_server remains — no main GUI process).
@@ -753,7 +797,8 @@ describe("Antigravity Desktop connector", () => {
     });
     await launchClick;
     expect(launchEffects).toEqual([]);
-    expect(helper.focusRequests).toHaveLength(1);
+    expect(helper.antigravityConversationRequests).toHaveLength(1);
+    expect(helper.focusRequests).toEqual([]);
 
     // A failed launch reports an honest failure notice.
     const failedEffects: unknown[] = [];
@@ -1613,10 +1658,10 @@ describe("Antigravity Desktop connector", () => {
 
     let shouldFailFocus = true;
     const helper = new FakeNativeHelper();
-    const originalFocus = helper.focus.bind(helper);
-    helper.focus = async (target) => {
+    const originalFocusConversation = helper.focusAntigravityConversation.bind(helper);
+    helper.focusAntigravityConversation = async (target) => {
       if (shouldFailFocus) throw new Error("Antigravity activation failed");
-      return originalFocus(target);
+      return originalFocusConversation(target);
     };
 
     const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
@@ -1662,9 +1707,15 @@ describe("Antigravity Desktop connector", () => {
       (message) => dispatched.push(message),
     );
     expect(dispatched).toEqual([]);
-    expect(helper.focusRequests).toEqual([
-      { pid: 77, bundleIdentifier: "com.google.antigravity" },
+    expect(helper.antigravityConversationRequests).toEqual([
+      {
+        pid: 77,
+        bundleIdentifier: "com.google.antigravity",
+        conversationId: "focus-gated",
+        projectName: "agent-visor",
+      },
     ]);
+    expect(helper.focusRequests).toEqual([]);
     expect(repository.current().sessions[0]?.completionUnseen).not.toBe(true);
     expect(repository.current().sessions[0]?.attentionTier).toBe("acknowledged_ready");
     expect(menuPresentation(repository.current(), [], now.valueOf()).pills[0]).toMatchObject({

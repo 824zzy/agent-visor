@@ -169,6 +169,7 @@ export class NativeSessionControls implements SessionControls {
       navigationStep("target", {
         targetKind: control.kind,
         ...(control.kind === "codex_thread" ? { pid: control.target.pid, home: control.target.home } : {}),
+        ...(control.kind === "antigravity_conversation" ? { pid: control.target.pid } : {}),
       });
       if (control.kind === "url") await this.openURL(control.url);
       else if (control.kind === "open_application") await this.openApplication(control.application);
@@ -184,6 +185,16 @@ export class NativeSessionControls implements SessionControls {
       }
       else if (control.kind === "vscode_claude_tab") await this.openVSCodeClaude(control.target, session.id);
       else if (control.kind === "codex_thread") await this.helper.openCodexThread(control.target);
+      else if (control.kind === "antigravity_conversation") {
+        if (this.helper.focusAntigravityConversation) {
+          await this.helper.focusAntigravityConversation(control.target);
+        } else {
+          await this.helper.focus({
+            pid: control.target.pid,
+            bundleIdentifier: control.target.bundleIdentifier,
+          });
+        }
+      }
       else if (control.kind === "claude_background") {
         const { attached: _attached, displayed, ...target } = control.target;
         if (!/^[0-9a-f]{8}$/i.test(target.jobId)

@@ -177,6 +177,45 @@ describe("native session controls", () => {
     expect(urls).toEqual(["codex://threads/019f3931-ec11-7f31-8400-1c8624aa9e4d"]);
   });
 
+  it("routes Antigravity conversation targets to the native helper and falls back to app focus when unsupported", async () => {
+    const helper = new FakeNativeHelper();
+    const controls = new NativeSessionControls(helper);
+    const agSession = session({
+      id: "432b0318-5040-4a02-aec5-fcefb5ca21c2",
+      provider: "antigravity",
+      owner: "Antigravity",
+      controlTarget: {
+        kind: "antigravity_conversation",
+        target: {
+          pid: 36326,
+          bundleIdentifier: "com.google.antigravity",
+          conversationId: "432b0318-5040-4a02-aec5-fcefb5ca21c2",
+          projectName: "agent-visor",
+        },
+      },
+    });
+
+    await controls.focus(agSession);
+    expect(helper.antigravityConversationRequests).toEqual([
+      {
+        pid: 36326,
+        bundleIdentifier: "com.google.antigravity",
+        conversationId: "432b0318-5040-4a02-aec5-fcefb5ca21c2",
+        projectName: "agent-visor",
+      },
+    ]);
+    expect(helper.focusRequests).toEqual([]);
+
+    // Older/minimal helper adapters without focusAntigravityConversation degrade cleanly to app activation.
+    const fallbackHelper = new FakeNativeHelper();
+    (fallbackHelper as { focusAntigravityConversation?: unknown }).focusAntigravityConversation = undefined;
+    const fallbackControls = new NativeSessionControls(fallbackHelper);
+    await fallbackControls.focus(agSession);
+    expect(fallbackHelper.focusRequests).toEqual([
+      { pid: 36326, bundleIdentifier: "com.google.antigravity" },
+    ]);
+  });
+
   it("launches closed allowlisted applications through the correlated desktop launch route and fails honestly when unwired", async () => {
     const helper = new FakeNativeHelper();
     const unwired = new NativeSessionControls(helper);

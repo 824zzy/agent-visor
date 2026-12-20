@@ -10,6 +10,7 @@ import {
   type HistoryRepairSelection,
   type NativeHelperFocusTarget,
   type NativeHelperCodexThreadTarget,
+  type NativeHelperAntigravityConversationTarget,
   type NativeHelperPiRestorationUpdate,
   type NativeHelperTerminalTarget,
   type NativeHelperGhosttyResumeTarget,
@@ -101,6 +102,7 @@ export type SessionControlTarget =
   | { kind: "application"; target: NativeHelperFocusTarget }
   | { kind: "terminal"; target: NativeHelperTerminalTarget }
   | { kind: "codex_thread"; target: NativeHelperCodexThreadTarget }
+  | { kind: "antigravity_conversation"; target: NativeHelperAntigravityConversationTarget }
   | { kind: "cursor_workspace"; cwd: string }
   | ({ kind: "cursor_claude_tab"; pid: number; processStartToken?: string;
       tab?: import("./providers/cursor-claude-tab.js").CursorClaudeTab }

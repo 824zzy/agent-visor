@@ -8,6 +8,7 @@ import type {
   HookSessionEvent,
   ProviderAdapter,
   ProviderDiscoveryAuthority,
+  SessionControlTarget,
 } from "../sessions.js";
 import type { ProcessRecord, ProviderEnvironment } from "./environment.js";
 import { applicationTargetForProcess, isRecord, iso } from "./shared.js";
@@ -101,6 +102,8 @@ const ASYNC_AUTOMATION_TRAJECTORY_SOURCES = new Set([
 const TRANSCRIPT_TAIL_BYTES = 65_536;
 const STOP_HOOK_DB_FLUSH_WINDOW_MS = 15_000;
 const AUTOMATION_SOURCE_PATTERN = /(?:^|[_-])(?:AUTO_CASCADE|AUTOMATION|SCHEDULED?|ASYNC)(?:[_-]|$)/i;
+const ANTIGRAVITY_BUNDLE_ID = "com.google.antigravity";
+const WIRE_SAFE_ANTIGRAVITY_CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export function antigravityDesktopPaths(home: string): AntigravityDataPaths {
   const root = path.join(home, ".gemini", "antigravity");
@@ -470,8 +473,25 @@ export class AntigravityProvider implements ProviderAdapter {
 
       const workspace = parseWorkspaces(row.workspace_uris);
       const title = annotation?.title || text(row.title) || undefined;
-      const controlTarget = runtime.applicationTarget
-        ? { kind: "application" as const, target: runtime.applicationTarget }
+      const primaryProject = workspace.cwd ? (path.basename(workspace.cwd) || workspace.cwd) : undefined;
+      const sidebarProjectName = primaryProject && primaryProject.length <= 256 && !primaryProject.includes("\0")
+        ? primaryProject
+        : undefined;
+      const controlTarget: SessionControlTarget | undefined = runtime.applicationTarget
+        ? isSafeConversationId(id)
+          && WIRE_SAFE_ANTIGRAVITY_CONVERSATION_ID.test(id)
+          && !id.includes("..")
+          && runtime.applicationTarget.bundleIdentifier === ANTIGRAVITY_BUNDLE_ID
+          ? {
+              kind: "antigravity_conversation" as const,
+              target: {
+                pid: runtime.applicationTarget.pid,
+                bundleIdentifier: ANTIGRAVITY_BUNDLE_ID,
+                conversationId: id,
+                ...(sidebarProjectName ? { projectName: sidebarProjectName } : {}),
+              },
+            }
+          : { kind: "application" as const, target: runtime.applicationTarget }
         : runtime.launchApplication
           ? { kind: "open_application" as const, application: runtime.launchApplication }
           : undefined;

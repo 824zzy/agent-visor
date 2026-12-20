@@ -417,6 +417,40 @@ public struct NativeHelperCodexThreadTarget: Codable, Equatable {
     }
 }
 
+public struct NativeHelperAntigravityConversationTarget: Codable, Equatable {
+    public let pid: Int32
+    public let bundleIdentifier: String
+    public let conversationId: String
+    public let projectName: String?
+
+    public init(
+        pid: Int32,
+        bundleIdentifier: String = "com.google.antigravity",
+        conversationId: String,
+        projectName: String? = nil
+    ) {
+        self.pid = pid
+        self.bundleIdentifier = bundleIdentifier
+        self.conversationId = conversationId
+        self.projectName = projectName
+    }
+
+    public var isValid: Bool {
+        guard pid > 0,
+              bundleIdentifier == "com.google.antigravity",
+              conversationId.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", options: .regularExpression) != nil,
+              !conversationId.contains("..") else {
+            return false
+        }
+        if let projectName {
+            guard !projectName.isEmpty, projectName.utf16.count <= 256, !projectName.contains("\0") else {
+                return false
+            }
+        }
+        return true
+    }
+}
+
 /// A Claude Code background job to attach to in a new terminal window.
 public struct NativeHelperClaudeAttachTarget: Codable, Equatable {
     public let cwd: String
@@ -703,6 +737,7 @@ public enum NativeHelperRequest: Equatable {
     case focus(id: String, target: NativeHelperFocusTarget)
     case focusCursorClaudeTab(id: String, target: NativeHelperCursorClaudeTabTarget)
     case openCodexThread(id: String, target: NativeHelperCodexThreadTarget)
+    case focusAntigravityConversation(id: String, target: NativeHelperAntigravityConversationTarget)
     case openClaudeAttach(id: String, target: NativeHelperClaudeAttachTarget)
     case openGhosttyResume(id: String, target: NativeHelperGhosttyResumeTarget)
     case readProcessProvenance(id: String, target: NativeHelperProcessProvenanceTarget)
@@ -729,7 +764,8 @@ public enum NativeHelperRequest: Equatable {
              .reconcilePiRestoration(let id, _), .requestAccessibility(let id),
              .openAccessibilitySettings(let id),
              .presentPills(let id, _, _, _, _, _, _, _, _, _), .focus(let id, _),
-             .focusCursorClaudeTab(let id, _), .openCodexThread(let id, _), .openClaudeAttach(let id, _),
+             .focusCursorClaudeTab(let id, _), .openCodexThread(let id, _),
+             .focusAntigravityConversation(let id, _), .openClaudeAttach(let id, _),
              .openGhosttyResume(let id, _),
              .readProcessProvenance(let id, _),
              .focusTerminal(let id, _, _), .sendTerminal(let id, _, _, _),
@@ -747,7 +783,7 @@ public enum NativeHelperRequest: Equatable {
 
         let requiredKeys: Set<String> = [
             "present_pills", "reconcile_notifications", "reconcile_pi_restoration",
-                "focus", "focus_cursor_claude_tab", "open_codex_thread", "open_claude_attach", "open_ghostty_resume", "read_process_provenance", "focus_terminal", "send_terminal",
+                "focus", "focus_cursor_claude_tab", "open_codex_thread", "focus_antigravity_conversation", "open_claude_attach", "open_ghostty_resume", "read_process_provenance", "focus_terminal", "send_terminal",
                 "cancel_terminal", "cycle_permission_mode", "focus_ghostty_terminal",
                 "resolve_ghostty_binding", "focus_ghostty_binding", "prepare_terminal", "prepare_ghostty_binding",
         ].contains(method) || (method == "ghostty_terminal_views" && object["params"] != nil)
@@ -923,6 +959,12 @@ public enum NativeHelperRequest: Equatable {
                   let target = params.codexThreadTarget,
                   target.isValid else { throw NativeHelperWireError.invalidRequest }
             return .openCodexThread(id: wire.id, target: target)
+        case "focus_antigravity_conversation":
+            guard let params = wire.params,
+                  Set(params.keys) == ["target"],
+                  let target = params.antigravityConversationTarget,
+                  target.isValid else { throw NativeHelperWireError.invalidRequest }
+            return .focusAntigravityConversation(id: wire.id, target: target)
         case "open_claude_attach":
             guard let params = wire.params,
                   Set(params.keys) == ["target"],
@@ -1600,6 +1642,14 @@ private func hasStrictNestedFields(method: String, object: [String: Any]) -> Boo
               Set(params.keys) == ["target"],
               let target = params["target"] as? [String: Any] else { return false }
         return Set(target.keys) == ["pid", "home", "threadId"]
+    case "focus_antigravity_conversation":
+        guard let params = object["params"] as? [String: Any],
+              Set(params.keys) == ["target"],
+              let target = params["target"] as? [String: Any] else { return false }
+        let keys = Set(target.keys)
+        return keys == ["pid", "bundleIdentifier", "conversationId"]
+            || (keys == ["pid", "bundleIdentifier", "conversationId", "projectName"]
+                && target["projectName"] is String)
     case "open_claude_attach":
         guard let params = object["params"] as? [String: Any],
               Set(params.keys) == ["target"],
@@ -1693,6 +1743,7 @@ private struct WireParameters: Decodable {
     let target: NativeHelperFocusTarget?
     let cursorClaudeTabTarget: NativeHelperCursorClaudeTabTarget?
     let codexThreadTarget: NativeHelperCodexThreadTarget?
+    let antigravityConversationTarget: NativeHelperAntigravityConversationTarget?
     let claudeAttachTarget: NativeHelperClaudeAttachTarget?
     let ghosttyResumeTarget: NativeHelperGhosttyResumeTarget?
     let processProvenanceTarget: NativeHelperProcessProvenanceTarget?
@@ -1768,6 +1819,9 @@ private struct WireParameters: Decodable {
         )
         codexThreadTarget = try? container.decodeIfPresent(
             NativeHelperCodexThreadTarget.self, forKey: .init("target")
+        )
+        antigravityConversationTarget = try? container.decodeIfPresent(
+            NativeHelperAntigravityConversationTarget.self, forKey: .init("target")
         )
         claudeAttachTarget = try? container.decodeIfPresent(
             NativeHelperClaudeAttachTarget.self, forKey: .init("target")

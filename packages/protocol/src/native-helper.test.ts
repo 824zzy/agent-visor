@@ -278,6 +278,27 @@ const requests = [
   },
   {
     version: 1,
+    id: "focus-antigravity-conversation",
+    method: "focus_antigravity_conversation",
+    params: { target: {
+      pid: 36326,
+      bundleIdentifier: "com.google.antigravity",
+      conversationId: "432b0318-5040-4a02-aec5-fcefb5ca21c2",
+      projectName: "agent-visor",
+    } },
+  },
+  {
+    version: 1,
+    id: "focus-antigravity-personal-conversation",
+    method: "focus_antigravity_conversation",
+    params: { target: {
+      pid: 36326,
+      bundleIdentifier: "com.google.antigravity",
+      conversationId: "e9b69f28-987d-48ab-acd3-ac62bea28fd8",
+    } },
+  },
+  {
+    version: 1,
     id: "open-claude-attach",
     method: "open_claude_attach",
     params: { target: { cwd: "/tmp/project", executable: "/Users/me/.local/bin/claude", jobId: "62c740e7" } },
@@ -417,6 +438,36 @@ describe("native helper protocol", () => {
       id: "unsafe-hotkey",
       method: "present_pills",
       params: { pills: [], hotkeyTrigger: "custom", customHotkeyCombo: "99999:99" },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-bundle",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.example.other", conversationId: "abc-123" } },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-traversal",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.google.antigravity", conversationId: "abc..123" } },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-slash",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.google.antigravity", conversationId: "a/b" } },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-project",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.google.antigravity", conversationId: "abc-123", projectName: "" } },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-extra",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.google.antigravity", conversationId: "abc-123", title: "Do not match by title" } },
     }).success).toBe(false);
     expect(nativeHelperRequestSchema.safeParse({
       version: 1,

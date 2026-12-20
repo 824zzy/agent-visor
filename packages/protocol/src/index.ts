@@ -616,6 +616,15 @@ export const nativeHelperCodexThreadTargetSchema = z.object({
   threadId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
 }).strict();
 
+export const nativeHelperAntigravityConversationTargetSchema = z.object({
+  pid: z.number().int().positive().max(2_147_483_647),
+  bundleIdentifier: z.literal("com.google.antigravity"),
+  conversationId: z.string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/)
+    .refine(value => !value.includes("..")),
+  projectName: z.string().min(1).max(256).regex(/^[^\0]+$/).optional(),
+}).strict();
+
 export const nativeHelperClaudeAttachTargetSchema = z.object({
   cwd: z.string().startsWith("/").max(1_024),
   executable: z.string().startsWith("/").max(1_024),
@@ -849,6 +858,11 @@ export const nativeHelperRequestSchema = z.discriminatedUnion("method", [
     ...helperEnvelope,
     method: z.literal("open_codex_thread"),
     params: z.object({ target: nativeHelperCodexThreadTargetSchema }).strict(),
+  }).strict(),
+  z.object({
+    ...helperEnvelope,
+    method: z.literal("focus_antigravity_conversation"),
+    params: z.object({ target: nativeHelperAntigravityConversationTargetSchema }).strict(),
   }).strict(),
   z.object({
     ...helperEnvelope,
@@ -1115,6 +1129,9 @@ export type HookEvent = z.infer<typeof hookEventSchema>;
 export type NativeHelperCursorClaudeTabTarget = z.infer<typeof nativeHelperCursorClaudeTabTargetSchema>;
 export type NativeHelperFocusTarget = z.infer<typeof nativeHelperFocusTargetSchema>;
 export type NativeHelperCodexThreadTarget = z.infer<typeof nativeHelperCodexThreadTargetSchema>;
+export type NativeHelperAntigravityConversationTarget = z.infer<
+  typeof nativeHelperAntigravityConversationTargetSchema
+>;
 export type NativeHelperClaudeAttachTarget = z.infer<typeof nativeHelperClaudeAttachTargetSchema>;
 export type NativeHelperGhosttyResumeTarget = z.infer<typeof nativeHelperGhosttyResumeTargetSchema>;
 export type NativeHelperGhosttyResumeDispatch = z.infer<typeof nativeHelperGhosttyResumeDispatchSchema>;
