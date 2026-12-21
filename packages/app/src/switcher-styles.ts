@@ -43,7 +43,9 @@ export function createStyles(palette: Palette, scale: number, vibrancy: boolean)
       paddingHorizontal: size(10),
     },
     rowSelected: { backgroundColor: palette.selection },
+    statusDots: { alignItems: "center", flexDirection: "row", flexShrink: 0, gap: 2, width: 15 },
     statusDot: { borderRadius: 4, height: 8, width: 8 },
+    statusSatelliteDot: { borderRadius: 2.5, height: 5, width: 5 },
     logoSlot: { height: size(22), width: size(22) },
     logo: { borderRadius: size(5), height: size(22), width: size(22) },
     logoFallback: {

@@ -8,6 +8,7 @@ import {
   type SessionSummary,
 } from "@agent-visor/protocol";
 import { relativeSessionAge, sessionPresentation } from "./session-presentation";
+import type { Palette } from "./theme";
 
 /** Rows visible at once before the result list scrolls. */
 export const SWITCHER_VISIBLE_ROWS = 9;
@@ -28,6 +29,8 @@ export type SwitcherRow = {
   title: string;
   statusLabel: string;
   tone: SessionLifecycleTone;
+  primaryDotTone: SessionLifecycleTone;
+  hasRunningSubagents: boolean;
   inactive: boolean;
   /** Enter opens the session in its owner. */
   canOpen: boolean;
@@ -46,6 +49,15 @@ export function switcherRow(session: SessionSummary, now: Date): SwitcherRow {
   const unavailable = sessionPresencePresentation(session).group === "unavailable";
   const dimmed = unavailable && !session.canOpenOwner;
   const inactive = presentation.inactive === true;
+  const activeAgents = !inactive
+    && (lifecycle.status === "working" || lifecycle.status === "needs_you")
+    && session.runningAgents
+    && session.runningAgents.count > 0
+    ? session.runningAgents
+    : undefined;
+  const mainAgentReady = lifecycle.status === "working" && activeAgents?.mainReady === true;
+  const hasRunningSubagents = activeAgents !== undefined;
+  const primaryDotTone: SessionLifecycleTone = mainAgentReady ? "ready" : lifecycle.tone;
   const owner = session.sourceProfile ? `${session.owner} · ${session.sourceProfile}` : session.owner;
   const savedPlacement = presentation.section === "history"
     && !["Saved", "Closed", "Historical"].includes(lifecycle.label);
@@ -56,6 +68,8 @@ export function switcherRow(session: SessionSummary, now: Date): SwitcherRow {
   const meta = [
     lifecycle.label,
     ...(inactive ? ["Inactive"] : []),
+    ...(mainAgentReady ? ["Main ready"] : []),
+    ...(activeAgents ? [`${activeAgents.count} running`] : []),
     ...(dimmed ? [unavailableExplanation] : []),
     ...(savedPlacement ? ["Saved"] : []),
     owner,
@@ -71,6 +85,8 @@ export function switcherRow(session: SessionSummary, now: Date): SwitcherRow {
     session.title,
     lifecycle.label,
     ...(inactive ? ["Inactive"] : []),
+    ...(mainAgentReady ? ["Main ready"] : []),
+    ...(activeAgents ? [`${activeAgents.count} agent${activeAgents.count === 1 ? "" : "s"} running`] : []),
     sourceLabel,
     session.project,
     session.cwd,
@@ -84,12 +100,39 @@ export function switcherRow(session: SessionSummary, now: Date): SwitcherRow {
     title: session.title,
     statusLabel: lifecycle.label,
     tone: lifecycle.tone,
+    primaryDotTone,
+    hasRunningSubagents,
     inactive,
     canOpen: session.canOpenOwner,
     dimmed,
     meta,
     accessibilityLabel,
   };
+}
+
+export type SwitcherRowDotColors = {
+  primary: string;
+  satellite?: string;
+};
+
+/** Resolve the primary status dot and optional running-subagent satellite dot colors for a row. */
+export function switcherRowDotColors(
+  row: Pick<SwitcherRow, "primaryDotTone" | "hasRunningSubagents" | "inactive">,
+  palette: Palette,
+): SwitcherRowDotColors {
+  const primary = row.inactive ? palette.history : lifecycleDotColor(row.primaryDotTone, palette);
+  return row.hasRunningSubagents
+    ? { primary, satellite: palette.dotWorking }
+    : { primary };
+}
+
+function lifecycleDotColor(tone: SessionLifecycleTone, palette: Palette): string {
+  return {
+    attention: palette.dotAttention,
+    ready: palette.dotReady,
+    working: palette.dotWorking,
+    neutral: palette.dotNeutral,
+  }[tone];
 }
 
 export type SwitcherRowProgress = {
