@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { SessionSummary } from "./index.js";
 import {
+  isRunningAgentsSubtitle,
   sessionIsInactive,
   sessionLifecyclePresentation,
   sessionPresencePresentation,
+  sessionRunningAgentsPresentation,
   sessionSavedSubtitle,
 } from "./index.js";
 
@@ -255,7 +257,67 @@ describe("session lifecycle presentation", () => {
     expect(sessionSavedSubtitle({ subtitle: "Ready to continue" })).toBe("");
     expect(sessionSavedSubtitle({ subtitle: "Ready to continue", cwd: "/Users/me/Codes/agent-visor" }))
       .toBe("/Users/me/Codes/agent-visor");
+    expect(sessionSavedSubtitle({ subtitle: "Main ready · 2 agents running · explorer" })).toBe("");
+    expect(sessionSavedSubtitle({ subtitle: "Main ready · 2 agents running · explorer", cwd: "/Users/me/Codes/agent-visor" }))
+      .toBe("/Users/me/Codes/agent-visor");
+    expect(sessionSavedSubtitle({ subtitle: "1 agent running", cwd: "/Users/me/Codes/agent-visor" }))
+      .toBe("/Users/me/Codes/agent-visor");
     expect(sessionSavedSubtitle({ subtitle: "Finished comparing flights" }))
       .toBe("Finished comparing flights");
+    expect(isRunningAgentsSubtitle("Main ready · 2 agents running · explorer")).toBe(true);
+    expect(isRunningAgentsSubtitle("Managed by Agent Room · 1 agent running")).toBe(true);
+    expect(isRunningAgentsSubtitle("Status unavailable")).toBe(false);
+    expect(isRunningAgentsSubtitle("Answer required")).toBe(false);
+  });
+
+  it("projects active running subagents, primary dot tone, and shared copy across lifecycles", () => {
+    expect(sessionRunningAgentsPresentation(
+      { runningAgents: { count: 2, description: "explorer", mainReady: true } },
+      { status: "working", tone: "working" },
+    )).toEqual({
+      agents: { count: 2, description: "explorer", mainReady: true },
+      mainReady: true,
+      primaryDotTone: "ready",
+      label: "Main ready · 2 running",
+      accessibilityLabel: "Main ready, 2 agents running",
+    });
+
+    expect(sessionRunningAgentsPresentation(
+      { runningAgents: { count: 1, description: "coder" } },
+      { status: "working", tone: "working" },
+    )).toEqual({
+      agents: { count: 1, description: "coder" },
+      mainReady: false,
+      primaryDotTone: "working",
+      label: "1 running",
+      accessibilityLabel: "1 agent running",
+    });
+
+    expect(sessionRunningAgentsPresentation(
+      { runningAgents: { count: 2, mainReady: true } },
+      { status: "needs_you", tone: "attention" },
+    )).toEqual({
+      agents: { count: 2, mainReady: true },
+      mainReady: false,
+      primaryDotTone: "attention",
+      label: "2 running",
+      accessibilityLabel: "2 agents running",
+    });
+
+    for (const lifecycle of [
+      { status: "ready", tone: "ready" },
+      { status: "saved", tone: "neutral" },
+      { status: "closed", tone: "neutral" },
+      { status: "unavailable", tone: "neutral" },
+      { status: "historical", tone: "neutral" },
+    ] as const) {
+      expect(sessionRunningAgentsPresentation(
+        { runningAgents: { count: 2, mainReady: true } },
+        lifecycle,
+      )).toEqual({
+        mainReady: false,
+        primaryDotTone: lifecycle.tone,
+      });
+    }
   });
 });

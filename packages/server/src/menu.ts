@@ -1,11 +1,13 @@
 import os from "node:os";
 import {
   compareNavigatorSessions,
+  isRunningAgentsSubtitle,
   navigatorSession,
   sessionHasUnopenedCompletion,
   sessionLifecyclePresentation,
   sessionPresenceProjection,
   sessionPresencePresentation,
+  sessionRunningAgentsPresentation,
   sessionSavedSubtitle,
   sessionHasUsableOriginalAppOpen,
   type NativeHelperUsageGlance,
@@ -157,24 +159,14 @@ function presentationPill(
     ? session.owner : session.source;
   const lifecycle = sessionLifecyclePresentation(session);
   const presence = sessionPresencePresentation(session);
-  // Running subagents stay visible across Working and Needs you lifecycles,
-  // never on Ready, Saved, Closed, Status unavailable, or Historical.
-  const agents = lifecycle.status === "working" || lifecycle.status === "needs_you"
-    ? session.runningAgents
-    : undefined;
-  const mainAgentReady = lifecycle.status === "working" && agents?.mainReady === true;
-  const agentsCountLabel = agents
-    ? `${agents.count} agent${agents.count === 1 ? "" : "s"} running`
-    : undefined;
+  const runningAgents = sessionRunningAgentsPresentation(session, lifecycle);
   const detailRows = [
-    ...(agents
+    ...(runningAgents.agents
       ? [{
           label: "Agents",
-          value: [
-            ...(mainAgentReady ? ["Main ready"] : []),
-            `${agents.count} running`,
-            agents.description,
-          ].filter(Boolean).join(" · "),
+          value: [runningAgents.label, runningAgents.agents.description]
+            .filter(Boolean)
+            .join(" · "),
         }]
       : []),
     ...(session.sourceProfile ? [{ label: "Profile", value: session.sourceProfile }] : []),
@@ -190,9 +182,11 @@ function presentationPill(
   ];
   const subtitle = presence.group === "history"
     ? sessionSavedSubtitle(session)
-    : lifecycle.status === "working" && agents
-      ? runningAgentsSubtitle(agents)
-      : session.subtitle;
+    : presence.group === "unavailable" || lifecycle.status === "unavailable"
+      ? (isRunningAgentsSubtitle(session.subtitle) ? "" : session.subtitle)
+      : lifecycle.status === "working" && runningAgents.agents
+        ? runningAgentsSubtitle(runningAgents.agents)
+        : session.subtitle;
   return {
     id: session.id,
     title,
@@ -203,8 +197,8 @@ function presentationPill(
     ...(session.attentionTier ? { attentionTier: session.attentionTier } : {}),
     ...(session.completionUnseen ? { completionUnseen: true } : {}),
     ...(session.failureAlert !== undefined ? { failureAlert: session.failureAlert } : {}),
-    ...(agents ? { backgroundAgentCount: agents.count } : {}),
-    ...(mainAgentReady ? { mainAgentReady: true } : {}),
+    ...(runningAgents.agents ? { backgroundAgentCount: runningAgents.agents.count } : {}),
+    ...(runningAgents.mainReady ? { mainAgentReady: true } : {}),
     lifecycleStatus: lifecycle.status,
     ...(session.inactive ? { inactive: true } : {}),
     inspector: {
@@ -220,9 +214,7 @@ function presentationPill(
     accessibilityLabel: [
       title,
       lifecycle.label,
-      ...(agentsCountLabel
-        ? [mainAgentReady ? `Main ready, ${agentsCountLabel}` : agentsCountLabel]
-        : []),
+      ...(runningAgents.accessibilityLabel ? [runningAgents.accessibilityLabel] : []),
       ...(session.inactive ? ["Inactive"] : []),
       ...(presence.group === "unavailable" ? [unavailablePresenceNotice] : []),
       ...(presence.attention?.evidence === "last_known" ? [presence.attention.label] : []),

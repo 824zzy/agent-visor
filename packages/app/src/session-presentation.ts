@@ -1,4 +1,5 @@
 import {
+  isRunningAgentsSubtitle,
   sessionLifecyclePresentation,
   sessionIsInactive,
   sessionPresencePresentation,
@@ -61,7 +62,10 @@ export function sessionPresentation(session: SessionSummary, now = new Date()): 
       ? "Unopened" : undefined;
     const pillNotice = [unavailableNotice, lastKnownNotice, unopenedNotice].filter(Boolean).join(" · ") || undefined;
     const subtitle = resolved.group === "history"
-      ? sessionSavedSubtitle(session) : session.subtitle;
+      ? sessionSavedSubtitle(session)
+      : resolved.group === "unavailable" && isRunningAgentsSubtitle(session.subtitle)
+        ? ""
+        : session.subtitle;
     return {
       section,
       subtitle,

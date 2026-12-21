@@ -4,6 +4,7 @@ import {
   sessionLifecyclePresentation,
   sessionPresenceProjection,
   sessionPresencePresentation,
+  sessionRunningAgentsPresentation,
   type SessionLifecycleTone,
   type SessionSummary,
 } from "@agent-visor/protocol";
@@ -49,15 +50,12 @@ export function switcherRow(session: SessionSummary, now: Date): SwitcherRow {
   const unavailable = sessionPresencePresentation(session).group === "unavailable";
   const dimmed = unavailable && !session.canOpenOwner;
   const inactive = presentation.inactive === true;
-  const activeAgents = !inactive
-    && (lifecycle.status === "working" || lifecycle.status === "needs_you")
-    && session.runningAgents
-    && session.runningAgents.count > 0
-    ? session.runningAgents
-    : undefined;
-  const mainAgentReady = lifecycle.status === "working" && activeAgents?.mainReady === true;
-  const hasRunningSubagents = activeAgents !== undefined;
-  const primaryDotTone: SessionLifecycleTone = mainAgentReady ? "ready" : lifecycle.tone;
+  const runningAgents = sessionRunningAgentsPresentation(
+    { runningAgents: session.runningAgents, inactive },
+    lifecycle,
+  );
+  const hasRunningSubagents = runningAgents.agents !== undefined;
+  const primaryDotTone = runningAgents.primaryDotTone;
   const owner = session.sourceProfile ? `${session.owner} · ${session.sourceProfile}` : session.owner;
   const savedPlacement = presentation.section === "history"
     && !["Saved", "Closed", "Historical"].includes(lifecycle.label);
@@ -68,8 +66,7 @@ export function switcherRow(session: SessionSummary, now: Date): SwitcherRow {
   const meta = [
     lifecycle.label,
     ...(inactive ? ["Inactive"] : []),
-    ...(mainAgentReady ? ["Main ready"] : []),
-    ...(activeAgents ? [`${activeAgents.count} running`] : []),
+    ...(runningAgents.label ? [runningAgents.label] : []),
     ...(dimmed ? [unavailableExplanation] : []),
     ...(savedPlacement ? ["Saved"] : []),
     owner,
@@ -85,8 +82,7 @@ export function switcherRow(session: SessionSummary, now: Date): SwitcherRow {
     session.title,
     lifecycle.label,
     ...(inactive ? ["Inactive"] : []),
-    ...(mainAgentReady ? ["Main ready"] : []),
-    ...(activeAgents ? [`${activeAgents.count} agent${activeAgents.count === 1 ? "" : "s"} running`] : []),
+    ...(runningAgents.accessibilityLabel ? [runningAgents.accessibilityLabel] : []),
     sourceLabel,
     session.project,
     session.cwd,

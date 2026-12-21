@@ -159,6 +159,13 @@ describe("sessionPresentation", () => {
       section: "unavailable", subtitle: "",
       pillNotice: "Status unavailable: Agent Visor could not verify whether this conversation is open.",
     });
+    expect(sessionPresentation({
+      ...unavailable,
+      subtitle: "Main ready · 2 agents running · explorer",
+    })).toEqual({
+      section: "unavailable", subtitle: "",
+      pillNotice: "Status unavailable: Agent Visor could not verify whether this conversation is open.",
+    });
   });
 
   it("keeps catalog rows quiet in Saved and their context useful when stored turn text is stale", () => {

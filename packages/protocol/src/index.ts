@@ -1366,6 +1366,16 @@ export type SessionLifecyclePresentation = {
   attention?: SessionAttentionPresentation;
 };
 
+export type SessionRunningAgentsPresentation = {
+  agents?: NonNullable<SessionSummary["runningAgents"]>;
+  mainReady: boolean;
+  primaryDotTone: SessionLifecycleTone;
+  /** Concise running-subagent label ("Main ready · N running" or "N running") when active. */
+  label?: string;
+  /** Accessible running-subagent phrase ("Main ready, N agent(s) running" or "N agent(s) running") when active. */
+  accessibilityLabel?: string;
+};
+
 export type SessionPresenceProjection = {
   hasExplicitPresence: boolean;
   sessions: SessionSummary[];
@@ -1512,6 +1522,38 @@ export function sessionLifecyclePresentation(
   }
 }
 
+/**
+ * Project active background subagent state and copy once for every presentation
+ * surface (menu bar pill, hover card, and Quick Switcher). Running subagents
+ * stay visible during Working and Needs you lifecycles only, and Main ready
+ * applies exclusively while the overall lifecycle is Working.
+ */
+export function sessionRunningAgentsPresentation(
+  session: Pick<SessionSummary, "runningAgents"> & { inactive?: boolean },
+  lifecycle: Pick<SessionLifecyclePresentation, "status" | "tone">,
+): SessionRunningAgentsPresentation {
+  const agents = session.inactive !== true
+    && (lifecycle.status === "working" || lifecycle.status === "needs_you")
+    && session.runningAgents
+    && session.runningAgents.count > 0
+    ? session.runningAgents
+    : undefined;
+  const mainReady = lifecycle.status === "working" && agents?.mainReady === true;
+  const primaryDotTone: SessionLifecycleTone = mainReady ? "ready" : lifecycle.tone;
+  if (!agents) {
+    return { mainReady: false, primaryDotTone };
+  }
+  const countRunning = `${agents.count} running`;
+  const agentsRunning = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
+  return {
+    agents,
+    mainReady,
+    primaryDotTone,
+    label: mainReady ? `Main ready · ${countRunning}` : countRunning,
+    accessibilityLabel: mainReady ? `Main ready, ${agentsRunning}` : agentsRunning,
+  };
+}
+
 export type SessionPresenceGroup = "current" | "unavailable" | "history";
 export type SessionPresenceSubgroup = Extract<SessionSection, "needs_you" | "working" | "ready">;
 export type SessionPresencePresentation = {
@@ -1616,6 +1658,15 @@ const savedSubtitleBoilerplate = new Set([
   "pi session hosted by zed",
 ]);
 
+const runningAgentsSubtitlePattern = /^(?:main ready · )?\d+ agents? running(?: · [\s\S]+)?$/i;
+
+/** Returns true when a session subtitle is generated running-subagents copy. */
+export function isRunningAgentsSubtitle(subtitle: string | undefined): boolean {
+  if (!subtitle) return false;
+  const turnCopy = subtitle.trim().replace(/^Managed by [^·]+ · /i, "").trim();
+  return runningAgentsSubtitlePattern.test(turnCopy);
+}
+
 /**
  * Return context that remains truthful for a Saved row. Provider turn labels
  * describe the last observed turn, not current activity, once live presence
@@ -1628,6 +1679,7 @@ export function sessionSavedSubtitle(
   const subtitle = session.subtitle.trim();
   const turnCopy = subtitle.replace(/^Managed by [^·]+ · /i, "").trim();
   const isUnqualifiedTurnCopy = /^(?:ready(?: to continue)?(?: in [^·]+)?|working(?: in [^·]+)?|in progress(?: in [^·]+)?|(?:agent|claude code) is working(?: in [^·]+)?)$/i.test(turnCopy)
+    || runningAgentsSubtitlePattern.test(turnCopy)
     || savedSubtitleBoilerplate.has(turnCopy.toLowerCase());
   if (subtitle && !isUnqualifiedTurnCopy) {
     return subtitle;

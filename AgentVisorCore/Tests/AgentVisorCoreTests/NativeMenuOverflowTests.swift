@@ -422,26 +422,26 @@ final class NativeMenuOverflowTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            NativeMenuOverflowSnapshot.dotPresentation(for: mainReady),
+            NativeMenuStatusDotPresentation.resolve(for: mainReady),
             NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: .working)
         )
         XCTAssertEqual(NativeMenuStatusPresentation.status(for: mainReady), "Working")
 
         XCTAssertEqual(
-            NativeMenuOverflowSnapshot.dotPresentation(for: mainBusy),
+            NativeMenuStatusDotPresentation.resolve(for: mainBusy),
             NativeMenuStatusDotPresentation(primaryTone: .working, satelliteTone: .working)
         )
         XCTAssertEqual(
-            NativeMenuOverflowSnapshot.dotPresentation(for: needsYou),
+            NativeMenuStatusDotPresentation.resolve(for: needsYou),
             NativeMenuStatusDotPresentation(primaryTone: .needsYou, satelliteTone: .working)
         )
         XCTAssertEqual(NativeMenuStatusPresentation.status(for: needsYou), "Needs you")
 
         XCTAssertEqual(
-            NativeMenuOverflowSnapshot.dotPresentation(for: singleReady),
+            NativeMenuStatusDotPresentation.resolve(for: singleReady),
             NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: nil)
         )
-        XCTAssertFalse(NativeMenuOverflowSnapshot.dotPresentation(for: singleReady).hasSatelliteDot)
+        XCTAssertFalse(NativeMenuStatusDotPresentation.resolve(for: singleReady).hasSatelliteDot)
 
         XCTAssertEqual(
             NativeMenuStatusPalette.components(for: .ready, darkMode: true),
@@ -553,7 +553,7 @@ final class NativeMenuOverflowTests: XCTestCase {
         let source = try String(contentsOf: repositoryRoot(from: URL(fileURLWithPath: #filePath))
             .appendingPathComponent("AgentVisorCore/Sources/AgentVisorCore/NativeMenuOverflow.swift"))
         XCTAssertTrue(source.contains("NativeMenuStatusDotIndicator("))
-        XCTAssertTrue(source.contains("NativeMenuOverflowSnapshot.dotPresentation(for: pill)"))
+        XCTAssertTrue(source.contains("NativeMenuStatusDotPresentation.resolve(for: pill)"))
         XCTAssertFalse(source.contains("private func color(for phase: NativeHelperPillPhase)"))
     }
 

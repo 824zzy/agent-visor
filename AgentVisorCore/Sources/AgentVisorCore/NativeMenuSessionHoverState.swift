@@ -90,7 +90,7 @@ public struct NativeMenuSessionHoverState: Sendable {
                 title: pill.title,
                 status: NativeMenuStatusPresentation.status(for: pill),
                 phase: NativeMenuStatusPresentation.tone(for: pill),
-                dotPresentation: NativeMenuStatusPresentation.dotPresentation(for: pill),
+                dotPresentation: NativeMenuStatusDotPresentation.resolve(for: pill),
                 rows: rows,
                 context: inspector.context.map {
                     SessionHoverContextPresentation(
@@ -107,7 +107,7 @@ public struct NativeMenuSessionHoverState: Sendable {
             title: pill.title,
             status: NativeMenuStatusPresentation.status(for: pill),
             phase: NativeMenuStatusPresentation.tone(for: pill),
-            dotPresentation: NativeMenuStatusPresentation.dotPresentation(for: pill),
+            dotPresentation: NativeMenuStatusDotPresentation.resolve(for: pill),
             rows: [
                 pill.source.map { SessionHoverDetailRow(label: "Source", value: $0) },
                 pill.project.map { SessionHoverDetailRow(label: "Project", value: $0) },

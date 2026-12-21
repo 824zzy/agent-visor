@@ -131,9 +131,18 @@ export function iso(value: Date | number): string {
   return new Date(value).toISOString();
 }
 
-export function runningAgentsSubtitle(
-  agents: NonNullable<SessionSummary["runningAgents"]>,
-): string {
+export type RunningAgents = NonNullable<SessionSummary["runningAgents"]>;
+
+export function clearRunningAgentsMainReady(agents: RunningAgents): RunningAgents {
+  const { mainReady: _cleared, ...rest } = agents;
+  return rest;
+}
+
+export function markRunningAgentsMainReady(agents: RunningAgents): RunningAgents {
+  return { ...agents, mainReady: true };
+}
+
+export function runningAgentsSubtitle(agents: RunningAgents): string {
   const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
   return [
     ...(agents.mainReady === true ? ["Main ready"] : []),

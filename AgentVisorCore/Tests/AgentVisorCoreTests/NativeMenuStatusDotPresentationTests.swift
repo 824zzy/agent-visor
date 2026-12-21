@@ -10,7 +10,7 @@ final class NativeMenuStatusDotPresentationTests: XCTestCase {
             mainAgentReady: true
         )
         XCTAssertEqual(
-            NativeMenuStatusPresentation.dotPresentation(for: mainReadyWorking),
+            NativeMenuStatusDotPresentation.resolve(for: mainReadyWorking),
             NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: .working)
         )
         XCTAssertEqual(NativeMenuStatusPresentation.tone(for: mainReadyWorking), .working)
@@ -22,7 +22,7 @@ final class NativeMenuStatusDotPresentationTests: XCTestCase {
             mainAgentReady: false
         )
         XCTAssertEqual(
-            NativeMenuStatusPresentation.dotPresentation(for: mainBusyWorking),
+            NativeMenuStatusDotPresentation.resolve(for: mainBusyWorking),
             NativeMenuStatusDotPresentation(primaryTone: .working, satelliteTone: .working)
         )
 
@@ -33,7 +33,7 @@ final class NativeMenuStatusDotPresentationTests: XCTestCase {
             mainAgentReady: nil
         )
         XCTAssertEqual(
-            NativeMenuStatusPresentation.dotPresentation(for: legacyTwoDot),
+            NativeMenuStatusDotPresentation.resolve(for: legacyTwoDot),
             NativeMenuStatusDotPresentation(primaryTone: .working, satelliteTone: .working)
         )
 
@@ -44,7 +44,7 @@ final class NativeMenuStatusDotPresentationTests: XCTestCase {
             mainAgentReady: true
         )
         XCTAssertEqual(
-            NativeMenuStatusPresentation.dotPresentation(for: needsYouWithSubagents),
+            NativeMenuStatusDotPresentation.resolve(for: needsYouWithSubagents),
             NativeMenuStatusDotPresentation(primaryTone: .needsYou, satelliteTone: .working)
         )
 
@@ -63,10 +63,10 @@ final class NativeMenuStatusDotPresentationTests: XCTestCase {
                 mainAgentReady: nil
             )
             XCTAssertEqual(
-                NativeMenuStatusPresentation.dotPresentation(for: singleDot),
+                NativeMenuStatusDotPresentation.resolve(for: singleDot),
                 NativeMenuStatusDotPresentation(primaryTone: expectedTone, satelliteTone: nil)
             )
-            XCTAssertFalse(NativeMenuStatusPresentation.dotPresentation(for: singleDot).hasSatelliteDot)
+            XCTAssertFalse(NativeMenuStatusDotPresentation.resolve(for: singleDot).hasSatelliteDot)
         }
     }
 
@@ -106,7 +106,7 @@ final class NativeMenuStatusDotPresentationTests: XCTestCase {
         )
 
         for candidate in [canonicalNeedsYou, failureNeedsYou, legacyNeedsYou, defensiveMainReadyNeedsYou] {
-            let dots = NativeMenuStatusPresentation.dotPresentation(for: candidate)
+            let dots = NativeMenuStatusDotPresentation.resolve(for: candidate)
             XCTAssertEqual(dots, NativeMenuStatusDotPresentation(primaryTone: .needsYou, satelliteTone: .working))
             XCTAssertTrue(dots.hasSatelliteDot)
             XCTAssertEqual(NativeMenuStatusPresentation.tone(for: candidate), .needsYou)
@@ -161,8 +161,12 @@ final class NativeMenuStatusDotPresentationTests: XCTestCase {
             "renderSession renderKey must include mainAgentReady so flipping between orange+orange and green+orange redraws immediately."
         )
         XCTAssertTrue(
-            controller.contains("NativeMenuStatusPresentation.dotPresentation(for: pill)"),
-            "NativeMenuController must resolve dot tones through the shared NativeMenuStatusPresentation policy."
+            controller.contains("NativeMenuStatusDotPresentation.resolve(for: pill)"),
+            "NativeMenuController must resolve dot tones through the canonical NativeMenuStatusDotPresentation.resolve policy."
+        )
+        XCTAssertTrue(
+            controller.contains("NativeMenuStatusPalette.components(for: phase, darkMode: true)"),
+            "NativeMenuController must derive status colors from the shared NativeMenuStatusPalette."
         )
         XCTAssertTrue(
             controller.contains("private func agentsDotImage(primaryColor: NSColor, satelliteColor: NSColor) -> NSImage"),

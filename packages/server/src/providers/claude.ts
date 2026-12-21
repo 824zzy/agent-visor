@@ -41,7 +41,8 @@ import { ClaudeResumeAdapter } from "./claude-resume.js";
 import type { HerdrSurfaceTarget } from "./herdr.js";
 export type { ClaudePresenceReport } from "./claude-presence.js";
 import {
-  applicationTargetForProcess, isRecord, iso, ownerForProcess, processInstanceToken,
+  applicationTargetForProcess, clearRunningAgentsMainReady, isRecord, iso,
+  markRunningAgentsMainReady, ownerForProcess, processInstanceToken,
   runningAgentsSubtitle, terminalTargetForProcess,
 } from "./shared.js";
 
@@ -227,7 +228,10 @@ export class ClaudeProvider implements ProviderAdapter {
     const interactiveMetadata = new Map<string, string>();
     const parkedSessionIds = new Set<string>();
     const parkedGhosttyApplications = new Map<number, string | undefined>();
-    const interactiveRows = new Map<string, { row: DiscoveredProviderSession; startedAt: number }>();
+    const interactiveRows = new Map<
+      string,
+      { row: DiscoveredProviderSession; startedAt: number; mainTurnState: "working" | "ready" | "unknown" }
+    >();
 
     // An attach client need not publish session metadata. Discover the
     // terminal frontend independently; only a current view can expose a job.
@@ -395,7 +399,9 @@ export class ClaudeProvider implements ProviderAdapter {
           ? summary.lifecycle?.phase ?? (summary.completed ? "ready" as const : "unknown" as const)
           : "unknown" as const;
       const resolvedAgents = agents
-        ? (mainTurnState === "ready" ? { ...agents, mainReady: true } : { ...agents })
+        ? (mainTurnState === "ready"
+          ? markRunningAgentsMainReady(agents)
+          : clearRunningAgentsMainReady(agents))
         : undefined;
       const turnState = mainTurnState === "working" || resolvedAgents
         ? "working" as const
@@ -486,7 +492,7 @@ export class ClaudeProvider implements ProviderAdapter {
       };
       results.push(row);
       if (kind === "interactive") {
-        interactiveRows.set(sessionID, { row, startedAt: startedAtMs });
+        interactiveRows.set(sessionID, { row, startedAt: startedAtMs, mainTurnState });
         interactiveMetadata.set(sessionID, metadataPath);
         const interactiveID = fullSessionID(sessionID);
         if (interactiveID) interactiveSessionIds.add(interactiveID.toLowerCase());
@@ -551,6 +557,10 @@ export class ClaudeProvider implements ProviderAdapter {
         const interactiveIndex = results.findIndex((candidate) =>
           candidate.id.toLowerCase() === transcriptSessionID.toLowerCase());
         const interactive = results[interactiveIndex];
+        const interactiveMainTurnState = interactive
+          ? interactiveRows.get(interactive.id)?.mainTurnState ?? interactive.turnState
+          : undefined;
+        const interactiveHasRunningAgents = interactive?.runningAgents !== undefined;
         const herdrAttachment = herdrAttachments.get(transcriptSessionID.toLowerCase());
         const session = await this.backgroundSession(
           row, metadata, summary, transcript, transcriptStamp, processes, claudeExecutable,
@@ -558,7 +568,8 @@ export class ClaudeProvider implements ProviderAdapter {
           !inventoryRead.outage,
           interactiveSessionIds.has(transcriptSessionID.toLowerCase()) || herdrAttachment !== undefined
             || presenceByJob.get(row.id!)?.reason === "conversation",
-          interactive?.turnState,
+          interactiveMainTurnState,
+          interactiveHasRunningAgents,
         );
         if (session) {
           if (herdrAttachment && !interactive) {
@@ -596,8 +607,18 @@ export class ClaudeProvider implements ProviderAdapter {
             // One current UI identity and its retained job are one conversation.
             // Inventory supplies its name/state; current metadata supplies the
             // interactive route, rather than stale `claude attach` launch argv.
+            const mergedRunningAgents = mergeInteractiveRunningAgents(
+              interactive.runningAgents,
+              session,
+              row,
+              metadata,
+            );
             results[interactiveIndex] = {
               ...session,
+              ...(mergedRunningAgents ? { runningAgents: mergedRunningAgents } : {}),
+              ...(session.section === "working" && mergedRunningAgents
+                ? { subtitle: runningAgentsSubtitle(mergedRunningAgents) }
+                : {}),
               owner: interactive.owner,
               canOpenOwner: interactive.canOpenOwner,
               controlTarget: interactive.controlTarget,
@@ -878,6 +899,7 @@ export class ClaudeProvider implements ProviderAdapter {
         let phase = status === "busy" ? "working" as const : readyStatuses.has(status) ? "ready" as const : undefined;
         let observedAt: string | undefined;
         const stamp = observation.metadataPath ? await this.environment.stamp(observation.metadataPath) : undefined;
+        let jobDone = false;
         if (observation.jobPath) {
           // Job identity/lifetime is already supplied by the canonical inventory.
           // Read only its exact local state file, never route probes or the CLI.
@@ -888,7 +910,7 @@ export class ClaudeProvider implements ProviderAdapter {
             && Number.isFinite(Date.parse(job.updatedAt))
             && Date.parse(job.updatedAt) >= (status === "busy" ? stamp?.modifiedAt.valueOf() ?? 0
               : Date.parse(source.claudeLifecycle?.observedAt ?? "") || source.claudeInventoryState?.observedAt || 0)) {
-            phase = "ready"; observedAt = new Date(job.updatedAt).toISOString();
+            phase = "ready"; observedAt = new Date(job.updatedAt).toISOString(); jobDone = true;
           } else if (phase === "ready" || !phase) {
             const summary = await this.transcriptSummary(source.transcriptPath!, await this.environment.stamp(source.transcriptPath!));
             // A partial assistant response cannot finish a busy background worker.
@@ -904,10 +926,12 @@ export class ClaudeProvider implements ProviderAdapter {
         }
         // Idle metadata can follow the main reply while subagents still work.
         const mainPhase = phase;
-        const rawRunningAgents = !observation.jobPath && mainPhase
+        const rawRunningAgents = !jobDone && mainPhase
           ? await this.runningAgents(source.transcriptPath!, this.agentProcessStarts.get(source.id)) : undefined;
         const runningAgents = rawRunningAgents
-          ? (mainPhase === "ready" ? { ...rawRunningAgents, mainReady: true } : { ...rawRunningAgents })
+          ? (mainPhase === "ready"
+            ? markRunningAgentsMainReady(rawRunningAgents)
+            : clearRunningAgentsMainReady(rawRunningAgents))
           : undefined;
         if (runningAgents) phase = "working";
         if (observation.session !== source || observation.dirty) {
@@ -1131,6 +1155,7 @@ export class ClaudeProvider implements ProviderAdapter {
     inventoryAvailable: boolean,
     ambientEligible: boolean,
     interactiveTurnState?: DiscoveredProviderSession["turnState"],
+    interactiveHasRunningAgents = false,
   ): Promise<DiscoveredProviderSession | undefined> {
     // Do not publish a temporary public ID for a row whose UUID is absent.
     // The next inventory refresh can safely promote it once identity is
@@ -1173,7 +1198,13 @@ export class ClaudeProvider implements ProviderAdapter {
       && !currentWorkerStatus && !string(row.waitingFor);
     const failurePresentation = this.failurePresentation(sessionID, row, authoritative);
     const state = staleUnverified ? "history" : failurePresentation?.turnState
-      ?? inventoryTurnState({ ...row, status: workerStatus }, summary, authoritative, checkedAt);
+      ?? inventoryTurnState(
+        { ...row, status: workerStatus },
+        summary,
+        authoritative,
+        checkedAt,
+        interactiveHasRunningAgents,
+      );
     const inventoryName = meaningfulInventoryName(row.name, jobId);
     const title = inventoryName || summary.customTitle
       || summary.firstUser || `Claude Code · ${jobId}`;
@@ -1535,14 +1566,34 @@ function claudeUserText(value: Record<string, unknown>): string {
     isRecord(block) && typeof block.text === "string" ? [block.text] : []).join("\n").trim();
 }
 
+function mergeInteractiveRunningAgents(
+  agents: DiscoveredProviderSession["runningAgents"],
+  session: DiscoveredProviderSession,
+  row: ClaudeAgentInventoryRow,
+  metadata: BackgroundMetadata | undefined,
+): DiscoveredProviderSession["runningAgents"] {
+  if (!agents || session.presence?.state !== "open") return undefined;
+  if (session.section === "needs_you") {
+    return clearRunningAgentsMainReady(agents);
+  }
+  if (session.section === "working") {
+    const liveMainBusy = string(row.status).toLowerCase() === "busy"
+      || string(metadata?.status).toLowerCase() === "busy";
+    return liveMainBusy ? clearRunningAgentsMainReady(agents) : { ...agents };
+  }
+  return undefined;
+}
+
 function inventoryTurnState(
   row: ClaudeAgentInventoryRow,
   summary: TranscriptSummary,
   authoritative: boolean,
   checkedAt: number,
+  hasRunningAgents = false,
 ): "working" | "needs_you" | "ready" | "history" | "unknown" {
   const lifecycle = freshLifecycle(summary.lifecycle, checkedAt);
   if (!authoritative) {
+    if (hasRunningAgents) return "working";
     return lifecycle?.phase === "working" ? "working"
       : lifecycle ? "ready" : "unknown";
   }
@@ -1553,6 +1604,7 @@ function inventoryTurnState(
     // an alive worker alone does not prove an active conversation turn.
     const completedAt = Date.parse(summary.lifecycle?.observedAt ?? "");
     if (string(row.status).toLowerCase() === "idle" && !string(row.waitingFor)
+      && !hasRunningAgents
       && summary.completed && summary.lifecycle?.phase === "ready"
       && Number.isFinite(completedAt) && completedAt <= checkedAt) return "ready";
     // Current worker activity can outpace the aggregate blocked job state.
@@ -1564,6 +1616,7 @@ function inventoryTurnState(
   if (state === "done") return "ready";
   if (state === "failed") return "needs_you";
   if (state === "stopped") return "history";
+  if (hasRunningAgents) return "working";
   if (lifecycle) return lifecycle.phase === "working" ? "working" : "ready";
   return "unknown";
 }

@@ -2471,6 +2471,151 @@ describe("Claude background agents", () => {
     }
   });
 
+  it("preserves or drops runningAgents truthfully when a live inventory row merges onto an interactive session", async () => {
+    const { environment, id } = backgroundAgentFixture();
+    const setInteractiveStatus = (status: string) => {
+      environment.files.set(`${home}/.claude/sessions/74345.json`, JSON.stringify({
+        pid: 74345, sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status,
+        startedAt: +environment.starts.get(74345)!, name: "knowledge-phase-3", nameSource: "user",
+      }));
+    };
+    setInteractiveStatus("idle");
+
+    let inventoryRow: Record<string, unknown> = {
+      id: "bbbbbbbb", sessionId: id, kind: "background", cwd,
+      state: "working", status: "idle", startedAt: +now, name: "knowledge-phase-3",
+    };
+    const inventoryEnvironment = Object.assign(environment, {
+      claudeExecutable: async () => "/usr/local/bin/claude",
+      claudeAgentInventory: async () => ({
+        kind: "success" as const,
+        root: `${home}/.claude`,
+        authoritative: true,
+        freshness: "fresh" as const,
+        startedAt: +now,
+        completedAt: +now,
+        rows: [inventoryRow],
+      }),
+    });
+
+    const repository = new SessionRepository([new ClaudeProvider(inventoryEnvironment)], { now: () => now });
+    const session = () => repository.current().sessions.find(candidate => candidate.id === id)!;
+    const pill = () => menuPresentation(repository.current(), [], +now).navigatorPills.find(p => p.id === id)!;
+    try {
+      // 1. Live inventory working + idle main -> keeps Working with mainReady: true despite completed transcript.
+      await repository.refresh();
+      expect(session()).toMatchObject({
+        section: "working",
+        lifecycleStatus: "working",
+        subtitle: "Main ready · 1 agent running · Talos review loop on 3 PRs",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs", mainReady: true },
+      });
+      expect(pill()).toMatchObject({
+        phase: "working",
+        lifecycleStatus: "working",
+        backgroundAgentCount: 1,
+        mainAgentReady: true,
+        subtitle: "Main ready · 1 agent running · Talos review loop on 3 PRs",
+      });
+
+      // 2. Live inventory working + busy main -> preserves runningAgents with mainReady cleared.
+      inventoryRow = { ...inventoryRow, state: "working", status: "busy" };
+      await repository.refresh();
+      expect(session()).toMatchObject({
+        section: "working",
+        lifecycleStatus: "working",
+        subtitle: "1 agent running · Talos review loop on 3 PRs",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+      expect(pill()).toMatchObject({
+        phase: "working",
+        lifecycleStatus: "working",
+        backgroundAgentCount: 1,
+        subtitle: "1 agent running · Talos review loop on 3 PRs",
+      });
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // 3. Live inventory blocked (Needs you) -> preserves runningAgents with mainReady cleared.
+      inventoryRow = {
+        id: "bbbbbbbb", sessionId: id, kind: "background", cwd,
+        state: "blocked", waitingFor: "Approve Bash", startedAt: +now, name: "knowledge-phase-3",
+      };
+      await repository.refresh();
+      expect(session()).toMatchObject({
+        section: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Approve Bash",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+      expect(pill()).toMatchObject({
+        phase: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Approve Bash",
+        backgroundAgentCount: 1,
+      });
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // 3b. Blocked without waitingFor while interactive status is idle -> still Needs you with mainReady cleared.
+      inventoryRow = {
+        id: "bbbbbbbb", sessionId: id, kind: "background", cwd,
+        state: "blocked", startedAt: +now, name: "knowledge-phase-3",
+      };
+      await repository.refresh();
+      expect(session()).toMatchObject({
+        section: "needs_you",
+        lifecycleStatus: "needs_you",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+
+      // 4. Live inventory newly failed (Needs you) -> preserves runningAgents with mainReady cleared.
+      inventoryRow = {
+        id: "bbbbbbbb", sessionId: id, kind: "background", cwd,
+        state: "failed", startedAt: +now, name: "knowledge-phase-3",
+      };
+      await repository.refresh();
+      expect(session()).toMatchObject({
+        section: "needs_you",
+        lifecycleStatus: "needs_you",
+        failureAlert: true,
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+      expect(pill()).toMatchObject({
+        phase: "needs_you",
+        lifecycleStatus: "needs_you",
+        backgroundAgentCount: 1,
+      });
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // 5. Live inventory done (Ready) -> drops runningAgents completely.
+      inventoryRow = {
+        id: "bbbbbbbb", sessionId: id, kind: "background", cwd,
+        state: "done", status: "idle", startedAt: +now, name: "knowledge-phase-3",
+      };
+      await repository.refresh();
+      expect(session()).toMatchObject({ section: "ready", lifecycleStatus: "ready" });
+      expect(session().runningAgents).toBeUndefined();
+      expect(pill().backgroundAgentCount).toBeUndefined();
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // 6. Live inventory stopped (History) -> drops runningAgents completely.
+      inventoryRow = {
+        id: "bbbbbbbb", sessionId: id, kind: "background", cwd,
+        state: "stopped", startedAt: +now, name: "knowledge-phase-3",
+      };
+      await repository.refresh();
+      expect(session()).toMatchObject({ section: "history" });
+      expect(session().runningAgents).toBeUndefined();
+      expect(pill().backgroundAgentCount).toBeUndefined();
+      expect(pill().mainAgentReady).toBeUndefined();
+    } finally {
+      await repository.close();
+    }
+  });
+
   it("stops counting an unfinished subagent after two quiet hours", async () => {
     const { environment, id } = backgroundAgentFixture();
     const subagents = `${home}/.claude/projects/-Users-me-Codes-agent-visor/${id}/subagents`;

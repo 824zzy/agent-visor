@@ -1,5 +1,6 @@
 import path from "node:path";
 import {
+  isRunningAgentsSubtitle,
   TRANSCRIPT_STALE_CEILING_MS,
   type NativeHelperFocusTarget,
 } from "@agent-visor/protocol";
@@ -13,8 +14,10 @@ import type {
 import type { ProcessRecord, ProviderEnvironment } from "./environment.js";
 import {
   applicationTargetForProcess,
+  clearRunningAgentsMainReady,
   isRecord,
   iso,
+  markRunningAgentsMainReady,
   runningAgentsSubtitle,
 } from "./shared.js";
 import {
@@ -247,7 +250,7 @@ export class AntigravityProvider implements ProviderAdapter {
     }
     if (kind === "idle" && existing.runningAgents) {
       const observedAt = hook.activityAt ?? hook.receivedAt;
-      const runningAgents = { ...existing.runningAgents, mainReady: true };
+      const runningAgents = markRunningAgentsMainReady(existing.runningAgents);
       const next: DiscoveredProviderSession = {
         ...existing,
         section: "working",
@@ -288,8 +291,7 @@ export class AntigravityProvider implements ProviderAdapter {
       next.subtitle = "Answer required";
       next.attention = { kind: "question", evidence: "current", observedAt };
       if (next.runningAgents) {
-        const { mainReady: _cleared, ...rest } = next.runningAgents;
-        next.runningAgents = rest;
+        next.runningAgents = clearRunningAgentsMainReady(next.runningAgents);
       }
     } else if (kind === "failure") {
       next.section = "needs_you";
@@ -298,17 +300,16 @@ export class AntigravityProvider implements ProviderAdapter {
       next.subtitle = "Stopped with an error";
       next.failureAlert = true;
       if (next.runningAgents) {
-        const { mainReady: _cleared, ...rest } = next.runningAgents;
-        next.runningAgents = rest;
+        next.runningAgents = clearRunningAgentsMainReady(next.runningAgents);
       }
     } else if (kind === "working") {
       next.section = "working";
       next.turnState = "working";
       next.lifecycleStatus = "working";
       if (next.runningAgents) {
-        const { mainReady: _cleared, ...rest } = next.runningAgents;
-        next.runningAgents = rest;
-        next.subtitle = runningAgentsSubtitle(rest);
+        const runningAgents = clearRunningAgentsMainReady(next.runningAgents);
+        next.runningAgents = runningAgents;
+        next.subtitle = runningAgentsSubtitle(runningAgents);
       } else {
         next.subtitle = "Working in Antigravity";
       }
@@ -548,11 +549,9 @@ export class AntigravityProvider implements ProviderAdapter {
           : undefined;
 
       const resolvedRunningAgents = !hasAcknowledgedFailure && runningAgents
-        ? (hasUnacknowledgedFailure || waitingAttention !== undefined
-          ? { ...runningAgents }
-          : isMainIdle
-            ? { ...runningAgents, mainReady: true }
-            : { ...runningAgents })
+        ? (hasUnacknowledgedFailure || waitingAttention !== undefined || !isMainIdle
+          ? clearRunningAgentsMainReady(runningAgents)
+          : markRunningAgentsMainReady(runningAgents))
         : undefined;
 
       sessions.push({
@@ -762,8 +761,10 @@ function unavailablePresence(
   session: DiscoveredProviderSession,
   observedAt: string,
 ): DiscoveredProviderSession {
+  const { runningAgents: _clearedRunningAgents, ...withoutRunningAgents } = session;
   return {
-    ...session,
+    ...withoutRunningAgents,
+    ...(isRunningAgentsSubtitle(withoutRunningAgents.subtitle) ? { subtitle: "" } : {}),
     ...(session.attention
       ? {
           attention: {

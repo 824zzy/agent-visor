@@ -3861,6 +3861,45 @@ describe("SessionRepository", () => {
     });
   });
 
+  it("strips runningAgents and clears stale running-agents subtitles when a provider outage marks sessions unavailable", async () => {
+    let failDiscovery = false;
+    const provider: ProviderAdapter = {
+      id: "claude_code",
+      async discover() {
+        if (failDiscovery) throw new Error("Temporary discovery failure");
+        return [{
+          ...live,
+          id: "outage-main-ready",
+          title: "Waiting on subagents",
+          subtitle: "Main ready · 2 agents running · explorer",
+          section: "working",
+          turnState: "working",
+          runningAgents: { count: 2, description: "explorer", mainReady: true },
+          presence: { state: "open", evidence: "frontend", observedAt: "2026-08-22T08:00:00.000Z" },
+        }];
+      },
+    };
+    const repository = new SessionRepository([provider], {
+      now: () => new Date("2026-08-22T08:00:10.000Z"),
+    });
+    const initial = await repository.refresh();
+    expect(initial.sessions[0]).toMatchObject({
+      lifecycleStatus: "working",
+      subtitle: "Main ready · 2 agents running · explorer",
+      runningAgents: { count: 2, description: "explorer", mainReady: true },
+    });
+
+    failDiscovery = true;
+    const unavailable = await repository.refresh();
+    expect(unavailable.sessions[0]).toMatchObject({
+      id: "outage-main-ready",
+      lifecycleStatus: "unavailable",
+      presence: { state: "unknown", evidence: "unavailable" },
+      subtitle: "",
+    });
+    expect(unavailable.sessions[0]?.runningAgents).toBeUndefined();
+  });
+
 });
 
 function heartbeat(overrides: Partial<HookSessionEvent> = {}): HookSessionEvent {

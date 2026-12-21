@@ -4031,6 +4031,86 @@ describe("Antigravity Desktop connector", () => {
     const afterAckRefresh = await repository.refresh();
     expect(afterAckRefresh.sessions[0]?.runningAgents).toBeUndefined();
   });
+
+  it("strips runningAgents and clears stale Main ready / agents running subtitles on Status unavailable", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-main-ready",
+        title: "Waiting on subagents",
+        status: "CASCADE_RUN_STATUS_IDLE",
+      }),
+      summaryRow({
+        conversation_id: "ag-main-ready-child",
+        title: "Subagent",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        parent_conversation_id: "ag-main-ready",
+        agent_name: "explorer",
+        source: "TRAJECTORY_SOURCE_SUBAGENT",
+      }),
+      summaryRow({
+        conversation_id: "ag-both-busy",
+        title: "Both busy",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+      }),
+      summaryRow({
+        conversation_id: "ag-both-busy-child",
+        title: "Subagent",
+        status: "CASCADE_RUN_STATUS_RUNNING",
+        parent_conversation_id: "ag-both-busy",
+        agent_name: "coder",
+        source: "TRAJECTORY_SOURCE_SUBAGENT",
+      }),
+    ]);
+
+    const provider = new AntigravityProvider(environment);
+    const repository = new SessionRepository([provider], { now: () => now });
+    const initial = await repository.refresh();
+    expect(initial.sessions.find((s) => s.id === "ag-main-ready")).toMatchObject({
+      lifecycleStatus: "working",
+      subtitle: "Main ready · 1 agent running · explorer",
+      runningAgents: { count: 1, description: "explorer", mainReady: true },
+    });
+    expect(initial.sessions.find((s) => s.id === "ag-both-busy")).toMatchObject({
+      lifecycleStatus: "working",
+      subtitle: "1 agent running · coder",
+      runningAgents: { count: 1, description: "coder" },
+    });
+
+    environment.sqliteError = new Error("Provider database read failed");
+    const unavailable = await repository.refresh();
+    expect(provider.discoveryAuthority()).toBe("unavailable");
+    const unavailableMenu = menuPresentation(unavailable, [], now.valueOf());
+
+    for (const id of ["ag-main-ready", "ag-both-busy"]) {
+      const session = unavailable.sessions.find((candidate) => candidate.id === id)!;
+      expect(session).toMatchObject({
+        lifecycleStatus: "unavailable",
+        presence: { state: "unknown", evidence: "unavailable" },
+        subtitle: "",
+      });
+      expect(session.runningAgents).toBeUndefined();
+
+      const pill = unavailableMenu.navigatorPills.find((candidate) => candidate.id === id)!;
+      expect(pill).toMatchObject({
+        lifecycleStatus: "unavailable",
+        subtitle: "",
+      });
+      expect(pill.backgroundAgentCount).toBeUndefined();
+      expect(pill.mainAgentReady).toBeUndefined();
+      expect(pill.inspector.detailRows.some((row) => row.label === "Agents")).toBe(false);
+      expect(pill.accessibilityLabel).not.toContain("Main ready");
+      expect(pill.accessibilityLabel).not.toContain("running");
+    }
+
+    environment.sqliteError = undefined;
+    const recovered = await repository.refresh();
+    expect(recovered.sessions.find((s) => s.id === "ag-main-ready")).toMatchObject({
+      lifecycleStatus: "working",
+      subtitle: "Main ready · 1 agent running · explorer",
+      runningAgents: { count: 1, description: "explorer", mainReady: true },
+    });
+  });
 });
 
 function runAntigravityHookScript(socketPath: string, payload: unknown): Promise<string> {

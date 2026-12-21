@@ -672,7 +672,7 @@ final class NativeMenuController: NSObject {
             ? green.withAlphaComponent(0.65) : NSColor.white.withAlphaComponent(0.07)).cgColor
         button.refreshBackground()
         if shortcutSnapshot?.positions[pill.id] == nil {
-            let dots = NativeMenuStatusPresentation.dotPresentation(for: pill)
+            let dots = NativeMenuStatusDotPresentation.resolve(for: pill)
             if dots.hasSatelliteDot {
                 button.contentTintColor = nil
             } else {
@@ -1341,7 +1341,7 @@ final class NativeMenuController: NSObject {
                 pillWidth: capsuleWidth(
                     label,
                     includesDot: true,
-                    hasRunningSubagents: NativeMenuStatusPresentation.dotPresentation(for: pill).hasSatelliteDot,
+                    hasRunningSubagents: NativeMenuStatusDotPresentation.resolve(for: pill).hasSatelliteDot,
                     padding: standardPadding
                 )
             )
@@ -1539,7 +1539,7 @@ final class NativeMenuController: NSObject {
         ids.compactMap { id in
             labels[id].map {
                 let hasRunningSubagents = sessionPresentations[id]
-                    .map { NativeMenuStatusPresentation.dotPresentation(for: $0).hasSatelliteDot }
+                    .map { NativeMenuStatusDotPresentation.resolve(for: $0).hasSatelliteDot }
                     ?? false
                 return .session(
                     id,
@@ -1590,7 +1590,7 @@ final class NativeMenuController: NSObject {
         guard panel.renderKey != key else { return }
         panel.renderKey = key
         let isRecent = NativeMenuDisplayPhase.phase(for: pill) == .history
-        let dots = NativeMenuStatusPresentation.dotPresentation(for: pill)
+        let dots = NativeMenuStatusDotPresentation.resolve(for: pill)
         let statusImage: NSImage
         if let shortcutPosition {
             statusImage = keycapImage(shortcutPosition)
@@ -2074,12 +2074,13 @@ final class NativeMenuController: NSObject {
     }
 
     private func color(for phase: NativeHelperPillPhase) -> NSColor {
-        switch phase {
-        case .needsYou: return srgb(0xF4, 0xC1, 0x14)
-        case .ready: return srgb(0xA6, 0xE3, 0xA1)
-        case .working: return srgb(0xD9, 0x78, 0x57)
-        case .history: return srgb(0x7F, 0x84, 0x9C).withAlphaComponent(0.55)
-        }
+        let rgb = NativeMenuStatusPalette.components(for: phase, darkMode: true)
+        return NSColor(
+            srgbRed: rgb.red,
+            green: rgb.green,
+            blue: rgb.blue,
+            alpha: phase == .history ? 0.55 : 1
+        )
     }
 
     private func color(for tone: NativeHelperUsageTone) -> NSColor {

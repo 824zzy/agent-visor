@@ -379,7 +379,7 @@ final class NativeMenuReadyAttentionTests: XCTestCase {
         XCTAssertEqual(NativeMenuStatusPresentation.status(for: workingMainReady), "Working")
         XCTAssertEqual(NativeMenuStatusPresentation.tone(for: workingMainReady), .working)
         XCTAssertEqual(
-            NativeMenuStatusPresentation.dotPresentation(for: workingMainReady),
+            NativeMenuStatusDotPresentation.resolve(for: workingMainReady),
             NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: .working)
         )
         XCTAssertFalse(attention.isUnopened(workingMainReady))

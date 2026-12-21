@@ -1707,4 +1707,56 @@ describe("mainAgentReady pill projection", () => {
     expect(savedPill.accessibilityLabel).not.toContain("Main ready");
     expect(savedPill.accessibilityLabel).not.toContain("running");
   });
+
+  it("never leaks stale Main ready or agents running subtitles on Status unavailable or Saved pills", () => {
+    const now = Date.parse("2026-08-22T22:00:00Z");
+    const presentation = menuPresentation({
+      type: "session_snapshot",
+      revision: 16,
+      sessions: [
+        {
+          id: "unavailable-stale-subtitle",
+          title: "Unavailable chat",
+          subtitle: "Main ready · 2 agents running · explorer",
+          source: "Antigravity",
+          owner: "Antigravity",
+          cwd: "/Users/me/Codes/agent-visor",
+          section: "working",
+          lifecycleStatus: "unavailable",
+          runningAgents: { count: 2, description: "explorer", mainReady: true },
+          updatedAt: "2026-08-22T21:59:50.000Z",
+          canOpenOwner: true,
+          presence: { state: "unknown", evidence: "unavailable", observedAt: "2026-08-22T21:59:50.000Z" },
+        },
+        {
+          id: "saved-stale-subtitle",
+          title: "Saved chat",
+          subtitle: "Main ready · 1 agent running · coder",
+          source: "Antigravity",
+          owner: "Antigravity",
+          cwd: "/Users/me/Codes/agent-visor",
+          section: "history",
+          lifecycleStatus: "saved",
+          runningAgents: { count: 1, description: "coder", mainReady: true },
+          updatedAt: "2026-08-22T21:59:40.000Z",
+          canOpenOwner: true,
+          presence: { state: "unknown", evidence: "catalog", observedAt: "2026-08-22T21:59:40.000Z" },
+        },
+      ],
+    }, [], now);
+
+    const unavailablePill = presentation.navigatorPills.find((p) => p.id === "unavailable-stale-subtitle")!;
+    expect(unavailablePill).toMatchObject({ lifecycleStatus: "unavailable", subtitle: "" });
+    expect(unavailablePill.backgroundAgentCount).toBeUndefined();
+    expect(unavailablePill.mainAgentReady).toBeUndefined();
+    expect(unavailablePill.accessibilityLabel).not.toContain("Main ready");
+    expect(unavailablePill.accessibilityLabel).not.toContain("running");
+
+    const savedPill = presentation.navigatorPills.find((p) => p.id === "saved-stale-subtitle")!;
+    expect(savedPill).toMatchObject({ lifecycleStatus: "saved", subtitle: "/Users/me/Codes/agent-visor" });
+    expect(savedPill.backgroundAgentCount).toBeUndefined();
+    expect(savedPill.mainAgentReady).toBeUndefined();
+    expect(savedPill.accessibilityLabel).not.toContain("Main ready");
+    expect(savedPill.accessibilityLabel).not.toContain("running");
+  });
 });

@@ -1,4 +1,5 @@
 import {
+  isRunningAgentsSubtitle,
   sessionSnapshotSchema,
   sessionHasUsableSessionResult,
   sessionLifecyclePresentation,
@@ -48,7 +49,11 @@ import path from "node:path";
 import { sessionDisplayTitle } from "./session-title.js";
 import { resolveSessionState, verifiedTerminalRoute } from "./session-state.js";
 import { CompletionAttention } from "./completion-attention.js";
-import { runningAgentsSubtitle } from "./providers/shared.js";
+import {
+  clearRunningAgentsMainReady,
+  markRunningAgentsMainReady,
+  runningAgentsSubtitle,
+} from "./providers/shared.js";
 import {
   RetainedHistoryStore,
   type RetainedHistoryObservation,
@@ -1971,8 +1976,7 @@ export class SessionRepository {
         record.subtitle = hasPendingQuestion || attention?.kind === "question"
           ? "Answer required" : "Approval required";
         if (record.runningAgents) {
-          const { mainReady: _cleared, ...rest } = record.runningAgents;
-          record.runningAgents = rest;
+          record.runningAgents = clearRunningAgentsMainReady(record.runningAgents);
         }
         const hookRequest = [...this.hookRequests.values()].find((request) => request.sessionId === record.id);
         record.updatedAt = hookRequest?.receivedAt ?? record.updatedAt;
@@ -2391,7 +2395,7 @@ function applyHooks(
       if (existing.runningAgents && phase.section === "ready" && isClaudeSettledHook(hook)) {
         if (existing.claudeLifecycle
           && Date.parse(hook.receivedAt) <= Date.parse(existing.claudeLifecycle.observedAt)) continue;
-        const runningAgents = { ...existing.runningAgents, mainReady: true };
+        const runningAgents = markRunningAgentsMainReady(existing.runningAgents);
         existing.section = "working";
         existing.turnState = "working";
         existing.lifecycleStatus = "working";
@@ -2453,12 +2457,11 @@ function applyHooks(
       existing.section = phase.section;
       existing.turnState = phase.turnState;
       if (phase.section === "working" && existing.runningAgents) {
-        const { mainReady: _cleared, ...rest } = existing.runningAgents;
-        existing.runningAgents = rest;
-        existing.subtitle = runningAgentsSubtitle(rest);
+        const runningAgents = clearRunningAgentsMainReady(existing.runningAgents);
+        existing.runningAgents = runningAgents;
+        existing.subtitle = runningAgentsSubtitle(runningAgents);
       } else if (phase.section === "needs_you" && existing.runningAgents) {
-        const { mainReady: _cleared, ...rest } = existing.runningAgents;
-        existing.runningAgents = rest;
+        existing.runningAgents = clearRunningAgentsMainReady(existing.runningAgents);
         existing.subtitle = phase.subtitle;
       } else {
         delete existing.runningAgents;
@@ -2953,8 +2956,10 @@ function presenceUnavailable(
   // unavailable path instead of allowing the compatibility Saved projection
   // to treat the stale record as a successful catalog observation.
   if (!session.presence && !isKnownLegacyHistorySession(session)) return session;
+  const { runningAgents: _clearedRunningAgents, ...withoutRunningAgents } = session;
   return {
-    ...session,
+    ...withoutRunningAgents,
+    ...(isRunningAgentsSubtitle(withoutRunningAgents.subtitle) ? { subtitle: "" } : {}),
     presence: {
       state: "unknown",
       evidence: "unavailable",

@@ -70,10 +70,6 @@ public struct NativeMenuOverflowSnapshot {
             .compactMap { value in value.flatMap { $0.isEmpty ? nil : $0 } }
             .joined(separator: " · ")
     }
-
-    public static func dotPresentation(for pill: NativeHelperPill) -> NativeMenuStatusDotPresentation {
-        NativeMenuStatusPresentation.dotPresentation(for: pill)
-    }
 }
 
 public struct NativeMenuOverflowView: View {
@@ -114,7 +110,7 @@ public struct NativeMenuOverflowView: View {
                         let currentIDs = displayedSessionIDs
                         let reservesSatelliteWidth = currentIDs.contains { id in
                             snapshot.pill(id: id).map {
-                                NativeMenuOverflowSnapshot.dotPresentation(for: $0).hasSatelliteDot
+                                NativeMenuStatusDotPresentation.resolve(for: $0).hasSatelliteDot
                             } ?? false
                         }
                         if currentIDs.isEmpty {
@@ -250,7 +246,7 @@ public struct NativeMenuOverflowView: View {
             // Attention/recency controls the section, while the shared dot
             // presentation renders the independent primary + orange satellite pair.
             NativeMenuStatusDotIndicator(
-                presentation: NativeMenuOverflowSnapshot.dotPresentation(for: pill),
+                presentation: NativeMenuStatusDotPresentation.resolve(for: pill),
                 primarySize: 7,
                 satelliteSize: 4,
                 spacing: 2
