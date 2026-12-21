@@ -374,6 +374,197 @@ final class NativeMenuOverflowTests: XCTestCase {
         XCTAssertTrue(openedSettings)
     }
 
+    func testResolvesSharedTwoDotPresentationAndLightDarkPaletteForOverflowRows() {
+        let mainReady = NativeHelperPill(
+            id: "ag-main-ready",
+            title: "Waiting on subagents",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .working,
+            lifecycleStatus: .working,
+            backgroundAgentCount: 2,
+            mainAgentReady: true,
+            priority: 0,
+            accessibilityLabel: "Waiting on subagents, Working, Main ready, 2 agents running, Antigravity"
+        )
+        let mainBusy = NativeHelperPill(
+            id: "ag-main-busy",
+            title: "Both busy",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .working,
+            lifecycleStatus: .working,
+            backgroundAgentCount: 1,
+            mainAgentReady: false,
+            priority: 1,
+            accessibilityLabel: "Both busy, Working, 1 agent running, Antigravity"
+        )
+        let needsYou = NativeHelperPill(
+            id: "ag-needs-you",
+            title: "Answer needed",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .needsYou,
+            lifecycleStatus: .needsYou,
+            backgroundAgentCount: 1,
+            priority: 2,
+            accessibilityLabel: "Answer needed, Needs you, 1 agent running, Antigravity"
+        )
+        let singleReady = NativeHelperPill(
+            id: "ag-ready",
+            title: "Done task",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .ready,
+            lifecycleStatus: .ready,
+            priority: 3,
+            accessibilityLabel: "Done task, Ready, Antigravity"
+        )
+
+        XCTAssertEqual(
+            NativeMenuOverflowSnapshot.dotPresentation(for: mainReady),
+            NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: .working)
+        )
+        XCTAssertEqual(NativeMenuStatusPresentation.status(for: mainReady), "Working")
+
+        XCTAssertEqual(
+            NativeMenuOverflowSnapshot.dotPresentation(for: mainBusy),
+            NativeMenuStatusDotPresentation(primaryTone: .working, satelliteTone: .working)
+        )
+        XCTAssertEqual(
+            NativeMenuOverflowSnapshot.dotPresentation(for: needsYou),
+            NativeMenuStatusDotPresentation(primaryTone: .needsYou, satelliteTone: .working)
+        )
+        XCTAssertEqual(NativeMenuStatusPresentation.status(for: needsYou), "Needs you")
+
+        XCTAssertEqual(
+            NativeMenuOverflowSnapshot.dotPresentation(for: singleReady),
+            NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: nil)
+        )
+        XCTAssertFalse(NativeMenuOverflowSnapshot.dotPresentation(for: singleReady).hasSatelliteDot)
+
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .ready, darkMode: true),
+            SRGBColorComponents(red: 0xA6, green: 0xE3, blue: 0xA1)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .working, darkMode: true),
+            SRGBColorComponents(red: 0xD9, green: 0x78, blue: 0x57)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .needsYou, darkMode: true),
+            SRGBColorComponents(red: 0xF4, green: 0xC1, blue: 0x14)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .ready, darkMode: false),
+            SRGBColorComponents(red: 0x40, green: 0xA0, blue: 0x2B)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .working, darkMode: false),
+            SRGBColorComponents(red: 0xFE, green: 0x64, blue: 0x0B)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .needsYou, darkMode: false),
+            SRGBColorComponents(red: 0xDF, green: 0x8E, blue: 0x1D)
+        )
+        for tone in [NativeHelperPillPhase.needsYou, .ready, .working, .history] {
+            XCTAssertNotEqual(
+                NativeMenuStatusPalette.components(for: tone, darkMode: true),
+                NativeMenuStatusPalette.components(for: tone, darkMode: false)
+            )
+        }
+    }
+
+    @MainActor
+    func testOverflowViewRendersTwoDotRowsWithMainReadyAccessibilityAndSharedIndicatorWiring() throws {
+        let mainReady = NativeHelperPill(
+            id: "ag-main-ready",
+            title: "Waiting on subagents",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .working,
+            lifecycleStatus: .working,
+            backgroundAgentCount: 2,
+            mainAgentReady: true,
+            priority: 0,
+            accessibilityLabel: "Waiting on subagents, Working, Main ready, 2 agents running, Antigravity"
+        )
+        let needsYou = NativeHelperPill(
+            id: "ag-needs-you",
+            title: "Clarify plan",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .needsYou,
+            lifecycleStatus: .needsYou,
+            backgroundAgentCount: 1,
+            priority: 1,
+            accessibilityLabel: "Clarify plan, Needs you, 1 agent running, Antigravity"
+        )
+        let singleReady = NativeHelperPill(
+            id: "ag-ready",
+            title: "Done task",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .ready,
+            lifecycleStatus: .ready,
+            priority: 2,
+            accessibilityLabel: "Done task, Ready, Antigravity"
+        )
+        let snapshot = NativeMenuOverflowSnapshot(
+            pills: [mainReady, needsYou, singleReady],
+            visibleSessionIDs: []
+        )
+        var selectedID: String?
+        let root = NSHostingView(rootView: NativeMenuOverflowView(
+            snapshot: snapshot,
+            onSelect: { selectedID = $0 },
+            onOpenSessions: {},
+            onOpenSettings: {}
+        ))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        root.frame = window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 560, height: 420)
+        window.contentView = root
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        root.layoutSubtreeIfNeeded()
+        let deadline = Date().addingTimeInterval(1)
+        while !allSubviews(of: root).contains(where: {
+            $0.accessibilityLabel() == mainReady.accessibilityLabel
+        }) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            root.layoutSubtreeIfNeeded()
+        }
+        root.layoutSubtreeIfNeeded()
+
+        let buttons = allSubviews(of: root).compactMap { $0 as? NSButton }
+        let mainReadyButton = try XCTUnwrap(buttons.first {
+            $0.accessibilityLabel() == mainReady.accessibilityLabel
+        })
+        XCTAssertTrue(buttons.contains { $0.accessibilityLabel() == needsYou.accessibilityLabel })
+        XCTAssertTrue(buttons.contains { $0.accessibilityLabel() == singleReady.accessibilityLabel })
+        mainReadyButton.performClick(nil)
+        XCTAssertEqual(selectedID, "ag-main-ready")
+
+        let source = try String(contentsOf: repositoryRoot(from: URL(fileURLWithPath: #filePath))
+            .appendingPathComponent("AgentVisorCore/Sources/AgentVisorCore/NativeMenuOverflow.swift"))
+        XCTAssertTrue(source.contains("NativeMenuStatusDotIndicator("))
+        XCTAssertTrue(source.contains("NativeMenuOverflowSnapshot.dotPresentation(for: pill)"))
+        XCTAssertFalse(source.contains("private func color(for phase: NativeHelperPillPhase)"))
+    }
+
+    private func repositoryRoot(from testFile: URL) -> URL {
+        testFile
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
     private func allSubviews(of view: NSView) -> [NSView] {
         [view] + view.subviews.flatMap(allSubviews)
     }

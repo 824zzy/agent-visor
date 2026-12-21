@@ -155,17 +155,7 @@ private struct NativeMenuSessionDetailView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var statusTint: Color {
-        switch (presentation.phase, colorScheme) {
-        case (.needsYou, .light): return Color(red: 0.874, green: 0.557, blue: 0.114)
-        case (.ready, .light): return Color(red: 0.251, green: 0.627, blue: 0.169)
-        case (.working, .light): return Color(red: 0.996, green: 0.392, blue: 0.043)
-        case (.history, .light): return Color(red: 0.549, green: 0.561, blue: 0.631)
-        case (.needsYou, .dark): return Color(red: 0.957, green: 0.757, blue: 0.078)
-        case (.ready, .dark): return Color(red: 0.651, green: 0.890, blue: 0.631)
-        case (.working, .dark): return Color(red: 0.851, green: 0.471, blue: 0.341)
-        case (.history, .dark): return Color(red: 0.498, green: 0.518, blue: 0.612)
-        @unknown default: return Color(nsColor: .secondaryLabelColor)
-        }
+        NativeMenuStatusPalette.color(for: presentation.phase, colorScheme: colorScheme)
     }
 
     private var contextTint: Color {
@@ -190,9 +180,7 @@ private struct NativeMenuSessionDetailView: View {
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(statusTint)
-                        .frame(width: 6, height: 6)
+                    NativeMenuStatusDotIndicator(presentation: presentation.dotPresentation)
                     Text(presentation.status)
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Color(nsColor: .secondaryLabelColor))

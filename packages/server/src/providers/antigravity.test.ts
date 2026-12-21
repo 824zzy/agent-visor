@@ -1189,7 +1189,8 @@ describe("Antigravity Desktop connector", () => {
       lifecycleStatus: "working",
       presence: { state: "open", evidence: "runtime" },
       sessionState: { conversation: "open", turn: "working" },
-      runningAgents: { count: 3, description: "explorer, coder" },
+      subtitle: "Main ready · 3 agents running · explorer, coder",
+      runningAgents: { count: 3, description: "explorer, coder", mainReady: true },
     });
 
     const longRoleParent = snapshot.sessions.find((s) => s.id === "root-long-role")!;
@@ -1198,24 +1199,25 @@ describe("Antigravity Desktop connector", () => {
 
     const unnamedParent = snapshot.sessions.find((s) => s.id === "root-unnamed-child")!;
     expect(unnamedParent.runningAgents).toEqual({ count: 1, mainReady: true });
-    expect(unnamedParent.subtitle).toBe("1 agent running");
+    expect(unnamedParent.subtitle).toBe("Main ready · 1 agent running");
 
     const menu = menuPresentation(snapshot, [], now.valueOf());
     expect(menu.pills.find((pill) => pill.id === "root-unnamed-child")?.inspector.detailRows).toEqual([
-      { label: "Agents", value: "1 running" },
+      { label: "Agents", value: "Main ready · 1 running" },
     ]);
     const parentPill = menu.pills.find((pill) => pill.id === "root-parent")!;
     expect(parentPill).toMatchObject({
       phase: "working",
       lifecycleStatus: "working",
+      subtitle: "Main ready · 3 agents running · explorer, coder",
       backgroundAgentCount: 3,
       mainAgentReady: true,
       inspector: {
         status: "Working",
-        detailRows: [{ label: "Agents", value: "3 running · explorer, coder" }],
+        detailRows: [{ label: "Agents", value: "Main ready · 3 running · explorer, coder" }],
       },
     });
-    expect(parentPill.accessibilityLabel).toContain("3 agents running");
+    expect(parentPill.accessibilityLabel).toContain("Main ready, 3 agents running");
 
     // Closing Antigravity.app drops live Working & runningAgents and settles to Saved without false unopened completion
     environment.processRows = [];
@@ -3579,6 +3581,7 @@ describe("Antigravity Desktop connector", () => {
       section: "working",
       lifecycleStatus: "working",
       attentionTier: "working",
+      subtitle: "Main ready · 1 agent running · explorer",
       runningAgents: { count: 1, description: "explorer", mainReady: true },
     });
     expect(mainIdle.completionUnseen).not.toBe(true);
@@ -3587,6 +3590,7 @@ describe("Antigravity Desktop connector", () => {
     expect(mainBusy).toMatchObject({
       section: "working",
       lifecycleStatus: "working",
+      subtitle: "1 agent running · coder",
       runningAgents: { count: 1, description: "coder" },
     });
     expect(mainBusy.runningAgents?.mainReady).toBeUndefined();
@@ -3597,19 +3601,35 @@ describe("Antigravity Desktop connector", () => {
       "ag-main-busy",
       "ag-main-idle",
     ]);
-    expect(menu.pills.find((pill) => pill.id === "ag-main-idle")).toMatchObject({
+    const mainIdlePill = menu.pills.find((pill) => pill.id === "ag-main-idle")!;
+    expect(mainIdlePill).toMatchObject({
       phase: "working",
       lifecycleStatus: "working",
+      subtitle: "Main ready · 1 agent running · explorer",
       backgroundAgentCount: 1,
       mainAgentReady: true,
+      inspector: {
+        status: "Working",
+        detailRows: [{ label: "Agents", value: "Main ready · 1 running · explorer" }],
+      },
     });
-    expect(menu.pills.find((pill) => pill.id === "ag-main-idle")?.completionUnseen).toBeUndefined();
-    expect(menu.pills.find((pill) => pill.id === "ag-main-busy")).toMatchObject({
+    expect(mainIdlePill.accessibilityLabel).toContain("Working, Main ready, 1 agent running");
+    expect(mainIdlePill.completionUnseen).toBeUndefined();
+
+    const mainBusyPill = menu.pills.find((pill) => pill.id === "ag-main-busy")!;
+    expect(mainBusyPill).toMatchObject({
       phase: "working",
       lifecycleStatus: "working",
+      subtitle: "1 agent running · coder",
       backgroundAgentCount: 1,
+      inspector: {
+        status: "Working",
+        detailRows: [{ label: "Agents", value: "1 running · coder" }],
+      },
     });
-    expect(menu.pills.find((pill) => pill.id === "ag-main-busy")?.mainAgentReady).toBeUndefined();
+    expect(mainBusyPill.mainAgentReady).toBeUndefined();
+    expect(mainBusyPill.accessibilityLabel).toContain("Working, 1 agent running");
+    expect(mainBusyPill.accessibilityLabel).not.toContain("Main ready");
 
     // When the child finishes, main-idle settles cleanly to Ready with Unopened completion and no agent markers
     idleMainChild.status = "CASCADE_RUN_STATUS_IDLE";
@@ -3671,6 +3691,7 @@ describe("Antigravity Desktop connector", () => {
     expect(repository.current().sessions[0]).toMatchObject({
       section: "working",
       lifecycleStatus: "working",
+      subtitle: "1 agent running · explorer",
       runningAgents: { count: 1, description: "explorer" },
     });
     expect(repository.current().sessions[0]?.runningAgents?.mainReady).toBeUndefined();
@@ -3687,14 +3708,20 @@ describe("Antigravity Desktop connector", () => {
       section: "working",
       lifecycleStatus: "working",
       attentionTier: "working",
+      subtitle: "Main ready · 1 agent running · explorer",
       runningAgents: { count: 1, description: "explorer", mainReady: true },
     });
     expect(afterStop.sessions[0]?.completionUnseen).not.toBe(true);
     expect(menuPresentation(afterStop, [], Date.parse("2026-12-19T08:00:01.000Z")).pills[0]).toMatchObject({
       phase: "working",
       lifecycleStatus: "working",
+      subtitle: "Main ready · 1 agent running · explorer",
       backgroundAgentCount: 1,
       mainAgentReady: true,
+      inspector: {
+        status: "Working",
+        detailRows: [{ label: "Agents", value: "Main ready · 1 running · explorer" }],
+      },
     });
 
     // Lagging DB poll (parent still RUNNING with unchanged timestamp) keeps mainReady true
@@ -3702,6 +3729,7 @@ describe("Antigravity Desktop connector", () => {
     expect(laggingAfterStop.sessions[0]).toMatchObject({
       section: "working",
       lifecycleStatus: "working",
+      subtitle: "Main ready · 1 agent running · explorer",
       runningAgents: { count: 1, description: "explorer", mainReady: true },
     });
     expect(laggingAfterStop.sessions[0]?.completionUnseen).not.toBe(true);
@@ -3727,11 +3755,15 @@ describe("Antigravity Desktop connector", () => {
     expect(afterResume.sessions[0]).toMatchObject({
       section: "working",
       lifecycleStatus: "working",
+      subtitle: "1 agent running · explorer",
       runningAgents: { count: 1, description: "explorer" },
     });
     expect(afterResume.sessions[0]?.runningAgents?.mainReady).toBeUndefined();
-    expect(menuPresentation(afterResume, [], Date.parse("2026-12-19T08:00:05.000Z")).pills[0]?.mainAgentReady)
-      .toBeUndefined();
+    const afterResumePill = menuPresentation(afterResume, [], Date.parse("2026-12-19T08:00:05.000Z")).pills[0]!;
+    expect(afterResumePill.mainAgentReady).toBeUndefined();
+    expect(afterResumePill.inspector.detailRows).toEqual([
+      { label: "Agents", value: "1 running · explorer" },
+    ]);
 
     // Lagging DB poll (parent still IDLE with unchanged timestamp) keeps mainReady cleared
     const laggingAfterResume = await repository.refresh();

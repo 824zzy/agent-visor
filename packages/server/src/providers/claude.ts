@@ -42,7 +42,7 @@ import type { HerdrSurfaceTarget } from "./herdr.js";
 export type { ClaudePresenceReport } from "./claude-presence.js";
 import {
   applicationTargetForProcess, isRecord, iso, ownerForProcess, processInstanceToken,
-  terminalTargetForProcess,
+  runningAgentsSubtitle, terminalTargetForProcess,
 } from "./shared.js";
 
 const terminalStatuses = new Set([
@@ -1435,11 +1435,6 @@ function claudeBackgroundTarget(
   }
   if (!executable && isNativeClaudeBinary(process.command, home)) executable = process.command;
   return executable ? { jobId, cwd, executable, application } : undefined;
-}
-
-function runningAgentsSubtitle(agents: NonNullable<DiscoveredProviderSession["runningAgents"]>): string {
-  const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
-  return agents.description ? `${count} · ${agents.description}` : count;
 }
 
 function claudeTranscriptPath(home: string, sessionID: string, cwd: string): string {
