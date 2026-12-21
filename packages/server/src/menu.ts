@@ -156,8 +156,11 @@ function presentationPill(
     ? session.owner : session.source;
   const lifecycle = sessionLifecyclePresentation(session);
   const presence = sessionPresencePresentation(session);
-  // Running subagents mean the session is not done, even after a main reply.
-  const agents = lifecycle.status === "working" ? session.runningAgents : undefined;
+  // Running subagents stay visible across Working and Needs you lifecycles,
+  // never on Ready, Saved, Closed, Status unavailable, or Historical.
+  const agents = lifecycle.status === "working" || lifecycle.status === "needs_you"
+    ? session.runningAgents
+    : undefined;
   const detailRows = [
     ...(agents ? [{ label: "Agents", value: [`${agents.count} running`, agents.description].filter(Boolean).join(" · ") }] : []),
     ...(session.sourceProfile ? [{ label: "Profile", value: session.sourceProfile }] : []),

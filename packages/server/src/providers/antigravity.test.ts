@@ -3741,6 +3741,264 @@ describe("Antigravity Desktop connector", () => {
     });
     expect(laggingAfterResume.sessions[0]?.runningAgents?.mainReady).toBeUndefined();
   });
+
+  it("preserves runningAgents without mainReady during DB-discovered Needs you (question and permission) and clears on subagent completion or app close", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    const now = environment.now();
+    const questionParent = summaryRow({
+      conversation_id: "ag-question-agents",
+      title: "Question with background worker",
+      status: "CASCADE_RUN_STATUS_IDLE",
+      last_modified_time: "2026-12-19 07:59:10.000000+00:00",
+      raw_summary_hex: encodeRawSummaryHex({
+        trajectoryType: 4,
+        waitingSteps: [{ stepType: 138, status: 9, stepIndex: 12 }],
+      }),
+    });
+    const questionChild = summaryRow({
+      conversation_id: "ag-question-agents-child",
+      title: "Explorer worker",
+      status: "CASCADE_RUN_STATUS_RUNNING",
+      parent_conversation_id: "ag-question-agents",
+      nesting_depth: 1,
+      killed: 0,
+      agent_name: "explorer",
+      last_modified_time: "2026-12-19 07:59:15.000000+00:00",
+    });
+    const approvalParent = summaryRow({
+      conversation_id: "ag-approval-agents",
+      title: "Approval with background worker",
+      status: "CASCADE_RUN_STATUS_IDLE",
+      last_modified_time: "2026-12-19 07:59:20.000000+00:00",
+      raw_summary_hex: encodeRawSummaryHex({
+        trajectoryType: 4,
+        waitingSteps: [{ stepType: 21, status: 9, stepIndex: 7 }],
+      }),
+    });
+    const approvalChild = summaryRow({
+      conversation_id: "ag-approval-agents-child",
+      title: "Coder worker",
+      status: "CASCADE_RUN_STATUS_BUSY",
+      parent_conversation_id: "ag-approval-agents",
+      nesting_depth: 1,
+      killed: 0,
+      agent_name: "coder",
+      last_modified_time: "2026-12-19 07:59:25.000000+00:00",
+    });
+    environment.sqliteRows.set(antigravityDatabase, [
+      questionParent,
+      questionChild,
+      approvalParent,
+      approvalChild,
+    ]);
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
+    const snapshot = await repository.refresh();
+
+    const questionSession = snapshot.sessions.find((session) => session.id === "ag-question-agents")!;
+    expect(questionSession).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      runningAgents: { count: 1, description: "explorer" },
+    });
+    expect(questionSession.runningAgents?.mainReady).toBeUndefined();
+
+    const approvalSession = snapshot.sessions.find((session) => session.id === "ag-approval-agents")!;
+    expect(approvalSession).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Approval required",
+      runningAgents: { count: 1, description: "coder" },
+    });
+    expect(approvalSession.runningAgents?.mainReady).toBeUndefined();
+
+    const menu = menuPresentation(snapshot, [], now.valueOf());
+    const questionPill = menu.pills.find((pill) => pill.id === "ag-question-agents")!;
+    expect(questionPill).toMatchObject({
+      phase: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      backgroundAgentCount: 1,
+    });
+    expect(questionPill.mainAgentReady).toBeUndefined();
+
+    const approvalPill = menu.pills.find((pill) => pill.id === "ag-approval-agents")!;
+    expect(approvalPill).toMatchObject({
+      phase: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Approval required",
+      backgroundAgentCount: 1,
+    });
+    expect(approvalPill.mainAgentReady).toBeUndefined();
+
+    // When the question session's subagent finishes, it stays Needs you without any satellite dot.
+    questionChild.status = "CASCADE_RUN_STATUS_IDLE";
+    const afterSubagentDone = await repository.refresh();
+    const settledQuestion = afterSubagentDone.sessions.find((session) => session.id === "ag-question-agents")!;
+    expect(settledQuestion).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+    });
+    expect(settledQuestion.runningAgents).toBeUndefined();
+    const settledQuestionPill = menuPresentation(afterSubagentDone, [], now.valueOf())
+      .pills.find((pill) => pill.id === "ag-question-agents")!;
+    expect(settledQuestionPill.backgroundAgentCount).toBeUndefined();
+    expect(settledQuestionPill.mainAgentReady).toBeUndefined();
+
+    // Closing Antigravity clears Needs you and runningAgents cleanly.
+    environment.processRows = [];
+    const afterClose = await repository.refresh();
+    const closedApproval = afterClose.sessions.find((session) => session.id === "ag-approval-agents")!;
+    expect(closedApproval).toMatchObject({
+      section: "history",
+      lifecycleStatus: "saved",
+    });
+    expect(closedApproval.runningAgents).toBeUndefined();
+    const closedApprovalPill = menuPresentation(afterClose, [], now.valueOf())
+      .pills.find((pill) => pill.id === "ag-approval-agents")!;
+    expect(closedApprovalPill.backgroundAgentCount).toBeUndefined();
+    expect(closedApprovalPill.mainAgentReady).toBeUndefined();
+  });
+
+  it("preserves runningAgents with mainReady cleared across question and StopFailure hooks and lagging DB polls", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    const parentRow = summaryRow({
+      conversation_id: "ag-hook-needs-you",
+      title: "Hook Needs you with subagent",
+      status: "CASCADE_RUN_STATUS_IDLE",
+      last_modified_time: "2026-12-19 07:59:00.000000+00:00",
+      raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+    });
+    const childRow = summaryRow({
+      conversation_id: "ag-hook-needs-you-child",
+      title: "Background researcher",
+      status: "CASCADE_RUN_STATUS_RUNNING",
+      parent_conversation_id: "ag-hook-needs-you",
+      nesting_depth: 1,
+      killed: 0,
+      agent_name: "explorer",
+      last_modified_time: "2026-12-19 07:59:05.000000+00:00",
+    });
+    environment.sqliteRows.set(antigravityDatabase, [parentRow, childRow]);
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], {
+      now: () => environment.now(),
+    });
+    await repository.refresh();
+
+    // Initially parent is IDLE while child runs -> mainReady: true.
+    expect(repository.current().sessions[0]?.runningAgents).toEqual({
+      count: 1,
+      description: "explorer",
+      mainReady: true,
+    });
+
+    // ask_question hook enters Needs you immediately, preserving runningAgents and clearing mainReady.
+    const afterQuestion = repository.applyHook({
+      sessionId: "ag-hook-needs-you",
+      provider: "antigravity",
+      event: "PreToolUse",
+      tool: "ask_question",
+      status: "waiting_for_input",
+      receivedAt: "2026-12-19T08:00:01.000Z",
+    });
+    expect(afterQuestion.sessions[0]).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      runningAgents: { count: 1, description: "explorer" },
+    });
+    expect(afterQuestion.sessions[0]?.runningAgents?.mainReady).toBeUndefined();
+    const questionPill = menuPresentation(afterQuestion, [], Date.parse("2026-12-19T08:00:01.000Z")).pills[0]!;
+    expect(questionPill).toMatchObject({
+      phase: "needs_you",
+      lifecycleStatus: "needs_you",
+      backgroundAgentCount: 1,
+    });
+    expect(questionPill.mainAgentReady).toBeUndefined();
+
+    // Lagging DB poll keeps Needs you + runningAgents without mainReady.
+    const laggingQuestion = await repository.refresh();
+    expect(laggingQuestion.sessions[0]).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      runningAgents: { count: 1, description: "explorer" },
+    });
+    expect(laggingQuestion.sessions[0]?.runningAgents?.mainReady).toBeUndefined();
+
+    // PostToolUse resumes main work -> Working with mainReady cleared.
+    parentRow.status = "CASCADE_RUN_STATUS_RUNNING";
+    parentRow.last_modified_time = "2026-12-19 08:00:02.000000+00:00";
+    repository.applyHook({
+      sessionId: "ag-hook-needs-you",
+      provider: "antigravity",
+      event: "PostToolUse",
+      tool: "ask_question",
+      status: "working",
+      receivedAt: "2026-12-19T08:00:02.000Z",
+    });
+    await repository.refresh();
+
+    // Stop sets mainReady: true, then StopFailure moves to Needs you with runningAgents preserved and mainReady cleared.
+    repository.applyHook({
+      sessionId: "ag-hook-needs-you",
+      provider: "antigravity",
+      event: "Stop",
+      status: "idle",
+      receivedAt: "2026-12-19T08:00:03.000Z",
+    });
+    expect(repository.current().sessions[0]?.runningAgents?.mainReady).toBe(true);
+
+    const afterFailure = repository.applyHook({
+      sessionId: "ag-hook-needs-you",
+      provider: "antigravity",
+      event: "StopFailure",
+      status: "error",
+      receivedAt: "2026-12-19T08:00:04.000Z",
+    });
+    expect(afterFailure.sessions[0]).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Stopped with an error",
+      failureAlert: true,
+      runningAgents: { count: 1, description: "explorer" },
+    });
+    expect(afterFailure.sessions[0]?.runningAgents?.mainReady).toBeUndefined();
+    const failurePill = menuPresentation(afterFailure, [], Date.parse("2026-12-19T08:00:04.000Z")).pills[0]!;
+    expect(failurePill).toMatchObject({
+      phase: "needs_you",
+      lifecycleStatus: "needs_you",
+      failureAlert: true,
+      backgroundAgentCount: 1,
+    });
+    expect(failurePill.mainAgentReady).toBeUndefined();
+
+    // DB flushes the failed parent to IDLE with a newer timestamp while child is still RUNNING:
+    // failure alert stays Needs you with runningAgents preserved and mainReady cleared.
+    parentRow.status = "CASCADE_RUN_STATUS_IDLE";
+    parentRow.last_modified_time = "2026-12-19 08:00:04.500000+00:00";
+    const afterFailureFlush = await repository.refresh();
+    expect(afterFailureFlush.sessions[0]).toMatchObject({
+      section: "needs_you",
+      lifecycleStatus: "needs_you",
+      failureAlert: true,
+      runningAgents: { count: 1, description: "explorer" },
+    });
+    expect(afterFailureFlush.sessions[0]?.runningAgents?.mainReady).toBeUndefined();
+
+    // Dismissing the failure moves to Saved and clears runningAgents completely.
+    repository.acknowledgeFailure("ag-hook-needs-you");
+    expect(repository.current().sessions[0]).toMatchObject({
+      section: "history",
+      lifecycleStatus: "saved",
+      failureAlert: false,
+    });
+    expect(repository.current().sessions[0]?.runningAgents).toBeUndefined();
+    const afterAckRefresh = await repository.refresh();
+    expect(afterAckRefresh.sessions[0]?.runningAgents).toBeUndefined();
+  });
 });
 
 function runAntigravityHookScript(socketPath: string, payload: unknown): Promise<string> {

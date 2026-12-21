@@ -118,6 +118,42 @@ it("keeps a conversation Working through idle metadata while its subagent still 
   } finally { await repository.close(); await rm(f.root, { recursive: true, force: true }); }
 });
 
+it("publishes mainReady transitions via live metadata watcher while subagents run and clears when subagents finish", async () => {
+  const f = await fixture();
+  const subagents = path.join(f.transcript.replace(/\.jsonl$/, ""), "subagents");
+  const meta = path.join(subagents, "agent-ab2af3f54151b0690.meta.json");
+  const agent = async (finished: boolean) => writeFile(meta, JSON.stringify({ agentType: "fork",
+    description: "Talos review loop on 3 PRs", ...(finished ? { finished: true } : {}) }));
+  const repository = new SessionRepository([new ClaudeProvider(f.environment)]);
+  const pill = () => menuPresentation(repository.current(), []).pills[0];
+  try {
+    await mkdir(subagents, { recursive: true });
+    await f.status("busy");
+    await agent(false);
+    await repository.refresh();
+    expect(pill()).toMatchObject({ phase: "working", backgroundAgentCount: 1 });
+    expect(pill()?.mainAgentReady).toBeUndefined();
+
+    // Main flips to idle in metadata while subagent runs -> watcher sets mainAgentReady immediately without Ready.
+    await f.status("idle");
+    await expect.poll(() => pill()?.mainAgentReady, { interval: 5, timeout: 500 }).toBe(true);
+    expect(pill()).toMatchObject({ phase: "working", backgroundAgentCount: 1, mainAgentReady: true });
+    expect(pill()?.completionUnseen).toBeUndefined();
+
+    // Main resumes busy in metadata -> watcher clears mainAgentReady immediately.
+    await f.status("busy");
+    await expect.poll(() => pill()?.mainAgentReady, { interval: 5, timeout: 500 }).toBeUndefined();
+    expect(pill()).toMatchObject({ phase: "working", backgroundAgentCount: 1 });
+
+    // Subagent finishes and main becomes idle -> settles cleanly to Ready with no agent flags.
+    await agent(true);
+    await f.status("idle");
+    await expect.poll(() => pill()?.phase, { interval: 5, timeout: 500 }).toBe("ready");
+    expect(pill()?.backgroundAgentCount).toBeUndefined();
+    expect(pill()?.mainAgentReady).toBeUndefined();
+  } finally { await repository.close(); await rm(f.root, { recursive: true, force: true }); }
+});
+
 it("observes an exact background worker and job completion without trusting late Stop receipts", async () => {
   const f = await fixture(false, true);
   const repository = new SessionRepository([new ClaudeProvider(f.environment)]);

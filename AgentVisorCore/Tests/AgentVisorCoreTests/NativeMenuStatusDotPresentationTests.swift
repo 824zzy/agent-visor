@@ -70,6 +70,53 @@ final class NativeMenuStatusDotPresentationTests: XCTestCase {
         }
     }
 
+    func testNeedsYouWithRunningSubagentsResolvesYellowPrimaryAndOrangeSatellite() {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000)
+        var attention = NativeMenuReadyAttention()
+
+        let canonicalNeedsYou = pill(
+            phase: .needsYou,
+            lifecycleStatus: .needsYou,
+            backgroundAgentCount: 2,
+            mainAgentReady: nil
+        )
+        let failureNeedsYou = NativeHelperPill(
+            id: "failure-session",
+            title: "Stopped with error",
+            phase: .needsYou,
+            lifecycleStatus: .needsYou,
+            attentionTier: .needsYou,
+            failureAlert: true,
+            backgroundAgentCount: 1,
+            mainAgentReady: false,
+            priority: 0,
+            accessibilityLabel: "Stopped with error, Needs you, 1 agent running"
+        )
+        let legacyNeedsYou = pill(
+            phase: .needsYou,
+            lifecycleStatus: nil,
+            backgroundAgentCount: 1,
+            mainAgentReady: nil
+        )
+        let defensiveMainReadyNeedsYou = pill(
+            phase: .needsYou,
+            lifecycleStatus: .needsYou,
+            backgroundAgentCount: 1,
+            mainAgentReady: true
+        )
+
+        for candidate in [canonicalNeedsYou, failureNeedsYou, legacyNeedsYou, defensiveMainReadyNeedsYou] {
+            let dots = NativeMenuStatusPresentation.dotPresentation(for: candidate)
+            XCTAssertEqual(dots, NativeMenuStatusDotPresentation(primaryTone: .needsYou, satelliteTone: .working))
+            XCTAssertTrue(dots.hasSatelliteDot)
+            XCTAssertEqual(NativeMenuStatusPresentation.tone(for: candidate), .needsYou)
+            XCTAssertEqual(NativeMenuStatusPresentation.status(for: candidate), "Needs you")
+            attention.present(previousPhases: [:], pills: [candidate], now: now)
+            XCTAssertFalse(attention.isUnopened(candidate))
+            XCTAssertFalse(attention.hasActivePulse(pills: [candidate], now: now))
+        }
+    }
+
     func testPillMetricsReserveCrispTwoDotGeometryAndExtraCapsuleWidth() {
         XCTAssertEqual(NativeMenuPillMetrics.singleDotDiameter, 6)
         XCTAssertTrue((1.5...2.0).contains(NativeMenuPillMetrics.dotGap))

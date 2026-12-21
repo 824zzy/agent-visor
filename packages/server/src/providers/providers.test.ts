@@ -2193,7 +2193,277 @@ describe("Claude background agents", () => {
       startedAt: +environment.starts.get(74345)!, name: "knowledge-phase-3", nameSource: "user",
     }));
     const [row] = (await new ClaudeProvider(environment).discover()).filter(session => session.id === id);
-    expect(row).toMatchObject({ turnState: "working", runningAgents: { count: 1, description: "Talos review loop on 3 PRs" } });
+    expect(row).toMatchObject({ turnState: "working", runningAgents: { count: 1, description: "Talos review loop on 3 PRs", mainReady: true } });
+  });
+
+  it("sets runningAgents.mainReady only when Claude's main status is idle/ready while subagents run, keeping Working without false Ready", async () => {
+    const { environment, id } = backgroundAgentFixture();
+    const setStatus = (status: string) => {
+      environment.files.set(`${home}/.claude/sessions/74345.json`, JSON.stringify({
+        pid: 74345, sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status,
+        startedAt: +environment.starts.get(74345)!, name: "knowledge-phase-3", nameSource: "user",
+      }));
+    };
+    const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+    const pill = () => menuPresentation(repository.current(), [], +now).navigatorPills.find(p => p.id === id);
+    try {
+      // Main busy + subagent running -> mainReady absent.
+      await repository.refresh();
+      const busySession = repository.current().sessions.find(session => session.id === id)!;
+      expect(busySession).toMatchObject({
+        section: "working",
+        lifecycleStatus: "working",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(busySession.runningAgents?.mainReady).toBeUndefined();
+      expect(pill()).toMatchObject({ phase: "working", lifecycleStatus: "working", backgroundAgentCount: 1 });
+      expect(pill()?.mainAgentReady).toBeUndefined();
+
+      // Main idle + subagent running -> stays Working, sets mainReady: true, no completionUnseen.
+      setStatus("idle");
+      await repository.refresh();
+      const idleSession = repository.current().sessions.find(session => session.id === id)!;
+      expect(idleSession).toMatchObject({
+        section: "working",
+        lifecycleStatus: "working",
+        attentionTier: "working",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs", mainReady: true },
+      });
+      expect(idleSession.completionUnseen).not.toBe(true);
+      expect(pill()).toMatchObject({
+        phase: "working",
+        lifecycleStatus: "working",
+        backgroundAgentCount: 1,
+        mainAgentReady: true,
+      });
+      expect(pill()?.completionUnseen).toBeUndefined();
+
+      // Another ready status (waiting_for_input) also marks mainReady: true.
+      setStatus("waiting_for_input");
+      await repository.refresh();
+      expect(repository.current().sessions.find(session => session.id === id)?.runningAgents?.mainReady).toBe(true);
+
+      // Unknown status (unverified main idle) does not claim mainReady.
+      setStatus("");
+      await repository.refresh();
+      const unknownSession = repository.current().sessions.find(session => session.id === id)!;
+      expect(unknownSession.section).toBe("working");
+      expect(unknownSession.runningAgents?.mainReady).toBeUndefined();
+      expect(pill()?.mainAgentReady).toBeUndefined();
+    } finally {
+      await repository.close();
+    }
+  });
+
+  it("flips mainReady immediately on Claude Stop and working hooks while subagents run and ignores stale Stop hooks", async () => {
+    const { environment, id } = backgroundAgentFixture();
+    const metadataPath = `${home}/.claude/sessions/74345.json`;
+    const setMetadata = (status: string, modifiedAt: string) => {
+      environment.files.set(metadataPath, JSON.stringify({
+        pid: 74345, sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status,
+        startedAt: +environment.starts.get(74345)!, name: "knowledge-phase-3", nameSource: "user",
+      }));
+      environment.stamps.set(metadataPath, { modifiedAt: new Date(modifiedAt), size: 100 });
+    };
+    const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+    const session = () => repository.current().sessions.find(candidate => candidate.id === id)!;
+    const pill = () => menuPresentation(repository.current(), [], +now).navigatorPills.find(p => p.id === id)!;
+    try {
+      await repository.refresh();
+      expect(session().runningAgents).toEqual({ count: 1, description: "Talos review loop on 3 PRs" });
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // Stop arrives while metadata is still busy (07:45:15Z) -> flips mainReady immediately without Ready/completionUnseen.
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code", event: "Stop", status: "idle",
+        receivedAt: "2026-08-22T07:45:32.700Z",
+      });
+      expect(session()).toMatchObject({
+        section: "working",
+        lifecycleStatus: "working",
+        attentionTier: "working",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs", mainReady: true },
+      });
+      expect(session().completionUnseen).not.toBe(true);
+      expect(pill()).toMatchObject({
+        phase: "working",
+        lifecycleStatus: "working",
+        backgroundAgentCount: 1,
+        mainAgentReady: true,
+      });
+      expect(pill().completionUnseen).toBeUndefined();
+
+      // Lagging poll (busy metadata still older than Stop hook) keeps mainReady: true.
+      await repository.refresh();
+      expect(session().runningAgents?.mainReady).toBe(true);
+      expect(pill().mainAgentReady).toBe(true);
+
+      // Working hook resumes main turn -> clears mainReady immediately while keeping subagent subtitle.
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code", event: "UserPromptSubmit", status: "working",
+        receivedAt: "2026-08-22T07:45:40.000Z",
+      });
+      expect(session()).toMatchObject({
+        section: "working",
+        lifecycleStatus: "working",
+        subtitle: "1 agent running · Talos review loop on 3 PRs",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+      expect(pill().backgroundAgentCount).toBe(1);
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // Metadata catches up to idle -> mainReady: true; newer PreToolUse clears mainReady before metadata flips back to busy.
+      setMetadata("idle", "2026-08-22T07:46:00.000Z");
+      await repository.refresh();
+      expect(session().runningAgents?.mainReady).toBe(true);
+      expect(pill().mainAgentReady).toBe(true);
+
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code", event: "PreToolUse", status: "working",
+        receivedAt: "2026-08-22T07:46:05.000Z",
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // Stop sets mainReady again, then strictly newer busy metadata supersedes the older Stop hook.
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code", event: "Stop", status: "idle",
+        receivedAt: "2026-08-22T07:46:10.000Z",
+      });
+      expect(session().runningAgents?.mainReady).toBe(true);
+
+      setMetadata("busy", "2026-08-22T07:46:20.000Z");
+      await repository.refresh();
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+      expect(pill().mainAgentReady).toBeUndefined();
+    } finally {
+      await repository.close();
+    }
+  });
+
+  it("preserves runningAgents with mainReady cleared when Claude enters Needs you (approval, question, or StopFailure) while subagents run", async () => {
+    const { environment, id, finishAgent } = backgroundAgentFixture();
+    const metadataPath = `${home}/.claude/sessions/74345.json`;
+    environment.files.set(metadataPath, JSON.stringify({
+      pid: 74345, sessionId: id, cwd, kind: "interactive", entrypoint: "claude-vscode", status: "idle",
+      startedAt: +environment.starts.get(74345)!, name: "knowledge-phase-3", nameSource: "user",
+    }));
+    const repository = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
+    const session = () => repository.current().sessions.find(candidate => candidate.id === id)!;
+    const pill = () => menuPresentation(repository.current(), [], +now).navigatorPills.find(p => p.id === id)!;
+    try {
+      await repository.refresh();
+      expect(session().runningAgents).toEqual({
+        count: 1, description: "Talos review loop on 3 PRs", mainReady: true,
+      });
+
+      // PermissionRequest -> Needs you, runningAgents preserved, mainReady cleared.
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code",
+        event: "PermissionRequest", status: "waiting_for_approval",
+        expectsResponse: true, tool: "Bash", toolUseId: "tool-perm-1", toolInput: { command: "ls" },
+        receivedAt: "2026-08-22T07:45:30.000Z",
+      });
+      expect(session()).toMatchObject({
+        section: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Approval required",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+      expect(pill()).toMatchObject({
+        phase: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Approval required",
+        backgroundAgentCount: 1,
+      });
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // PostToolUse resolves approval -> back to Working with runningAgents preserved and mainReady cleared.
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code",
+        event: "PostToolUse", status: "working", tool: "Bash", toolUseId: "tool-perm-1",
+        receivedAt: "2026-08-22T07:45:35.000Z",
+      });
+      expect(session()).toMatchObject({
+        section: "working",
+        lifecycleStatus: "working",
+        subtitle: "1 agent running · Talos review loop on 3 PRs",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+
+      // AskUserQuestion while mainReady is true -> Needs you with runningAgents preserved and mainReady cleared.
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code", event: "Stop", status: "idle",
+        receivedAt: "2026-08-22T07:45:36.000Z",
+      });
+      expect(session().runningAgents?.mainReady).toBe(true);
+
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code",
+        event: "PreToolUse", status: "waiting_for_input",
+        expectsResponse: true, tool: "AskUserQuestion", toolUseId: "tool-q-1",
+        toolInput: { questions: [{ question: "Deploy now?", options: [{ label: "Yes" }, { label: "No" }] }] },
+        receivedAt: "2026-08-22T07:45:40.000Z",
+      });
+      expect(session()).toMatchObject({
+        section: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Answer required",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+      expect(pill()).toMatchObject({
+        phase: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Answer required",
+        backgroundAgentCount: 1,
+      });
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // Resolve question, then StopFailure -> Needs you with runningAgents preserved and mainReady cleared.
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code",
+        event: "PostToolUse", status: "working", tool: "AskUserQuestion", toolUseId: "tool-q-1",
+        receivedAt: "2026-08-22T07:45:45.000Z",
+      });
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code",
+        event: "StopFailure", status: "error",
+        receivedAt: "2026-08-22T07:45:50.000Z",
+      });
+      expect(session()).toMatchObject({
+        section: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Stopped with an error",
+        runningAgents: { count: 1, description: "Talos review loop on 3 PRs" },
+      });
+      expect(session().runningAgents?.mainReady).toBeUndefined();
+      expect(pill()).toMatchObject({
+        phase: "needs_you",
+        lifecycleStatus: "needs_you",
+        subtitle: "Stopped with an error",
+        backgroundAgentCount: 1,
+      });
+      expect(pill().mainAgentReady).toBeUndefined();
+
+      // Once subagent finishes and Stop arrives, session settles cleanly to Ready without agent markers.
+      finishAgent();
+      await repository.refresh();
+      repository.applyHook({
+        sessionId: id, cwd, provider: "claude_code",
+        event: "Stop", status: "idle",
+        receivedAt: "2026-08-22T07:58:40.000Z",
+      });
+      expect(session()).toMatchObject({ section: "ready", lifecycleStatus: "ready" });
+      expect(session().runningAgents).toBeUndefined();
+      expect(pill().backgroundAgentCount).toBeUndefined();
+      expect(pill().mainAgentReady).toBeUndefined();
+    } finally {
+      await repository.close();
+    }
   });
 
   it("stops counting an unfinished subagent after two quiet hours", async () => {

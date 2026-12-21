@@ -282,12 +282,20 @@ export class AntigravityProvider implements ProviderAdapter {
       next.lifecycleStatus = "needs_you";
       next.subtitle = "Answer required";
       next.attention = { kind: "question", evidence: "current", observedAt };
+      if (next.runningAgents) {
+        const { mainReady: _cleared, ...rest } = next.runningAgents;
+        next.runningAgents = rest;
+      }
     } else if (kind === "failure") {
       next.section = "needs_you";
       next.turnState = "needs_you";
       next.lifecycleStatus = "needs_you";
       next.subtitle = "Stopped with an error";
       next.failureAlert = true;
+      if (next.runningAgents) {
+        const { mainReady: _cleared, ...rest } = next.runningAgents;
+        next.runningAgents = rest;
+      }
     } else if (kind === "working") {
       next.section = "working";
       next.turnState = "working";
@@ -477,7 +485,7 @@ export class AntigravityProvider implements ProviderAdapter {
         if (waitingAttention !== undefined) {
           this.failureBySession.delete(id);
           failure = undefined;
-        } else if (isDbActive) {
+        } else if (isMainActive) {
           if (failure.sawIdleSinceFailure
             || (failure.dbModifiedAtHook !== undefined
               && isStrictlyNewerTimestamp(modifiedRaw, failure.dbModifiedAtHook))) {
@@ -534,8 +542,12 @@ export class AntigravityProvider implements ProviderAdapter {
           ? { kind: "open_application" as const, application: runtime.launchApplication }
           : undefined;
 
-      const resolvedRunningAgents = failure === undefined && waitingAttention === undefined && runningAgents
-        ? (isMainIdle ? { ...runningAgents, mainReady: true } : { ...runningAgents })
+      const resolvedRunningAgents = !hasAcknowledgedFailure && runningAgents
+        ? (hasUnacknowledgedFailure || waitingAttention !== undefined
+          ? { ...runningAgents }
+          : isMainIdle
+            ? { ...runningAgents, mainReady: true }
+            : { ...runningAgents })
         : undefined;
 
       sessions.push({

@@ -1969,6 +1969,10 @@ export class SessionRepository {
         if (needsYouTurn) record.turnState = "needs_you";
         record.subtitle = hasPendingQuestion || attention?.kind === "question"
           ? "Answer required" : "Approval required";
+        if (record.runningAgents) {
+          const { mainReady: _cleared, ...rest } = record.runningAgents;
+          record.runningAgents = rest;
+        }
         const hookRequest = [...this.hookRequests.values()].find((request) => request.sessionId === record.id);
         record.updatedAt = hookRequest?.receivedAt ?? record.updatedAt;
       }
@@ -2111,8 +2115,9 @@ export class SessionRepository {
     if (session.failureAlert !== true || !this.acknowledgedFailureIDs.has(session.id)) {
       return session;
     }
+    const { runningAgents: _clearedRunningAgents, ...withoutRunningAgents } = session;
     return {
-      ...session,
+      ...withoutRunningAgents,
       section: "history",
       subtitle: `${providerNames[session.provider]} session failed`,
       turnState: "unknown",
@@ -2380,8 +2385,23 @@ function applyHooks(
       // A receipt-only hook has no turn identity. It cannot settle a newer
       // validated busy file or reopen a completed turn with old tool progress.
       // Stop ends the main reply only. While the live process still runs
-      // subagents, their results will resume it: the session is not done.
-      if (existing.runningAgents && phase.section === "ready" && isClaudeSettledHook(hook)) continue;
+      // subagents, their results will resume it: keep Working and mark the
+      // main agent ready immediately when this hook is newer than metadata.
+      if (existing.runningAgents && phase.section === "ready" && isClaudeSettledHook(hook)) {
+        if (existing.claudeLifecycle
+          && Date.parse(hook.receivedAt) <= Date.parse(existing.claudeLifecycle.observedAt)) continue;
+        const runningAgents = { ...existing.runningAgents, mainReady: true };
+        existing.section = "working";
+        existing.turnState = "working";
+        existing.lifecycleStatus = "working";
+        existing.runningAgents = runningAgents;
+        existing.subtitle = runningAgentsSubtitle(runningAgents);
+        existing.updatedAt = hook.activityAt ?? hook.receivedAt;
+        delete existing.completionAt;
+        delete existing.completionUnseen;
+        delete existing.completionAcknowledged;
+        continue;
+      }
       if (existing.claudeRevision && existing.claudeLifecycle) {
         if (phase.section === "ready" && existing.turnState === "working" && isClaudeSettledHook(hook)) continue;
         if (phase.section === "working" && existing.turnState === "ready"
@@ -2431,7 +2451,18 @@ function applyHooks(
       }
       existing.section = phase.section;
       existing.turnState = phase.turnState;
-      existing.subtitle = phase.subtitle;
+      if (phase.section === "working" && existing.runningAgents) {
+        const { mainReady: _cleared, ...rest } = existing.runningAgents;
+        existing.runningAgents = rest;
+        existing.subtitle = runningAgentsSubtitle(rest);
+      } else if (phase.section === "needs_you" && existing.runningAgents) {
+        const { mainReady: _cleared, ...rest } = existing.runningAgents;
+        existing.runningAgents = rest;
+        existing.subtitle = phase.subtitle;
+      } else {
+        delete existing.runningAgents;
+        existing.subtitle = phase.subtitle;
+      }
       existing.updatedAt = hook.activityAt ?? hook.receivedAt;
       // The accepted hook is the newest lifecycle evidence for this record.
       // Refresh its explicit presentation projection while leaving provider
@@ -2456,6 +2487,8 @@ function mergeClaudeLifecycleEvidence(
     updatedAt: incoming.updatedAt, claudeLifecycle: incoming.claudeLifecycle, claudeRevision: incoming.claudeRevision };
   if (incoming.completionAt) updated.completionAt = incoming.completionAt;
   else delete updated.completionAt;
+  if (incoming.runningAgents) updated.runningAgents = structuredClone(incoming.runningAgents);
+  else delete updated.runningAgents;
   return updated;
 }
 
@@ -2551,6 +2584,13 @@ function isClaudeSettledHook(event: HookSessionEvent): boolean {
     && (event.event === "Stop"
       || event.isIdle === true
       || event.status.trim().toLowerCase() === "idle");
+}
+
+function runningAgentsSubtitle(
+  agents: NonNullable<DiscoveredProviderSession["runningAgents"]>,
+): string {
+  const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
+  return agents.description ? `${count} · ${agents.description}` : count;
 }
 
 function shouldPreserveClaudeInventoryBridge(

@@ -388,12 +388,18 @@ export class ClaudeProvider implements ProviderAdapter {
           ? `Claude Code · ${backgroundTarget.jobId}` : metadataName)
         || summary.firstUser;
       const desktopTranscript = !process.tty && entrypoint.startsWith("claude-desktop");
-      const turnState = status === "busy" || agents
+      const mainTurnState = status === "busy"
         ? "working" as const
         : readyStatuses.has(status) ? "ready" as const
         : !status && desktopTranscript
           ? summary.lifecycle?.phase ?? (summary.completed ? "ready" as const : "unknown" as const)
           : "unknown" as const;
+      const resolvedAgents = agents
+        ? (mainTurnState === "ready" ? { ...agents, mainReady: true } : { ...agents })
+        : undefined;
+      const turnState = mainTurnState === "working" || resolvedAgents
+        ? "working" as const
+        : mainTurnState;
       const claudeLifecycle = desktopTranscript && summary.lifecycle?.phase === turnState
         ? summary.lifecycle : metadataStamp && (turnState === "working" || turnState === "ready")
           ? { phase: turnState, observedAt: metadataStamp.modifiedAt.toISOString() } : undefined;
@@ -435,9 +441,9 @@ export class ClaudeProvider implements ProviderAdapter {
         id: sessionID,
         provider: "claude_code",
         title: title || undefined,
-        subtitle: turnState === "working" ? agents ? runningAgentsSubtitle(agents) : "Claude Code is working"
+        subtitle: turnState === "working" ? resolvedAgents ? runningAgentsSubtitle(resolvedAgents) : "Claude Code is working"
           : turnState === "ready" ? "Ready to continue" : "Check Claude for current status",
-        ...(agents ? { runningAgents: agents } : {}),
+        ...(resolvedAgents ? { runningAgents: resolvedAgents } : {}),
         cwd,
         owner,
         section,
@@ -823,11 +829,16 @@ export class ClaudeProvider implements ProviderAdapter {
       session.claudeRevision = revision;
       const previous = this.observations.get(session.id);
       if (previous && !previous.needsRebind && previous.metadataPath === metadataPath && previous.jobPath === jobPath && previous.session.transcriptPath === session.transcriptPath) {
-        previous.session = { ...session, ...(previous.session.claudeRevision! > revision ? {
+        const mergedSession: DiscoveredProviderSession = { ...session, ...(previous.session.claudeRevision! > revision ? {
           section: previous.session.section, turnState: previous.session.turnState,
           updatedAt: previous.session.updatedAt, subtitle: previous.session.subtitle,
           claudeLifecycle: previous.session.claudeLifecycle, claudeRevision: previous.session.claudeRevision,
         } : {}) };
+        if (previous.session.claudeRevision! > revision) {
+          if (previous.session.runningAgents) mergedSession.runningAgents = structuredClone(previous.session.runningAgents);
+          else delete mergedSession.runningAgents;
+        }
+        previous.session = mergedSession;
         continue;
       }
       previous?.stop();
@@ -892,8 +903,12 @@ export class ClaudeProvider implements ProviderAdapter {
           observedAt = summary.lifecycle?.observedAt;
         }
         // Idle metadata can follow the main reply while subagents still work.
-        const runningAgents = !observation.jobPath && phase
+        const mainPhase = phase;
+        const rawRunningAgents = !observation.jobPath && mainPhase
           ? await this.runningAgents(source.transcriptPath!, this.agentProcessStarts.get(source.id)) : undefined;
+        const runningAgents = rawRunningAgents
+          ? (mainPhase === "ready" ? { ...rawRunningAgents, mainReady: true } : { ...rawRunningAgents })
+          : undefined;
         if (runningAgents) phase = "working";
         if (observation.session !== source || observation.dirty) {
           observation.dirty = true; continue;
@@ -906,7 +921,7 @@ export class ClaudeProvider implements ProviderAdapter {
         if ((explicitTimestamp && Date.parse(observedAt) > this.environment.now().valueOf())
           || (observation.jobPath && Date.parse(observedAt) < (source.claudeInventoryState?.observedAt ?? 0))
           || (source.claudeLifecycle && observedAt < source.claudeLifecycle.observedAt)) continue;
-        if (phase === source.turnState && (phase === "ready"
+        if (phase === source.turnState && sameRunningAgents(runningAgents, source.runningAgents) && (phase === "ready"
           || observedAt <= (source.claudeLifecycle?.observedAt ?? source.updatedAt))) continue;
         const completed = phase === "ready"
           ? await this.transcriptSummary(source.transcriptPath!, await this.environment.stamp(source.transcriptPath!)) : undefined;
@@ -928,12 +943,16 @@ export class ClaudeProvider implements ProviderAdapter {
         else delete updated.runningAgents;
         observation.session = updated;
         const prepared = this.interactiveFocus.get(updated.id);
-        if (prepared && prepared.metadataPath === observation.metadataPath) prepared.session = {
-          ...prepared.session, section: updated.section, turnState: updated.turnState,
-          updatedAt: updated.updatedAt, subtitle: updated.subtitle,
-          claudeLifecycle: updated.claudeLifecycle, claudeRevision: updated.claudeRevision,
-          completionAt: updated.completionAt,
-        };
+        if (prepared && prepared.metadataPath === observation.metadataPath) {
+          prepared.session = {
+            ...prepared.session, section: updated.section, turnState: updated.turnState,
+            updatedAt: updated.updatedAt, subtitle: updated.subtitle,
+            claudeLifecycle: updated.claudeLifecycle, claudeRevision: updated.claudeRevision,
+            completionAt: updated.completionAt,
+          };
+          if (updated.runningAgents) prepared.session.runningAgents = structuredClone(updated.runningAgents);
+          else delete prepared.session.runningAgents;
+        }
         for (const listener of this.lifecycleListeners) listener(structuredClone(updated));
       } while (observation.dirty);
     } catch { /* Partial or lost file observations recover through normal discovery. */ }
@@ -1440,6 +1459,15 @@ function claudeBackgroundTarget(
 function runningAgentsSubtitle(agents: NonNullable<DiscoveredProviderSession["runningAgents"]>): string {
   const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
   return agents.description ? `${count} · ${agents.description}` : count;
+}
+
+function sameRunningAgents(
+  left: DiscoveredProviderSession["runningAgents"],
+  right: DiscoveredProviderSession["runningAgents"],
+): boolean {
+  return left?.count === right?.count
+    && left?.description === right?.description
+    && (left?.mainReady === true) === (right?.mainReady === true);
 }
 
 function claudeTranscriptPath(home: string, sessionID: string, cwd: string): string {

@@ -1414,4 +1414,125 @@ describe("mainAgentReady pill projection", () => {
     expect(readyPill.backgroundAgentCount).toBeUndefined();
     expect(readyPill.mainAgentReady).toBeUndefined();
   });
+
+  it("emits backgroundAgentCount on needs_you without mainAgentReady and drops agents on inactive lifecycles", () => {
+    const now = Date.parse("2026-08-22T22:00:00Z");
+    const snapshot: SessionSnapshot = {
+      type: "session_snapshot",
+      revision: 13,
+      sessions: [
+        {
+          id: "needs-you-with-agents",
+          title: "Waiting for answer",
+          subtitle: "Answer required",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "needs_you",
+          lifecycleStatus: "needs_you",
+          attentionTier: "needs_you",
+          attention: { kind: "question", evidence: "current", observedAt: "2026-08-22T21:59:45.000Z" },
+          sessionState: { conversation: "open", turn: "needs_you", route: "verified" },
+          runningAgents: { count: 2, description: "explorer", mainReady: true },
+          updatedAt: "2026-08-22T21:59:45.000Z",
+          canOpenOwner: true,
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:45.000Z" },
+        },
+        {
+          id: "saved-with-stale-agents",
+          title: "Saved chat",
+          subtitle: "Saved in Antigravity",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "history",
+          lifecycleStatus: "saved",
+          runningAgents: { count: 1, description: "coder", mainReady: true },
+          updatedAt: "2026-08-22T21:59:00.000Z",
+          canOpenOwner: true,
+          presence: { state: "unknown", evidence: "catalog", observedAt: "2026-08-22T21:59:00.000Z" },
+        },
+        {
+          id: "closed-with-stale-agents",
+          title: "Closed chat",
+          subtitle: "Closed",
+          source: "Claude",
+          owner: "Ghostty",
+          section: "history",
+          lifecycleStatus: "closed",
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:58:00.000Z",
+          canOpenOwner: true,
+          presence: { state: "closed", evidence: "authoritative_inventory", observedAt: "2026-08-22T21:58:00.000Z" },
+        },
+        {
+          id: "unavailable-with-stale-agents",
+          title: "Unavailable chat",
+          subtitle: "Status unavailable",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "history",
+          lifecycleStatus: "unavailable",
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:57:00.000Z",
+          canOpenOwner: true,
+          presence: { state: "unknown", evidence: "unavailable", observedAt: "2026-08-22T21:57:00.000Z" },
+        },
+      ],
+    };
+
+    const presentation = menuPresentation(snapshot, [], now);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "menu-needs-you-agents",
+      method: "present_pills",
+      params: presentation,
+    }).success).toBe(true);
+
+    const needsYouPill = presentation.pills.find((pill) => pill.id === "needs-you-with-agents")!;
+    expect(needsYouPill).toMatchObject({
+      phase: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      backgroundAgentCount: 2,
+    });
+    expect(needsYouPill.mainAgentReady).toBeUndefined();
+    expect(needsYouPill.inspector?.detailRows).toContainEqual({
+      label: "Agents",
+      value: "2 running · explorer",
+    });
+    expect(needsYouPill.accessibilityLabel).toContain("2 agents running");
+
+    for (const [id, expectedStatus] of [
+      ["saved-with-stale-agents", "saved"],
+      ["closed-with-stale-agents", "closed"],
+      ["unavailable-with-stale-agents", "unavailable"],
+    ] as const) {
+      const pill = presentation.navigatorPills.find((candidate) => candidate.id === id)!;
+      expect(pill).toMatchObject({ lifecycleStatus: expectedStatus });
+      expect(pill.backgroundAgentCount).toBeUndefined();
+      expect(pill.mainAgentReady).toBeUndefined();
+    }
+
+    const legacyHistoricalPresentation = menuPresentation({
+      type: "session_snapshot",
+      revision: 14,
+      sessions: [{
+        id: "historical-with-stale-agents",
+        title: "Historical chat",
+        subtitle: "Historical",
+        source: "Claude",
+        owner: "Cursor",
+        section: "history",
+        lifecycleStatus: "historical",
+        runningAgents: { count: 1, mainReady: true },
+        updatedAt: "2026-08-22T21:56:00.000Z",
+        canOpenOwner: true,
+      }],
+    }, [], now);
+    const historicalPill = legacyHistoricalPresentation.navigatorPills.find(
+      (candidate) => candidate.id === "historical-with-stale-agents",
+    )!;
+    expect(historicalPill).toMatchObject({ lifecycleStatus: "historical" });
+    expect(historicalPill.backgroundAgentCount).toBeUndefined();
+    expect(historicalPill.mainAgentReady).toBeUndefined();
+  });
 });
