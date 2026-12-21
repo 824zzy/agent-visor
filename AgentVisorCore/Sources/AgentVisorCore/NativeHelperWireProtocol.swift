@@ -39,7 +39,7 @@ public enum NativeHelperWireError: Error, Equatable {
     case frameTooLarge
 }
 
-public enum NativeHelperPillPhase: String, Codable, Equatable {
+public enum NativeHelperPillPhase: String, Codable, Equatable, Sendable {
     case needsYou = "needs_you"
     case ready
     case working
@@ -122,6 +122,8 @@ public struct NativeHelperPill: Codable, Equatable {
     public let failureAlert: Bool?
     /// Subagents still running in this session; drawn as a marker beside the status dot.
     public let backgroundAgentCount: Int?
+    /// Whether the main agent is idle/ready while background subagents are still running.
+    public let mainAgentReady: Bool?
     /// Whether this navigator row should contribute to the default +N
     /// overflow count. Omitted values preserve the legacy wire behavior.
     public let defaultOverflowEligible: Bool?
@@ -143,6 +145,7 @@ public struct NativeHelperPill: Codable, Equatable {
         completionUnseen: Bool? = nil,
         failureAlert: Bool? = nil,
         backgroundAgentCount: Int? = nil,
+        mainAgentReady: Bool? = nil,
         defaultOverflowEligible: Bool? = nil,
         priority: Int,
         accessibilityLabel: String
@@ -161,6 +164,7 @@ public struct NativeHelperPill: Codable, Equatable {
         self.completionUnseen = completionUnseen
         self.failureAlert = failureAlert
         self.backgroundAgentCount = backgroundAgentCount
+        self.mainAgentReady = mainAgentReady
         self.defaultOverflowEligible = defaultOverflowEligible
         self.priority = priority
         self.accessibilityLabel = accessibilityLabel
@@ -1583,13 +1587,15 @@ private func hasStrictNestedFields(method: String, object: [String: Any]) -> Boo
         let detailedPillKeys = legacyPillKeys.union([
             "subtitle", "source", "project", "owner", "inspector", "lifecycleStatus",
             "attentionTier", "inactive",
-            "failureAlert", "defaultOverflowEligible", "completionUnseen", "backgroundAgentCount",
+            "failureAlert", "defaultOverflowEligible", "completionUnseen",
+            "backgroundAgentCount", "mainAgentReady",
         ])
         return (pills + navigatorPills).allSatisfy {
             let keys = Set($0.keys)
             return keys.isSuperset(of: legacyPillKeys)
                 && keys.isSubset(of: detailedPillKeys)
                 && ($0["inspector"].map(hasStrictInspectorFields) ?? true)
+                && ($0["mainAgentReady"].map(isStrictJSONBool) ?? true)
         }
             && usageGlances.allSatisfy(hasStrictUsageFields)
             && (params["pillScreen"].map(hasStrictPillScreenFields) ?? true)
@@ -1963,6 +1969,11 @@ private extension NativeHelperNotification {
     }
 }
 
+private func isStrictJSONBool(_ value: Any) -> Bool {
+    guard let number = value as? NSNumber else { return false }
+    return CFGetTypeID(number) == CFBooleanGetTypeID()
+}
+
 private extension NativeHelperPill {
     var isValid: Bool {
         !id.isEmpty && id.count <= 128
@@ -1972,6 +1983,8 @@ private extension NativeHelperPill {
             && (project == nil || !(project?.isEmpty ?? true)) && (project?.count ?? 0) <= 256
             && (owner == nil || !(owner?.isEmpty ?? true)) && (owner?.count ?? 0) <= 128
             && (inspector?.isValid ?? true)
+            && (backgroundAgentCount.map { (1...99).contains($0) } ?? true)
+            && (mainAgentReady != true || backgroundAgentCount != nil)
             && !accessibilityLabel.isEmpty && accessibilityLabel.count <= 512
     }
 }

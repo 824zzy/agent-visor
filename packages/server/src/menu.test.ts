@@ -1321,3 +1321,97 @@ describe("native menu activity window", () => {
     expect(menuPresentation(catalog, [], now).pills.some(({ id }) => id === "needs_you-0")).toBe(true);
   });
 });
+
+describe("mainAgentReady pill projection", () => {
+  it("emits mainAgentReady only on working subagent pills with mainReady true and keeps them ranked behind ready", () => {
+    const now = Date.parse("2026-08-22T22:00:00Z");
+    const subagentSnapshot: SessionSnapshot = {
+      type: "session_snapshot",
+      revision: 12,
+      sessions: [
+        {
+          id: "unopened-ready",
+          title: "Finished task",
+          subtitle: "Ready to continue",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "ready",
+          lifecycleStatus: "ready",
+          attentionTier: "ready",
+          completionUnseen: true,
+          updatedAt: "2026-08-22T21:58:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "working-main-ready",
+          title: "Waiting on subagents",
+          subtitle: "2 agents running · explorer",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "working",
+          lifecycleStatus: "working",
+          runningAgents: { count: 2, description: "explorer", mainReady: true },
+          updatedAt: "2026-08-22T21:59:30.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "working-main-busy",
+          title: "Both busy",
+          subtitle: "1 agent running · coder",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "working",
+          lifecycleStatus: "working",
+          runningAgents: { count: 1, description: "coder" },
+          updatedAt: "2026-08-22T21:59:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "stale-ready-with-agents",
+          title: "Already finished",
+          subtitle: "Ready to continue",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "ready",
+          lifecycleStatus: "ready",
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:57:00.000Z",
+          canOpenOwner: true,
+        },
+      ],
+    };
+
+    const presentation = menuPresentation(subagentSnapshot, [], now);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "menu-main-ready",
+      method: "present_pills",
+      params: presentation,
+    }).success).toBe(true);
+
+    // Unopened Ready stays ahead of Working even when mainReady is true.
+    expect(presentation.pills.map((pill) => pill.id)).toEqual([
+      "unopened-ready",
+      "stale-ready-with-agents",
+      "working-main-ready",
+      "working-main-busy",
+    ]);
+
+    const mainReadyPill = presentation.pills.find((pill) => pill.id === "working-main-ready")!;
+    expect(mainReadyPill).toMatchObject({
+      phase: "working",
+      lifecycleStatus: "working",
+      backgroundAgentCount: 2,
+      mainAgentReady: true,
+    });
+    expect(mainReadyPill.completionUnseen).toBeUndefined();
+
+    const mainBusyPill = presentation.pills.find((pill) => pill.id === "working-main-busy")!;
+    expect(mainBusyPill.backgroundAgentCount).toBe(1);
+    expect(mainBusyPill.mainAgentReady).toBeUndefined();
+
+    const readyPill = presentation.pills.find((pill) => pill.id === "stale-ready-with-agents")!;
+    expect(readyPill.backgroundAgentCount).toBeUndefined();
+    expect(readyPill.mainAgentReady).toBeUndefined();
+  });
+});

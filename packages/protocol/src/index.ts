@@ -186,6 +186,8 @@ export const sessionSummarySchema = z.object({
   runningAgents: z.object({
     count: z.number().int().min(1).max(99),
     description: z.string().min(1).max(256).optional(),
+    /** True when the provider verified the main agent is idle while subagents still run. */
+    mainReady: z.boolean().optional(),
   }).strict().optional(),
   /** State used for actions; section remains a list/attention presentation. */
   sessionState: sessionStateSchema.optional(),
@@ -557,13 +559,18 @@ export const nativeHelperPillSchema = z.object({
   failureAlert: z.boolean().optional(),
   /** Subagents still running in this session; the pill shows a marker. */
   backgroundAgentCount: z.number().int().min(1).max(99).optional(),
+  /** True when the main agent is idle/ready while background subagents still run. */
+  mainAgentReady: z.boolean().optional(),
   // Omitted on older wire messages to preserve the helper's legacy overflow
   // behavior. New presentations set this explicitly so the helper does not
   // infer eligibility (or automation status) from catalog membership.
   defaultOverflowEligible: z.boolean().optional(),
   priority: z.number().int(),
   accessibilityLabel: z.string().min(1).max(512),
-}).strict();
+}).strict().refine(
+  (pill) => pill.mainAgentReady !== true || pill.backgroundAgentCount !== undefined,
+  { message: "mainAgentReady requires backgroundAgentCount" },
+);
 
 export const nativeHelperUsageGlanceSchema = z.object({
   id: z.enum(["codex", "claude", "copilot"]),

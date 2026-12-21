@@ -1197,7 +1197,7 @@ describe("Antigravity Desktop connector", () => {
     expect(longRoleParent.runningAgents?.description?.length).toBeLessThanOrEqual(256);
 
     const unnamedParent = snapshot.sessions.find((s) => s.id === "root-unnamed-child")!;
-    expect(unnamedParent.runningAgents).toEqual({ count: 1 });
+    expect(unnamedParent.runningAgents).toEqual({ count: 1, mainReady: true });
     expect(unnamedParent.subtitle).toBe("1 agent running");
 
     const menu = menuPresentation(snapshot, [], now.valueOf());
@@ -1209,6 +1209,7 @@ describe("Antigravity Desktop connector", () => {
       phase: "working",
       lifecycleStatus: "working",
       backgroundAgentCount: 3,
+      mainAgentReady: true,
       inspector: {
         status: "Working",
         detailRows: [{ label: "Agents", value: "3 running · explorer, coder" }],
@@ -3519,6 +3520,226 @@ describe("Antigravity Desktop connector", () => {
     });
     expect(transcriptReads).toHaveBeenCalledWith(transcriptPath("ag-missing-blob-idle"), 65_536);
     expect(fileReads.mock.calls.filter(([target]) => target === hooksConfigPath)).toHaveLength(1);
+  });
+
+  it("separates main-agent activity from active child subagents during discovery without false Ready promotion", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    const idleMainRow = summaryRow({
+      conversation_id: "ag-main-idle",
+      title: "Main idle waiting on worker",
+      status: "CASCADE_RUN_STATUS_IDLE",
+      not_fully_idle: 1,
+      last_modified_time: "2026-12-19 07:59:30.000000+00:00",
+    });
+    const idleMainChild = summaryRow({
+      conversation_id: "ag-main-idle-child",
+      title: "Explorer worker",
+      status: "CASCADE_RUN_STATUS_RUNNING",
+      parent_conversation_id: "ag-main-idle",
+      nesting_depth: 1,
+      killed: 0,
+      agent_name: "explorer",
+      last_modified_time: "2026-12-19 07:59:40.000000+00:00",
+    });
+    const busyMainRow = summaryRow({
+      conversation_id: "ag-main-busy",
+      title: "Main and worker both active",
+      status: "CASCADE_RUN_STATUS_RUNNING",
+      last_modified_time: "2026-12-19 07:59:35.000000+00:00",
+    });
+    const busyMainChild = summaryRow({
+      conversation_id: "ag-main-busy-child",
+      title: "Coder worker",
+      status: "CASCADE_RUN_STATUS_BUSY",
+      parent_conversation_id: "ag-main-busy",
+      nesting_depth: 1,
+      killed: 0,
+      agent_name: "coder",
+      last_modified_time: "2026-12-19 07:59:40.000000+00:00",
+    });
+    const readyRow = summaryRow({
+      conversation_id: "ag-unopened-ready",
+      title: "Truly finished task",
+      status: "CASCADE_RUN_STATUS_IDLE",
+      last_modified_time: "2026-12-19 07:58:00.000000+00:00",
+    });
+    environment.sqliteRows.set(antigravityDatabase, [
+      idleMainRow,
+      idleMainChild,
+      busyMainRow,
+      busyMainChild,
+      readyRow,
+    ]);
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
+    const snapshot = await repository.refresh();
+
+    const mainIdle = snapshot.sessions.find((session) => session.id === "ag-main-idle")!;
+    expect(mainIdle).toMatchObject({
+      section: "working",
+      lifecycleStatus: "working",
+      attentionTier: "working",
+      runningAgents: { count: 1, description: "explorer", mainReady: true },
+    });
+    expect(mainIdle.completionUnseen).not.toBe(true);
+
+    const mainBusy = snapshot.sessions.find((session) => session.id === "ag-main-busy")!;
+    expect(mainBusy).toMatchObject({
+      section: "working",
+      lifecycleStatus: "working",
+      runningAgents: { count: 1, description: "coder" },
+    });
+    expect(mainBusy.runningAgents?.mainReady).toBeUndefined();
+
+    const menu = menuPresentation(snapshot, [], now.valueOf());
+    expect(menu.pills.map((pill) => pill.id)).toEqual([
+      "ag-unopened-ready",
+      "ag-main-busy",
+      "ag-main-idle",
+    ]);
+    expect(menu.pills.find((pill) => pill.id === "ag-main-idle")).toMatchObject({
+      phase: "working",
+      lifecycleStatus: "working",
+      backgroundAgentCount: 1,
+      mainAgentReady: true,
+    });
+    expect(menu.pills.find((pill) => pill.id === "ag-main-idle")?.completionUnseen).toBeUndefined();
+    expect(menu.pills.find((pill) => pill.id === "ag-main-busy")).toMatchObject({
+      phase: "working",
+      lifecycleStatus: "working",
+      backgroundAgentCount: 1,
+    });
+    expect(menu.pills.find((pill) => pill.id === "ag-main-busy")?.mainAgentReady).toBeUndefined();
+
+    // When the child finishes, main-idle settles cleanly to Ready with Unopened completion and no agent markers
+    idleMainChild.status = "CASCADE_RUN_STATUS_IDLE";
+    const settled = await repository.refresh();
+    const settledIdle = settled.sessions.find((session) => session.id === "ag-main-idle")!;
+    expect(settledIdle).toMatchObject({
+      section: "ready",
+      lifecycleStatus: "ready",
+      attentionTier: "ready",
+      completionUnseen: true,
+    });
+    expect(settledIdle.runningAgents).toBeUndefined();
+    const settledMenu = menuPresentation(settled, [], now.valueOf());
+    const settledPill = settledMenu.pills.find((pill) => pill.id === "ag-main-idle")!;
+    expect(settledPill.backgroundAgentCount).toBeUndefined();
+    expect(settledPill.mainAgentReady).toBeUndefined();
+
+    // Closing Antigravity clears active subagents and mainReady on remaining rows cleanly
+    environment.processRows = [];
+    const closed = await repository.refresh();
+    const closedBusy = closed.sessions.find((session) => session.id === "ag-main-busy")!;
+    expect(closedBusy).toMatchObject({
+      section: "history",
+      lifecycleStatus: "saved",
+    });
+    expect(closedBusy.runningAgents).toBeUndefined();
+    const closedPill = menuPresentation(closed, [], now.valueOf()).pills.find((pill) => pill.id === "ag-main-busy")!;
+    expect(closedPill.backgroundAgentCount).toBeUndefined();
+    expect(closedPill.mainAgentReady).toBeUndefined();
+  });
+
+  it("flips mainReady immediately on Stop and active working hooks while child subagents run and survives lagging DB polls", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    const parentRow = summaryRow({
+      conversation_id: "ag-hook-two-dot",
+      title: "Two-dot hook transitions",
+      status: "CASCADE_RUN_STATUS_RUNNING",
+      last_modified_time: "2026-12-19 07:59:00.000000+00:00",
+      raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
+    });
+    const childRow = summaryRow({
+      conversation_id: "ag-hook-two-dot-child",
+      title: "Background researcher",
+      status: "CASCADE_RUN_STATUS_RUNNING",
+      parent_conversation_id: "ag-hook-two-dot",
+      nesting_depth: 1,
+      killed: 0,
+      agent_name: "explorer",
+      last_modified_time: "2026-12-19 07:59:05.000000+00:00",
+    });
+    environment.sqliteRows.set(antigravityDatabase, [parentRow, childRow]);
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], {
+      now: () => environment.now(),
+    });
+    await repository.refresh();
+
+    // Initially both main and child are running -> mainReady absent
+    expect(repository.current().sessions[0]).toMatchObject({
+      section: "working",
+      lifecycleStatus: "working",
+      runningAgents: { count: 1, description: "explorer" },
+    });
+    expect(repository.current().sessions[0]?.runningAgents?.mainReady).toBeUndefined();
+
+    // Stop hook arrives while DB still reports parent RUNNING -> flips mainReady immediately without Ready/completionUnseen
+    const afterStop = repository.applyHook({
+      sessionId: "ag-hook-two-dot",
+      provider: "antigravity",
+      event: "Stop",
+      status: "idle",
+      receivedAt: "2026-12-19T08:00:01.000Z",
+    });
+    expect(afterStop.sessions[0]).toMatchObject({
+      section: "working",
+      lifecycleStatus: "working",
+      attentionTier: "working",
+      runningAgents: { count: 1, description: "explorer", mainReady: true },
+    });
+    expect(afterStop.sessions[0]?.completionUnseen).not.toBe(true);
+    expect(menuPresentation(afterStop, [], Date.parse("2026-12-19T08:00:01.000Z")).pills[0]).toMatchObject({
+      phase: "working",
+      lifecycleStatus: "working",
+      backgroundAgentCount: 1,
+      mainAgentReady: true,
+    });
+
+    // Lagging DB poll (parent still RUNNING with unchanged timestamp) keeps mainReady true
+    const laggingAfterStop = await repository.refresh();
+    expect(laggingAfterStop.sessions[0]).toMatchObject({
+      section: "working",
+      lifecycleStatus: "working",
+      runningAgents: { count: 1, description: "explorer", mainReady: true },
+    });
+    expect(laggingAfterStop.sessions[0]?.completionUnseen).not.toBe(true);
+
+    // DB catches up: parent becomes IDLE while child still runs -> stays mainReady true
+    parentRow.status = "CASCADE_RUN_STATUS_IDLE";
+    parentRow.last_modified_time = "2026-12-19 08:00:02.000000+00:00";
+    const caughtUpIdle = await repository.refresh();
+    expect(caughtUpIdle.sessions[0]?.runningAgents).toEqual({
+      count: 1,
+      description: "explorer",
+      mainReady: true,
+    });
+
+    // User replies -> active working hook clears mainReady immediately without waiting for DB
+    const afterResume = repository.applyHook({
+      sessionId: "ag-hook-two-dot",
+      provider: "antigravity",
+      event: "PreInvocation",
+      status: "working",
+      receivedAt: "2026-12-19T08:00:05.000Z",
+    });
+    expect(afterResume.sessions[0]).toMatchObject({
+      section: "working",
+      lifecycleStatus: "working",
+      runningAgents: { count: 1, description: "explorer" },
+    });
+    expect(afterResume.sessions[0]?.runningAgents?.mainReady).toBeUndefined();
+    expect(menuPresentation(afterResume, [], Date.parse("2026-12-19T08:00:05.000Z")).pills[0]?.mainAgentReady)
+      .toBeUndefined();
+
+    // Lagging DB poll (parent still IDLE with unchanged timestamp) keeps mainReady cleared
+    const laggingAfterResume = await repository.refresh();
+    expect(laggingAfterResume.sessions[0]?.runningAgents).toEqual({
+      count: 1,
+      description: "explorer",
+    });
+    expect(laggingAfterResume.sessions[0]?.runningAgents?.mainReady).toBeUndefined();
   });
 });
 

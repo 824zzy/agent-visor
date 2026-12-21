@@ -352,6 +352,61 @@ final class NativeMenuReadyAttentionTests: XCTestCase {
         XCTAssertFalse(attention.hasActivePulse(pills: [readyPill], now: now))
     }
 
+    func testWorkingPillWithMainAgentReadyNeverTriggersReadyPulseOrUnopenedBorder() {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000)
+        let workingMainReady = NativeHelperPill(
+            id: "session",
+            title: "Coordinate subagents",
+            inspector: NativeHelperSessionInspector(
+                status: "Working",
+                runtimeItems: ["Antigravity"],
+                detailRows: [],
+                projectPath: "~/Codes/agent-visor",
+                activityAt: now.formatted(.iso8601),
+                context: nil
+            ),
+            phase: .working,
+            lifecycleStatus: .working,
+            attentionTier: .working,
+            backgroundAgentCount: 2,
+            mainAgentReady: true,
+            priority: 0,
+            accessibilityLabel: "Coordinate subagents, Working, 2 agents running"
+        )
+        var attention = NativeMenuReadyAttention()
+        attention.present(previousPhases: ["session": .working], pills: [workingMainReady], now: now)
+
+        XCTAssertEqual(NativeMenuStatusPresentation.status(for: workingMainReady), "Working")
+        XCTAssertEqual(NativeMenuStatusPresentation.tone(for: workingMainReady), .working)
+        XCTAssertEqual(
+            NativeMenuStatusPresentation.dotPresentation(for: workingMainReady),
+            NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: .working)
+        )
+        XCTAssertFalse(attention.isUnopened(workingMainReady))
+        XCTAssertFalse(attention.hasActivePulse(pills: [workingMainReady], now: now))
+        XCTAssertEqual(attention.backgroundPulse(for: workingMainReady, now: now), 0)
+        XCTAssertEqual(
+            attention.opacity(
+                id: "session",
+                phase: workingMainReady.phase,
+                attentionTier: workingMainReady.attentionTier,
+                now: now.addingTimeInterval(0.75)
+            ),
+            1
+        )
+        XCTAssertEqual(
+            attention.statusStaleness(pill: workingMainReady, now: now.addingTimeInterval(3_600)),
+            0
+        )
+
+        // Once subagents finish and the session enters Ready with unopened completion, pulse engages normally.
+        let finished = pill(.ready, attentionTier: .ready, activityAt: now, completionUnseen: true)
+        attention.present(previousPhases: ["session": .working], pills: [finished], now: now)
+        XCTAssertTrue(attention.isUnopened(finished))
+        XCTAssertTrue(attention.hasActivePulse(pills: [finished], now: now))
+        XCTAssertEqual(attention.backgroundPulse(for: finished, now: now), 0.30, accuracy: 0.001)
+    }
+
     private func pill(
         _ phase: NativeHelperPillPhase,
         attentionTier: NativeHelperSessionAttentionTier? = nil,

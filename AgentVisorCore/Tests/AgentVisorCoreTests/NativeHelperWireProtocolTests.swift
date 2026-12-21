@@ -266,6 +266,35 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertNil(pills.last?.backgroundAgentCount)
     }
 
+    func testDecodesMainAgentReadyAndRejectsMalformedCombinations() throws {
+        let validJSON = #"{"version":1,"id":"pills","method":"present_pills","params":{"pills":[{"id":"main-ready","title":"Waiting","phase":"working","lifecycleStatus":"working","backgroundAgentCount":2,"mainAgentReady":true,"priority":0,"accessibilityLabel":"Waiting, Working, 2 agents running"},{"id":"main-busy","title":"Busy","phase":"working","lifecycleStatus":"working","backgroundAgentCount":1,"mainAgentReady":false,"priority":1,"accessibilityLabel":"Busy, Working, 1 agent running"},{"id":"legacy","title":"Legacy","phase":"working","backgroundAgentCount":1,"priority":2,"accessibilityLabel":"Legacy, Working, 1 agent running"},{"id":"explicit-false","title":"Plain","phase":"working","mainAgentReady":false,"priority":3,"accessibilityLabel":"Plain, Working"}]}}"#
+
+        let request = try NativeHelperRequest.decode(Data(validJSON.utf8))
+        guard case .presentPills(_, let pills, _, _, _, _, _, _, _, _) = request else {
+            return XCTFail("Expected pills")
+        }
+        XCTAssertEqual(pills.count, 4)
+        XCTAssertEqual(pills[0].backgroundAgentCount, 2)
+        XCTAssertEqual(pills[0].mainAgentReady, true)
+        XCTAssertEqual(pills[1].backgroundAgentCount, 1)
+        XCTAssertEqual(pills[1].mainAgentReady, false)
+        XCTAssertEqual(pills[2].backgroundAgentCount, 1)
+        XCTAssertNil(pills[2].mainAgentReady)
+        XCTAssertNil(pills[3].backgroundAgentCount)
+        XCTAssertEqual(pills[3].mainAgentReady, false)
+
+        // mainAgentReady: true without backgroundAgentCount must be rejected
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","mainAgentReady":true,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        // backgroundAgentCount out of bounds must be rejected
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":0,"mainAgentReady":true,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        // Non-boolean mainAgentReady values (null, integer, string) must be rejected
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":2,"mainAgentReady":null,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":2,"mainAgentReady":1,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":2,"mainAgentReady":"true","priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        // Extra unknown keys alongside mainAgentReady must be rejected
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":2,"mainAgentReady":true,"unexpected":true,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+    }
+
     func testDecodesDisplayAndFullScreenPreferences() throws {
         let json = #"{"version":1,"id":"pills","method":"present_pills","params":{"pills":[],"pillScreen":{"mode":"specific","displayId":5,"name":"XZ322QU V3"},"fullScreenPolicy":"alwaysHide"}}"#
 

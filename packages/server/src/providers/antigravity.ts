@@ -241,7 +241,26 @@ export class AntigravityProvider implements ProviderAdapter {
       return existing;
     }
     if (kind === "idle" && existing.runningAgents) {
-      return existing;
+      const observedAt = hook.activityAt ?? hook.receivedAt;
+      const runningAgents = { ...existing.runningAgents, mainReady: true };
+      const next: DiscoveredProviderSession = {
+        ...existing,
+        section: "working",
+        turnState: "working",
+        lifecycleStatus: "working",
+        runningAgents,
+        subtitle: runningAgentsSubtitle(runningAgents),
+        updatedAt: observedAt,
+        conversationState: "open",
+        presence: { state: "open", evidence: "runtime", observedAt },
+      };
+      delete next.turnId;
+      delete next.attention;
+      delete next.failureAlert;
+      delete next.completionAt;
+      delete next.completionUnseen;
+      delete next.completionAcknowledged;
+      return next;
     }
     const observedAt = hook.activityAt ?? hook.receivedAt;
     const next: DiscoveredProviderSession = {
@@ -273,8 +292,15 @@ export class AntigravityProvider implements ProviderAdapter {
       next.section = "working";
       next.turnState = "working";
       next.lifecycleStatus = "working";
-      next.subtitle = "Working in Antigravity";
+      if (next.runningAgents) {
+        const { mainReady: _cleared, ...rest } = next.runningAgents;
+        next.runningAgents = rest;
+        next.subtitle = runningAgentsSubtitle(rest);
+      } else {
+        next.subtitle = "Working in Antigravity";
+      }
     } else {
+      delete next.runningAgents;
       next.section = "ready";
       next.turnState = "ready";
       next.lifecycleStatus = "ready";
@@ -384,6 +410,7 @@ export class AntigravityProvider implements ProviderAdapter {
       const markedAsUnread = annotation?.markedAsUnread === true;
       const isDbTurnFinished = statusText === "CASCADE_RUN_STATUS_IDLE" && activeSubagents === undefined;
       let isActive = isDbActive;
+      let isMainIdle = statusText === "CASCADE_RUN_STATUS_IDLE";
       let waitingAttention = dbWaitingAttention;
       let isTurnFinished = isDbTurnFinished;
       let hookReadyOverride = false;
@@ -396,10 +423,11 @@ export class AntigravityProvider implements ProviderAdapter {
           && modifiedRaw === hookState.dbAtHook.modifiedRaw
           && dbWaitingKey === hookState.dbAtHook.waitingKey;
         if (hookState.kind === "working") {
-          if (isDbActive && dbWaitingAttention === undefined) {
+          if (isMainActive && dbWaitingAttention === undefined) {
             this.hookStateBySession.delete(id);
           } else if (dbMatchesSnapshot) {
             isActive = true;
+            isMainIdle = false;
             waitingAttention = undefined;
             isTurnFinished = false;
           } else {
@@ -422,8 +450,18 @@ export class AntigravityProvider implements ProviderAdapter {
               }
             }
             this.hookStateBySession.delete(id);
-          } else if (dbMatchesSnapshot && activeSubagents === undefined) {
+          } else if (activeSubagents !== undefined) {
+            if (statusText === "CASCADE_RUN_STATUS_IDLE") {
+              this.hookStateBySession.delete(id);
+            } else if (dbMatchesSnapshot) {
+              isMainIdle = true;
+              waitingAttention = undefined;
+            } else {
+              this.hookStateBySession.delete(id);
+            }
+          } else if (dbMatchesSnapshot) {
             isActive = false;
+            isMainIdle = true;
             waitingAttention = undefined;
             isTurnFinished = true;
             hookReadyOverride = true;
@@ -496,6 +534,10 @@ export class AntigravityProvider implements ProviderAdapter {
           ? { kind: "open_application" as const, application: runtime.launchApplication }
           : undefined;
 
+      const resolvedRunningAgents = failure === undefined && waitingAttention === undefined && runningAgents
+        ? (isMainIdle ? { ...runningAgents, mainReady: true } : { ...runningAgents })
+        : undefined;
+
       sessions.push({
         id,
         provider: this.id,
@@ -509,9 +551,9 @@ export class AntigravityProvider implements ProviderAdapter {
               : waitingAttention === "permission"
                 ? "Approval required"
                 : isActive
-                  ? runningAgents ? runningAgentsSubtitle(runningAgents) : "Working in Antigravity"
+                  ? resolvedRunningAgents ? runningAgentsSubtitle(resolvedRunningAgents) : "Working in Antigravity"
                   : "Ready to continue in Antigravity",
-        ...(failure === undefined && waitingAttention === undefined && runningAgents ? { runningAgents } : {}),
+        ...(resolvedRunningAgents ? { runningAgents: resolvedRunningAgents } : {}),
         ...(workspace.project ? { project: workspace.project } : {}),
         ...(workspace.cwd ? { cwd: workspace.cwd } : {}),
         owner: runtime.owner,

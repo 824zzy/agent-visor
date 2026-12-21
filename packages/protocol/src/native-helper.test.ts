@@ -727,3 +727,40 @@ it("accepts structured focus reasons and rejects arbitrary diagnostic fields", (
     error: { ...response.error, environment: "secret" },
   }).success).toBe(false);
 });
+
+it("accepts optional mainAgentReady on native pills only with backgroundAgentCount and rejects malformed values", () => {
+  const basePill = {
+    id: "ag-1",
+    title: "Coordinate subagents",
+    phase: "working",
+    lifecycleStatus: "working",
+    priority: 0,
+    accessibilityLabel: "Coordinate subagents, Working, 2 agents running",
+  };
+  const request = (pill: Record<string, unknown>) => ({
+    version: 1,
+    id: "pills",
+    method: "present_pills",
+    params: { pills: [pill] },
+  });
+
+  for (const valid of [
+    basePill,
+    { ...basePill, backgroundAgentCount: 2 },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: true },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: false },
+    { ...basePill, mainAgentReady: false },
+  ]) {
+    expect(nativeHelperRequestSchema.parse(request(valid))).toEqual(request(valid));
+  }
+
+  for (const invalid of [
+    { ...basePill, mainAgentReady: true },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: null },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: 1 },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: "true" },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: true, unexpected: true },
+  ]) {
+    expect(nativeHelperRequestSchema.safeParse(request(invalid)).success).toBe(false);
+  }
+});

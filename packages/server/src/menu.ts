@@ -184,6 +184,7 @@ function presentationPill(
     ...(session.completionUnseen ? { completionUnseen: true } : {}),
     ...(session.failureAlert !== undefined ? { failureAlert: session.failureAlert } : {}),
     ...(agents ? { backgroundAgentCount: agents.count } : {}),
+    ...(lifecycle.status === "working" && agents?.mainReady === true ? { mainAgentReady: true } : {}),
     lifecycleStatus: lifecycle.status,
     ...(session.inactive ? { inactive: true } : {}),
     inspector: {

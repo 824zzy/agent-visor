@@ -399,4 +399,38 @@ describe("session snapshot protocol", () => {
       version: 1, type: "event", event: "activate_pill", sessionId: "pi-123", intent: "chat",
     }).success).toBe(false);
   });
+
+  it("accepts optional mainReady on session runningAgents and rejects malformed values", () => {
+    const baseSession = {
+      id: "ag-1",
+      title: "Coordinate subagents",
+      subtitle: "2 agents running",
+      source: "Antigravity",
+      owner: "Antigravity",
+      section: "working" as const,
+      updatedAt: "2026-12-19T08:00:00.000Z",
+      canOpenOwner: true,
+    };
+    const snapshot = (runningAgents: unknown) => ({
+      type: "session_snapshot",
+      revision: 9,
+      sessions: [{ ...baseSession, runningAgents }],
+    });
+
+    for (const valid of [
+      { count: 2 },
+      { count: 2, description: "explorer", mainReady: true },
+      { count: 1, mainReady: false },
+    ]) {
+      expect(sessionSnapshotSchema.parse(snapshot(valid))).toEqual(snapshot(valid));
+    }
+    for (const invalid of [
+      { count: 2, mainReady: "true" },
+      { count: 2, mainReady: 1 },
+      { count: 2, mainReady: null },
+      { count: 2, mainReady: true, extra: true },
+    ]) {
+      expect(sessionSnapshotSchema.safeParse(snapshot(invalid)).success).toBe(false);
+    }
+  });
 });

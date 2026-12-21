@@ -684,12 +684,17 @@ final class NativeMenuController: NSObject {
             ? green.withAlphaComponent(0.65) : NSColor.white.withAlphaComponent(0.07)).cgColor
         button.refreshBackground()
         if shortcutSnapshot?.positions[pill.id] == nil {
-            button.contentTintColor = color(for: NativeMenuStatusPresentation.tone(for: pill)).withAlphaComponent(
-                isReady ? readyAttention.opacity(
-                    id: pill.id, phase: pill.phase, attentionTier: pill.attentionTier, now: now,
-                    reduceMotion: reduceMotion
-                ) : 1
-            )
+            let dots = NativeMenuStatusPresentation.dotPresentation(for: pill)
+            if dots.hasSatelliteDot {
+                button.contentTintColor = nil
+            } else {
+                button.contentTintColor = color(for: dots.primaryTone).withAlphaComponent(
+                    isReady ? readyAttention.opacity(
+                        id: pill.id, phase: pill.phase, attentionTier: pill.attentionTier, now: now,
+                        reduceMotion: reduceMotion
+                    ) : 1
+                )
+            }
         }
     }
 
@@ -1345,7 +1350,12 @@ final class NativeMenuController: NSObject {
             guard let label = labels[pill.id] else { return nil }
             return PillBarPacker.Candidate(
                 id: pill.id,
-                pillWidth: capsuleWidth(label, includesDot: true, padding: standardPadding)
+                pillWidth: capsuleWidth(
+                    label,
+                    includesDot: true,
+                    hasRunningSubagents: NativeMenuStatusPresentation.dotPresentation(for: pill).hasSatelliteDot,
+                    padding: standardPadding
+                )
             )
         }
         let menuPillIDs = Set(orderedPills.map(\.id))
@@ -1540,7 +1550,18 @@ final class NativeMenuController: NSObject {
     ) -> [LayoutElement] {
         ids.compactMap { id in
             labels[id].map {
-                .session(id, capsuleWidth($0, includesDot: true, padding: padding))
+                let hasRunningSubagents = sessionPresentations[id]
+                    .map { NativeMenuStatusPresentation.dotPresentation(for: $0).hasSatelliteDot }
+                    ?? false
+                return .session(
+                    id,
+                    capsuleWidth(
+                        $0,
+                        includesDot: true,
+                        hasRunningSubagents: hasRunningSubagents,
+                        padding: padding
+                    )
+                )
             }
         }
     }
@@ -1574,19 +1595,31 @@ final class NativeMenuController: NSObject {
             pill.attentionTier?.rawValue ?? "",
             pill.failureAlert == true ? "failure-alert" : "",
             pill.backgroundAgentCount.map { "agents-\($0)" } ?? "",
+            pill.mainAgentReady == true ? "main-ready" : "",
             pill.accessibilityLabel,
             shortcutPosition.map(String.init) ?? "",
         ].joined(separator: "|")
         guard panel.renderKey != key else { return }
         panel.renderKey = key
         let isRecent = NativeMenuDisplayPhase.phase(for: pill) == .history
+        let dots = NativeMenuStatusPresentation.dotPresentation(for: pill)
+        let statusImage: NSImage
+        if let shortcutPosition {
+            statusImage = keycapImage(shortcutPosition)
+        } else if let satelliteTone = dots.satelliteTone {
+            statusImage = agentsDotImage(
+                primaryColor: color(for: dots.primaryTone),
+                satelliteColor: color(for: satelliteTone)
+            )
+        } else {
+            statusImage = dotImage()
+        }
         configure(
             panel,
             title: label,
             fontSize: 11,
             foregroundColor: .white.withAlphaComponent(isRecent ? 0.62 : 0.85),
-            image: shortcutPosition.map(keycapImage)
-                ?? ((pill.backgroundAgentCount ?? 0) > 0 ? agentsDotImage() : dotImage()),
+            image: statusImage,
             tooltip: nil,
             identifier: pill.id,
             backgroundAlpha: isRecent ? 0.24 : 0.35,
@@ -1944,11 +1977,17 @@ final class NativeMenuController: NSObject {
     private func capsuleWidth(
         _ title: String,
         includesDot: Bool,
+        hasRunningSubagents: Bool = false,
         padding: CGFloat
     ) -> CGFloat {
         let font = NSFont.systemFont(ofSize: includesDot ? 11 : 10.5, weight: .medium)
-        let textWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
-        return max(28, textWidth + (includesDot ? 9 : 0) + 2 * padding)
+        let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+        return NativeMenuPillMetrics.capsuleWidth(
+            textWidth: textWidth,
+            includesDot: includesDot,
+            hasRunningSubagents: hasRunningSubagents,
+            padding: padding
+        )
     }
 
     private func overflowWidth(_ count: Int, padding: CGFloat) -> CGFloat {
@@ -1993,15 +2032,32 @@ final class NativeMenuController: NSObject {
         return image
     }
 
-    /// The status dot with a small satellite: subagents are still running.
-    private func agentsDotImage() -> NSImage {
-        let image = NSImage(size: NSSize(width: 10, height: 6), flipped: false) { _ in
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 0, y: 0, width: 6, height: 6)).fill()
-            NSBezierPath(ovalIn: NSRect(x: 7, y: 1.5, width: 3, height: 3)).fill()
+    /// Two-color status dot with a small satellite when background subagents are running.
+    private func agentsDotImage(primaryColor: NSColor, satelliteColor: NSColor) -> NSImage {
+        let primarySize = NativeMenuPillMetrics.singleDotDiameter
+        let gap = NativeMenuPillMetrics.dotGap
+        let satelliteSize = NativeMenuPillMetrics.satelliteDotDiameter
+        let totalWidth = NativeMenuPillMetrics.twoDotIconWidth
+        let image = NSImage(
+            size: NSSize(width: totalWidth, height: primarySize),
+            flipped: false
+        ) { _ in
+            primaryColor.setFill()
+            NSBezierPath(
+                ovalIn: NSRect(x: 0, y: 0, width: primarySize, height: primarySize)
+            ).fill()
+            satelliteColor.setFill()
+            NSBezierPath(
+                ovalIn: NSRect(
+                    x: primarySize + gap,
+                    y: (primarySize - satelliteSize) / 2,
+                    width: satelliteSize,
+                    height: satelliteSize
+                )
+            ).fill()
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = false
         return image
     }
 
