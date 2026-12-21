@@ -48,6 +48,7 @@ import path from "node:path";
 import { sessionDisplayTitle } from "./session-title.js";
 import { resolveSessionState, verifiedTerminalRoute } from "./session-state.js";
 import { CompletionAttention } from "./completion-attention.js";
+import { runningAgentsSubtitle } from "./providers/shared.js";
 import {
   RetainedHistoryStore,
   type RetainedHistoryObservation,
@@ -2584,13 +2585,6 @@ function isClaudeSettledHook(event: HookSessionEvent): boolean {
     && (event.event === "Stop"
       || event.isIdle === true
       || event.status.trim().toLowerCase() === "idle");
-}
-
-function runningAgentsSubtitle(
-  agents: NonNullable<DiscoveredProviderSession["runningAgents"]>,
-): string {
-  const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
-  return agents.description ? `${count} · ${agents.description}` : count;
 }
 
 function shouldPreserveClaudeInventoryBridge(

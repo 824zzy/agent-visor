@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import type { NativeHelperFocusTarget, NativeHelperTerminalTarget } from "@agent-visor/protocol";
+import type {
+  NativeHelperFocusTarget,
+  NativeHelperTerminalTarget,
+  SessionSummary,
+} from "@agent-visor/protocol";
 import type { ProcessRecord } from "./environment.js";
 
 export function ownerForProcess(pid: number, processes: ProcessRecord[]): string {
@@ -125,4 +129,15 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function iso(value: Date | number): string {
   return new Date(value).toISOString();
+}
+
+export function runningAgentsSubtitle(
+  agents: NonNullable<SessionSummary["runningAgents"]>,
+): string {
+  const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
+  return [
+    ...(agents.mainReady === true ? ["Main ready"] : []),
+    count,
+    agents.description,
+  ].filter(Boolean).join(" · ");
 }

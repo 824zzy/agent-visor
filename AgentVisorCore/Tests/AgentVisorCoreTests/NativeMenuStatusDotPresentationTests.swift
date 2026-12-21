@@ -188,6 +188,14 @@ final class NativeMenuStatusDotPresentationTests: XCTestCase {
             controller.contains("let isReady = NativeMenuStatusPresentation.tone(for: pill) == .ready"),
             "Ready pulse and unopened border must stay gated on the lifecycle tone, never the green primary-dot override."
         )
+        XCTAssertTrue(
+            controller.contains("NativeMenuStatusPalette.color(for: presentation.phase, colorScheme: colorScheme)"),
+            "Hover detail card capsule tint must stay tied to canonical presentation.phase."
+        )
+        XCTAssertTrue(
+            controller.contains("NativeMenuStatusDotIndicator(presentation: presentation.dotPresentation)"),
+            "Hover detail card status capsule must render the shared two-dot indicator from presentation.dotPresentation."
+        )
     }
 
     private func pill(

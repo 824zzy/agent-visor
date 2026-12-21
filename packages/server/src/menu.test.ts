@@ -1535,4 +1535,176 @@ describe("mainAgentReady pill projection", () => {
     expect(historicalPill.backgroundAgentCount).toBeUndefined();
     expect(historicalPill.mainAgentReady).toBeUndefined();
   });
+
+  it("formats Main ready hover rows, subtitles, and accessibility copy only for working main-ready subagent sessions", () => {
+    const now = Date.parse("2026-08-22T22:00:00Z");
+    const copySnapshot: SessionSnapshot = {
+      type: "session_snapshot",
+      revision: 13,
+      sessions: [
+        {
+          id: "ag-main-ready-named",
+          title: "Waiting on subagents",
+          subtitle: "2 agents running · explorer",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "working",
+          lifecycleStatus: "working",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:30.000Z" },
+          sessionState: { conversation: "open", turn: "working" },
+          runningAgents: { count: 2, description: "explorer", mainReady: true },
+          updatedAt: "2026-08-22T21:59:30.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "claude-main-ready-single",
+          title: "Single background worker",
+          subtitle: "1 agent running",
+          source: "Claude Code",
+          owner: "Ghostty",
+          section: "working",
+          lifecycleStatus: "working",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:20.000Z" },
+          sessionState: { conversation: "open", turn: "working" },
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:59:20.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "ag-main-busy",
+          title: "Both busy",
+          subtitle: "1 agent running · coder",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "working",
+          lifecycleStatus: "working",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:10.000Z" },
+          sessionState: { conversation: "open", turn: "working" },
+          runningAgents: { count: 1, description: "coder", mainReady: false },
+          updatedAt: "2026-08-22T21:59:10.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "needs-you-question",
+          title: "Clarify API shape",
+          subtitle: "Answer required",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "needs_you",
+          lifecycleStatus: "needs_you",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:40.000Z" },
+          sessionState: { conversation: "open", turn: "needs_you" },
+          runningAgents: { count: 2, description: "explorer" },
+          updatedAt: "2026-08-22T21:59:40.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "needs-you-approval-stale-main-ready",
+          title: "Approve migration",
+          subtitle: "Approval required",
+          source: "Claude Code",
+          owner: "Ghostty",
+          section: "needs_you",
+          lifecycleStatus: "needs_you",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:35.000Z" },
+          sessionState: { conversation: "open", turn: "needs_you" },
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:59:35.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "saved-stale-agents",
+          title: "Saved thread",
+          subtitle: "Saved transcript",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "history",
+          lifecycleStatus: "saved",
+          presence: { state: "unknown", evidence: "catalog", observedAt: "2026-08-22T21:55:00.000Z" },
+          sessionState: { conversation: "unknown", turn: "ready" },
+          runningAgents: { count: 2, description: "stale", mainReady: true },
+          updatedAt: "2026-08-22T21:55:00.000Z",
+          canOpenOwner: true,
+        },
+      ],
+    };
+
+    const presentation = menuPresentation(copySnapshot, [], now);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "menu-main-ready-copy",
+      method: "present_pills",
+      params: presentation,
+    }).success).toBe(true);
+
+    const byID = new Map(presentation.pills.map((pill) => [pill.id, pill]));
+
+    expect(byID.get("ag-main-ready-named")).toMatchObject({
+      subtitle: "Main ready · 2 agents running · explorer",
+      backgroundAgentCount: 2,
+      mainAgentReady: true,
+      inspector: {
+        status: "Working",
+        detailRows: [{ label: "Agents", value: "Main ready · 2 running · explorer" }],
+      },
+      accessibilityLabel: "Waiting on subagents, Working, Main ready, 2 agents running, Antigravity",
+    });
+
+    expect(byID.get("claude-main-ready-single")).toMatchObject({
+      subtitle: "Main ready · 1 agent running",
+      backgroundAgentCount: 1,
+      mainAgentReady: true,
+      inspector: {
+        status: "Working",
+        detailRows: [{ label: "Agents", value: "Main ready · 1 running" }],
+      },
+      accessibilityLabel: "Single background worker, Working, Main ready, 1 agent running, Claude Code",
+    });
+
+    const busyPill = byID.get("ag-main-busy")!;
+    expect(busyPill).toMatchObject({
+      subtitle: "1 agent running · coder",
+      backgroundAgentCount: 1,
+      inspector: {
+        status: "Working",
+        detailRows: [{ label: "Agents", value: "1 running · coder" }],
+      },
+      accessibilityLabel: "Both busy, Working, 1 agent running, Antigravity",
+    });
+    expect(busyPill.mainAgentReady).toBeUndefined();
+    expect(busyPill.accessibilityLabel).not.toContain("Main ready");
+
+    const questionPill = byID.get("needs-you-question")!;
+    expect(questionPill).toMatchObject({
+      subtitle: "Answer required",
+      backgroundAgentCount: 2,
+      inspector: {
+        status: "Needs you",
+        detailRows: [{ label: "Agents", value: "2 running · explorer" }],
+      },
+      accessibilityLabel: "Clarify API shape, Needs you, 2 agents running, Antigravity",
+    });
+    expect(questionPill.mainAgentReady).toBeUndefined();
+    expect(questionPill.accessibilityLabel).not.toContain("Main ready");
+
+    const approvalPill = byID.get("needs-you-approval-stale-main-ready")!;
+    expect(approvalPill).toMatchObject({
+      subtitle: "Approval required",
+      backgroundAgentCount: 1,
+      inspector: {
+        status: "Needs you",
+        detailRows: [{ label: "Agents", value: "1 running" }],
+      },
+      accessibilityLabel: "Approve migration, Needs you, 1 agent running, Claude Code",
+    });
+    expect(approvalPill.mainAgentReady).toBeUndefined();
+    expect(approvalPill.accessibilityLabel).not.toContain("Main ready");
+
+    const savedPill = byID.get("saved-stale-agents")!;
+    expect(savedPill.backgroundAgentCount).toBeUndefined();
+    expect(savedPill.mainAgentReady).toBeUndefined();
+    expect(savedPill.inspector.detailRows).toEqual([]);
+    expect(savedPill.accessibilityLabel).not.toContain("Main ready");
+    expect(savedPill.accessibilityLabel).not.toContain("running");
+  });
 });

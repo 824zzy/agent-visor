@@ -11,7 +11,12 @@ import type {
   SessionControlTarget,
 } from "../sessions.js";
 import type { ProcessRecord, ProviderEnvironment } from "./environment.js";
-import { applicationTargetForProcess, isRecord, iso } from "./shared.js";
+import {
+  applicationTargetForProcess,
+  isRecord,
+  iso,
+  runningAgentsSubtitle,
+} from "./shared.js";
 import {
   decodeRawSummary,
   isSafeConversationId,
@@ -747,13 +752,6 @@ function summarizeAgentNames(names: readonly string[]): string | undefined {
     summary = candidate;
   }
   return summary || undefined;
-}
-
-function runningAgentsSubtitle(
-  agents: NonNullable<DiscoveredProviderSession["runningAgents"]>,
-): string {
-  const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
-  return agents.description ? `${count} · ${agents.description}` : count;
 }
 
 function isKilledRow(row: Record<string, unknown>): boolean {

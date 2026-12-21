@@ -2167,13 +2167,16 @@ describe("Claude background agents", () => {
         receivedAt: "2026-08-22T07:45:32.700Z" });
       expect(repository.current().sessions.filter(session => session.id === id)).toHaveLength(1);
       expect(pill()).toMatchObject({
-        phase: "working", lifecycleStatus: "working", backgroundAgentCount: 1,
-        subtitle: "1 agent running · Talos review loop on 3 PRs",
+        phase: "working", lifecycleStatus: "working", backgroundAgentCount: 1, mainAgentReady: true,
+        subtitle: "Main ready · 1 agent running · Talos review loop on 3 PRs",
       });
       expect(pill()?.completionUnseen).toBeUndefined();
       expect(pill()?.attentionTier).not.toBe("ready");
-      expect(pill()?.inspector?.detailRows).toContainEqual({ label: "Agents", value: "1 running · Talos review loop on 3 PRs" });
-      expect(pill()?.accessibilityLabel).toContain("1 agent running");
+      expect(pill()?.inspector?.detailRows).toContainEqual({
+        label: "Agents",
+        value: "Main ready · 1 running · Talos review loop on 3 PRs",
+      });
+      expect(pill()?.accessibilityLabel).toContain("Main ready, 1 agent running");
 
       finishAgent();
       await repository.refresh();
@@ -2227,6 +2230,7 @@ describe("Claude background agents", () => {
         section: "working",
         lifecycleStatus: "working",
         attentionTier: "working",
+        subtitle: "Main ready · 1 agent running · Talos review loop on 3 PRs",
         runningAgents: { count: 1, description: "Talos review loop on 3 PRs", mainReady: true },
       });
       expect(idleSession.completionUnseen).not.toBe(true);
@@ -2282,6 +2286,7 @@ describe("Claude background agents", () => {
         section: "working",
         lifecycleStatus: "working",
         attentionTier: "working",
+        subtitle: "Main ready · 1 agent running · Talos review loop on 3 PRs",
         runningAgents: { count: 1, description: "Talos review loop on 3 PRs", mainReady: true },
       });
       expect(session().completionUnseen).not.toBe(true);

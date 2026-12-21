@@ -165,4 +165,62 @@ final class NativeMenuSessionHoverStateTests: XCTestCase {
             .init(label: "Activity", value: "12s ago"),
         ])
     }
+
+    func testResolvesSharedTwoDotPresentationWhileKeepingCanonicalStatusAndCapsulePhase() throws {
+        let json = #"{"version":1,"id":"hover-two-dot","method":"present_pills","params":{"pills":[{"id":"ag-main-ready","title":"Waiting on subagents","source":"Antigravity","owner":"Antigravity","phase":"working","lifecycleStatus":"working","backgroundAgentCount":2,"mainAgentReady":true,"priority":0,"accessibilityLabel":"Waiting on subagents, Working, Main ready, 2 agents running, Antigravity","inspector":{"status":"Working","runtimeItems":["Antigravity"],"detailRows":[{"label":"Agents","value":"Main ready · 2 running · explorer"}],"activityAt":"2026-10-12T21:00:00.000Z"}},{"id":"ag-main-busy","title":"Both busy","source":"Antigravity","owner":"Antigravity","phase":"working","lifecycleStatus":"working","backgroundAgentCount":1,"mainAgentReady":false,"priority":1,"accessibilityLabel":"Both busy, Working, 1 agent running, Antigravity","inspector":{"status":"Working","runtimeItems":["Antigravity"],"detailRows":[{"label":"Agents","value":"1 running · coder"}],"activityAt":"2026-10-12T21:00:00.000Z"}},{"id":"ag-needs-you","title":"Answer needed","source":"Antigravity","owner":"Antigravity","phase":"needs_you","lifecycleStatus":"needs_you","backgroundAgentCount":1,"priority":2,"accessibilityLabel":"Answer needed, Needs you, 1 agent running, Antigravity","inspector":{"status":"Needs you","runtimeItems":["Antigravity"],"detailRows":[{"label":"Agents","value":"1 running · explorer"}],"activityAt":"2026-10-12T21:00:00.000Z"}},{"id":"ag-single","title":"Plain working","source":"Antigravity","owner":"Antigravity","phase":"working","lifecycleStatus":"working","priority":3,"accessibilityLabel":"Plain working, Working, Antigravity","inspector":{"status":"Working","runtimeItems":["Antigravity"],"detailRows":[],"activityAt":"2026-10-12T21:00:00.000Z"}},{"id":"legacy-main-ready","title":"Legacy hover","source":"Claude Code","owner":"Ghostty","phase":"working","lifecycleStatus":"working","backgroundAgentCount":2,"mainAgentReady":true,"priority":4,"accessibilityLabel":"Legacy hover, Working, Main ready, 2 agents running, Claude Code"}]}}"#
+        let request = try NativeHelperRequest.decode(Data(json.utf8))
+        guard case .presentPills(_, let pills, _, _, _, _, _, _, _, _) = request else {
+            return XCTFail("Expected a pill presentation")
+        }
+        let pillsByID = Dictionary(uniqueKeysWithValues: pills.map { ($0.id, $0) })
+        let date = try XCTUnwrap(NativeHelperTimestamp.parse("2026-10-12T21:00:12.000Z"))
+        var state = NativeMenuSessionHoverState()
+
+        state.pointerEntered("ag-main-ready", at: 10)
+        let mainReady = try XCTUnwrap(state.presentation(pills: pillsByID, at: 10.35, date: date))
+        XCTAssertEqual(mainReady.status, "Working")
+        XCTAssertEqual(mainReady.phase, .working)
+        XCTAssertEqual(
+            mainReady.dotPresentation,
+            NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: .working)
+        )
+        XCTAssertTrue(mainReady.rows.contains(.init(label: "Agents", value: "Main ready · 2 running · explorer")))
+
+        state.pointerEntered("ag-main-busy", at: 20)
+        let mainBusy = try XCTUnwrap(state.presentation(pills: pillsByID, at: 20.35, date: date))
+        XCTAssertEqual(mainBusy.status, "Working")
+        XCTAssertEqual(mainBusy.phase, .working)
+        XCTAssertEqual(
+            mainBusy.dotPresentation,
+            NativeMenuStatusDotPresentation(primaryTone: .working, satelliteTone: .working)
+        )
+        XCTAssertTrue(mainBusy.rows.contains(.init(label: "Agents", value: "1 running · coder")))
+
+        state.pointerEntered("ag-needs-you", at: 30)
+        let needsYou = try XCTUnwrap(state.presentation(pills: pillsByID, at: 30.35, date: date))
+        XCTAssertEqual(needsYou.status, "Needs you")
+        XCTAssertEqual(needsYou.phase, .needsYou)
+        XCTAssertEqual(
+            needsYou.dotPresentation,
+            NativeMenuStatusDotPresentation(primaryTone: .needsYou, satelliteTone: .working)
+        )
+
+        state.pointerEntered("ag-single", at: 40)
+        let single = try XCTUnwrap(state.presentation(pills: pillsByID, at: 40.35, date: date))
+        XCTAssertEqual(single.status, "Working")
+        XCTAssertEqual(single.phase, .working)
+        XCTAssertEqual(
+            single.dotPresentation,
+            NativeMenuStatusDotPresentation(primaryTone: .working, satelliteTone: nil)
+        )
+
+        state.pointerEntered("legacy-main-ready", at: 50)
+        let legacy = try XCTUnwrap(state.presentation(pills: pillsByID, at: 50.35, date: date))
+        XCTAssertEqual(legacy.status, "Working")
+        XCTAssertEqual(legacy.phase, .working)
+        XCTAssertEqual(
+            legacy.dotPresentation,
+            NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: .working)
+        )
+    }
 }
