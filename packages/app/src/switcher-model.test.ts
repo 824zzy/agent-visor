@@ -14,7 +14,9 @@ import {
   switcherHints,
   switcherResults,
   switcherRow,
+  switcherRowDotColors,
 } from "./switcher-model.js";
+import { palettes } from "./theme.js";
 
 const now = new Date("2026-08-22T10:00:00.000Z");
 const observedAt = "2026-08-22T10:00:00.000Z";
@@ -107,6 +109,23 @@ describe("switcher results", () => {
     ];
     expect(ids(switcherResults(rows, "daemon"))).toEqual(["title", "metadata"]);
   });
+
+  it("keeps a working session with mainReady subagents ranked in the working group", () => {
+    const rows = [
+      session("saved", { ...saved, updatedAt: "2026-08-22T09:59:00.000Z" }),
+      session("reviewed", { ...open("ready"), section: "ready", attentionTier: "acknowledged_ready",
+        updatedAt: "2026-08-22T09:58:00.000Z" }),
+      session("main-ready-working", {
+        ...open("working"),
+        updatedAt: "2026-08-22T09:57:00.000Z",
+        runningAgents: { count: 2, mainReady: true },
+      }),
+      session("unseen", { ...open("ready"), section: "ready", attentionTier: "ready", completionUnseen: true,
+        updatedAt: "2026-08-22T08:00:00.000Z" }),
+      session("needs", { ...open("needs_you"), section: "needs_you", updatedAt: "2026-08-20T00:00:00.000Z" }),
+    ];
+    expect(ids(switcherResults(rows, "", now))).toEqual(["needs", "unseen", "main-ready-working", "reviewed", "saved"]);
+  });
 });
 
 describe("switcher rows", () => {
@@ -169,6 +188,182 @@ describe("switcher rows", () => {
       meta: "Working · Antigravity · agent-visor +1 · 2m",
       accessibilityLabel: "Cross-repo refactor, Working, Antigravity, agent-visor +1, /tmp/agent-visor, Open in Antigravity",
     });
+  });
+
+  it("resolves a green primary dot, orange satellite dot, and Main ready copy when working with an idle main agent and running subagents", () => {
+    const plural = switcherRow(session("ag-main-ready", {
+      ...open("working"),
+      title: "Build",
+      source: "Antigravity",
+      owner: "Antigravity",
+      updatedAt: "2026-08-22T09:58:00.000Z",
+      runningAgents: { count: 2, description: "explorer", mainReady: true },
+    }), now);
+    expect(plural).toMatchObject({
+      statusLabel: "Working",
+      tone: "working",
+      primaryDotTone: "ready",
+      hasRunningSubagents: true,
+      meta: "Working · Main ready · 2 running · Antigravity · agent-visor · 2m",
+      accessibilityLabel: "Build, Working, Main ready, 2 agents running, Antigravity, agent-visor, /tmp/agent-visor, Open in Antigravity",
+    });
+
+    const singular = switcherRow(session("ag-main-ready-one", {
+      ...open("working"),
+      title: "Check",
+      source: "Claude Code",
+      owner: "Ghostty",
+      updatedAt: "2026-08-22T09:59:00.000Z",
+      runningAgents: { count: 1, mainReady: true },
+    }), now);
+    expect(singular).toMatchObject({
+      statusLabel: "Working",
+      tone: "working",
+      primaryDotTone: "ready",
+      hasRunningSubagents: true,
+      meta: "Working · Main ready · 1 running · Ghostty · agent-visor · 1m",
+      accessibilityLabel: "Check, Working, Main ready, 1 agent running, Claude Code, agent-visor, /tmp/agent-visor, Open in Ghostty",
+    });
+  });
+
+  it("keeps an orange primary dot with an orange satellite dot and running count when working without mainReady", () => {
+    const busy = switcherRow(session("ag-busy-subagents", {
+      ...open("working"),
+      title: "Refactor",
+      source: "Antigravity",
+      owner: "Antigravity",
+      updatedAt: "2026-08-22T09:58:00.000Z",
+      runningAgents: { count: 3 },
+    }), now);
+    expect(busy).toMatchObject({
+      statusLabel: "Working",
+      tone: "working",
+      primaryDotTone: "working",
+      hasRunningSubagents: true,
+      meta: "Working · 3 running · Antigravity · agent-visor · 2m",
+      accessibilityLabel: "Refactor, Working, 3 agents running, Antigravity, agent-visor, /tmp/agent-visor, Open in Antigravity",
+    });
+
+    const explicitFalse = switcherRow(session("claude-busy-subagents", {
+      ...open("working"),
+      title: "Index",
+      source: "Claude Code",
+      owner: "Ghostty",
+      updatedAt: "2026-08-22T09:59:00.000Z",
+      runningAgents: { count: 1, mainReady: false },
+    }), now);
+    expect(explicitFalse).toMatchObject({
+      statusLabel: "Working",
+      tone: "working",
+      primaryDotTone: "working",
+      hasRunningSubagents: true,
+      meta: "Working · 1 running · Ghostty · agent-visor · 1m",
+      accessibilityLabel: "Index, Working, 1 agent running, Claude Code, agent-visor, /tmp/agent-visor, Open in Ghostty",
+    });
+  });
+
+  it("resolves an attention primary dot with an orange satellite dot and running count when needs_you has running subagents", () => {
+    const blocked = switcherRow(session("ag-needs-you-subagents", {
+      ...open("needs_you"),
+      section: "needs_you",
+      title: "Approve migration",
+      source: "Antigravity",
+      owner: "Antigravity",
+      updatedAt: "2026-08-22T09:58:00.000Z",
+      runningAgents: { count: 2 },
+    }), now);
+    expect(blocked).toMatchObject({
+      statusLabel: "Needs you",
+      tone: "attention",
+      primaryDotTone: "attention",
+      hasRunningSubagents: true,
+      meta: "Needs you · 2 running · Antigravity · agent-visor · 2m",
+      accessibilityLabel: "Approve migration, Needs you, 2 agents running, Antigravity, agent-visor, /tmp/agent-visor, Open in Antigravity",
+    });
+
+    const staleMainReady = switcherRow(session("claude-needs-you-stale-main-ready", {
+      ...open("needs_you"),
+      section: "needs_you",
+      title: "Confirm deploy",
+      source: "Claude Code",
+      owner: "Ghostty",
+      updatedAt: "2026-08-22T09:59:00.000Z",
+      runningAgents: { count: 1, mainReady: true },
+    }), now);
+    expect(staleMainReady).toMatchObject({
+      statusLabel: "Needs you",
+      tone: "attention",
+      primaryDotTone: "attention",
+      hasRunningSubagents: true,
+      meta: "Needs you · 1 running · Ghostty · agent-visor · 1m",
+      accessibilityLabel: "Confirm deploy, Needs you, 1 agent running, Claude Code, agent-visor, /tmp/agent-visor, Open in Ghostty",
+    });
+  });
+
+  it("renders a single status dot with no agent metadata for saved, closed, unavailable, ready, inactive, and zero-subagent rows", () => {
+    const staleAgents = { count: 2, mainReady: true };
+    const cases: Array<{ label: string; input: SessionSummary; expectedTone: "ready" | "working" | "attention" | "neutral"; expectedInactive?: boolean }> = [
+      { label: "working without subagents", input: session("plain-working", open("working")), expectedTone: "working" },
+      { label: "ready without subagents", input: session("plain-ready", { ...open("ready"), section: "ready", updatedAt: "2026-08-22T09:58:00.000Z" }), expectedTone: "ready" },
+      { label: "needs_you without subagents", input: session("plain-needs", { ...open("needs_you"), section: "needs_you" }), expectedTone: "attention" },
+      { label: "ready with stale runningAgents", input: session("ready-stale", { ...open("ready"), section: "ready", updatedAt: "2026-08-22T09:58:00.000Z", runningAgents: staleAgents }), expectedTone: "ready" },
+      { label: "inactive with stale runningAgents", input: session("inactive-stale", {
+        ...open("ready"), section: "ready", attentionTier: "acknowledged_ready",
+        updatedAt: "2026-08-22T02:00:00.000Z", runningAgents: staleAgents,
+      }), expectedTone: "ready", expectedInactive: true },
+      { label: "saved with stale runningAgents", input: session("saved-stale", { ...saved, runningAgents: staleAgents }), expectedTone: "neutral" },
+      { label: "closed with stale runningAgents", input: session("closed-stale", {
+        presence: { state: "closed", evidence: "authoritative_inventory", observedAt },
+        section: "history", runningAgents: staleAgents,
+      }), expectedTone: "neutral" },
+      { label: "unavailable with stale runningAgents", input: session("unavailable-stale", {
+        ...unavailable, runningAgents: staleAgents,
+      }), expectedTone: "neutral" },
+      { label: "working with zero subagents", input: session("zero-subagents", {
+        ...open("working"), runningAgents: { count: 0, mainReady: true },
+      }), expectedTone: "working" },
+    ];
+
+    for (const testCase of cases) {
+      const row = switcherRow(testCase.input, now);
+      expect(row, testCase.label).toMatchObject({
+        tone: testCase.expectedTone,
+        primaryDotTone: testCase.expectedTone,
+        hasRunningSubagents: false,
+        inactive: testCase.expectedInactive ?? false,
+      });
+      expect(row.meta, testCase.label).not.toMatch(/Main ready|\d+ running/);
+      expect(row.accessibilityLabel, testCase.label).not.toMatch(/Main ready|agent(s)? running/);
+    }
+  });
+
+  it("maps primary and satellite dots to the light and dark theme status dot palette", () => {
+    const mainReady = switcherRow(session("dot-main-ready", {
+      ...open("working"), runningAgents: { count: 2, mainReady: true },
+    }), now);
+    const busy = switcherRow(session("dot-busy", {
+      ...open("working"), runningAgents: { count: 2 },
+    }), now);
+    const blocked = switcherRow(session("dot-blocked", {
+      ...open("needs_you"), section: "needs_you", runningAgents: { count: 1 },
+    }), now);
+    const inactiveReady = switcherRow(session("dot-inactive", {
+      ...open("ready"), section: "ready", attentionTier: "acknowledged_ready",
+      updatedAt: "2026-08-22T02:00:00.000Z",
+    }), now);
+    const savedRow = switcherRow(session("dot-saved", saved), now);
+
+    expect(switcherRowDotColors(mainReady, palettes.dark)).toEqual({ primary: "#a6e3a1", satellite: "#d97857" });
+    expect(switcherRowDotColors(busy, palettes.dark)).toEqual({ primary: "#d97857", satellite: "#d97857" });
+    expect(switcherRowDotColors(blocked, palettes.dark)).toEqual({ primary: "#f4c114", satellite: "#d97857" });
+    expect(switcherRowDotColors(inactiveReady, palettes.dark)).toEqual({ primary: "#9399b2" });
+    expect(switcherRowDotColors(savedRow, palettes.dark)).toEqual({ primary: "#7f849c" });
+
+    expect(switcherRowDotColors(mainReady, palettes.light)).toEqual({ primary: "#40a02b", satellite: "#fe640b" });
+    expect(switcherRowDotColors(busy, palettes.light)).toEqual({ primary: "#fe640b", satellite: "#fe640b" });
+    expect(switcherRowDotColors(blocked, palettes.light)).toEqual({ primary: "#df8e1d", satellite: "#fe640b" });
+    expect(switcherRowDotColors(inactiveReady, palettes.light)).toEqual({ primary: "#7c7f93" });
+    expect(switcherRowDotColors(savedRow, palettes.light)).toEqual({ primary: "#8c8fa1" });
   });
 });
 

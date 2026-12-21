@@ -11,7 +11,6 @@ import type {
   AppSettingsPatch,
   HistoryRepairSelection,
   NativeServicesState,
-  SessionLifecycleTone,
   SessionSummary,
 } from "@agent-visor/protocol";
 import { withResumeAttemptStates, type LocalResumeAttemptState } from "./session-presentation";
@@ -29,6 +28,7 @@ import {
   switcherHints,
   switcherResults,
   switcherRow,
+  switcherRowDotColors,
   type SwitcherAction,
 } from "./switcher-model";
 import { createStyles, menuContentHeight, type SwitcherStyles } from "./switcher-styles";
@@ -491,7 +491,7 @@ function SwitcherRowView({
 }) {
   const row = switcherRow(session, now);
   const logo = agentImage(session.source);
-  const statusColor = row.inactive ? palette.history : lifecycleColor(row.tone, palette);
+  const dotColors = switcherRowDotColors(row, palette);
   return (
     <Pressable
       accessibilityLabel={row.accessibilityLabel}
@@ -506,7 +506,12 @@ function SwitcherRowView({
       // stays hoverable and selectable, so mark it through the fallback prop.
       {...webProps({ accessibilityDisabled: row.dimmed || undefined })}
     >
-      <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+      <View style={styles.statusDots}>
+        <View style={[styles.statusDot, { backgroundColor: dotColors.primary }]} />
+        {dotColors.satellite ? (
+          <View style={[styles.statusSatelliteDot, { backgroundColor: dotColors.satellite }]} />
+        ) : null}
+      </View>
       <View style={[styles.logoSlot, row.dimmed && styles.dimmed]}>
         {logo ? (
           <Image accessibilityIgnoresInvertColors aria-hidden source={logo} style={styles.logo} />
@@ -567,13 +572,4 @@ export function rowId(sessionId: string): string {
 
 function agentImage(source: string): number | undefined {
   return agentImages[source.toLocaleLowerCase().split(" ")[0] ?? ""];
-}
-
-function lifecycleColor(tone: SessionLifecycleTone, palette: Palette): string {
-  return {
-    attention: palette.dotAttention,
-    ready: palette.dotReady,
-    working: palette.dotWorking,
-    neutral: palette.dotNeutral,
-  }[tone];
 }
