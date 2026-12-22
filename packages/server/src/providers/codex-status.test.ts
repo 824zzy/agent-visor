@@ -968,6 +968,33 @@ describe("Codex desktop lifecycle status", () => {
     expect((await repository.refresh()).sessions[0]?.section).toBe("ready");
   });
 
+  it("matches long Codex completions by turn_id even when root_turn_id comes first", async () => {
+    const { environment, repository } = setup();
+    environment.append("task_started", "current");
+    const phase = async () => menuPresentation(await repository.refresh(), [], environment.clock)
+      .navigatorPills.find(({ id }) => id === sessionId)?.phase;
+    const complete = (rootTurnId: string, turnId: string) => {
+      environment.clock += 1_000;
+      environment.modifiedAt = environment.clock;
+      environment.content += JSON.stringify({
+        timestamp: environment.now().toISOString(), ordinal: 5, type: "event_msg",
+        payload: { type: "task_complete", root_turn_id: rootTurnId, turn_id: turnId,
+          last_agent_message: "Long answer. ".repeat(2_000) },
+      }) + "\n";
+    };
+    try {
+      expect(await phase()).toBe("working");
+      complete("current", "other");
+      expect(await phase()).toBe("working");
+      complete("root", "current");
+      expect(await phase()).toBe("ready");
+      environment.append("task_started", "next");
+      expect(await phase()).toBe("working");
+    } finally {
+      await repository.close();
+    }
+  });
+
   it("keeps known transcript truth through a failed read and recovers on retry", async () => {
     const { environment, repository, hook } = setup();
     environment.append("task_started", "turn-1");

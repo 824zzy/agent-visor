@@ -252,8 +252,9 @@ function lifecycleRecord(line: string): unknown {
       } catch { /* Nested or unknown layouts are not progress evidence. */ }
     }
     // Codex puts identity before last_agent_message, which can be megabytes.
-    // Match only the emitted root envelope, never marker-like text in content.
-    const header = /^\{\s*"timestamp"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*(?:"ordinal"\s*:\s*\d+\s*,\s*)?"type"\s*:\s*"event_msg"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"(task_started|task_complete|turn_aborted)"\s*,\s*"turn_id"\s*:\s*("(?:[^"\\]|\\.)*")\s*[,}]/.exec(line);
+    // Skip the optional root_turn_id. Only turn_id identifies the completing turn.
+    // Anchor to the envelope so marker-like text in content cannot end a turn.
+    const header = /^\{\s*"timestamp"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*(?:"ordinal"\s*:\s*\d+\s*,\s*)?"type"\s*:\s*"event_msg"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"(task_started|task_complete|turn_aborted)"\s*,\s*(?:"root_turn_id"\s*:\s*(?:"(?:[^"\\]|\\.)*"|null)\s*,\s*)?"turn_id"\s*:\s*("(?:[^"\\]|\\.)*")\s*[,}]/.exec(line);
     return header ? {
       timestamp: JSON.parse(header[1]!), type: "event_msg",
       payload: { type: header[2], turn_id: JSON.parse(header[3]!) },
