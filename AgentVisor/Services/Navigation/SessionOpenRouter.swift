@@ -12,13 +12,9 @@ import AppKit
 /// though `AppDelegate` and `PillStripContent` also call it. It carries the two AppKit steps that
 /// cannot move into the package: raise our own window, or focus the owning app.
 enum SessionOpenRouter {
-    static func smartOpen(
-        _ session: SessionState,
-        modifierIntent: PillClickModifierIntent = .standard
-    ) {
+    static func smartOpen(_ session: SessionState) {
         let action = PillClickNavigationPolicy.action(
-            ownership: ownership(for: session),
-            modifierIntent: modifierIntent
+            ownership: ownership(for: session)
         )
         switch action {
         case .openAgentVisor:

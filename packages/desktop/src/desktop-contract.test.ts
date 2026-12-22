@@ -8,13 +8,13 @@ import {
   electronDataName,
   electronStagingDataName,
   integrationResourcesPath,
+  launchableApplicationBundleId,
   nativeActionFromDaemonMessage,
   nativeEffectFromDaemonMessage,
   ownerApplication,
   productName,
   rendererLocation,
   rendererURLAllowed,
-  safeExternalURL,
   windowCloseAction,
 } from "./desktop-contract.js";
 import { migrateElectronDataDirectory } from "./electron-data-migration.js";
@@ -61,13 +61,13 @@ describe("desktop launch contract", () => {
     expect(productName).toBe("Agent Visor");
   });
 
-  it("copies the staging profile once and preserves settings, images, and Pi state", async () => {
+  it("copies the staging profile once and preserves settings, nested state, and Pi state", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-visor-data-migration-"));
     try {
       const staging = path.join(root, electronStagingDataName);
-      await mkdir(path.join(staging, "chat-images", "delivery-1"), { recursive: true });
+      await mkdir(path.join(staging, "nested-state", "entry-1"), { recursive: true });
       await writeFile(path.join(staging, "settings.json"), "staging-settings");
-      await writeFile(path.join(staging, "chat-images", "delivery-1", "image.png"), "image");
+      await writeFile(path.join(staging, "nested-state", "entry-1", "item.bin"), "nested");
       await writeFile(path.join(staging, "pi-runtime-links.json"), "pi-links");
 
       await expect(migrateElectronDataDirectory(root)).resolves.toEqual({
@@ -77,8 +77,8 @@ describe("desktop launch contract", () => {
       const stable = path.join(root, electronDataName);
       await expect(readFile(path.join(stable, "settings.json"), "utf8"))
         .resolves.toBe("staging-settings");
-      await expect(readFile(path.join(stable, "chat-images", "delivery-1", "image.png"), "utf8"))
-        .resolves.toBe("image");
+      await expect(readFile(path.join(stable, "nested-state", "entry-1", "item.bin"), "utf8"))
+        .resolves.toBe("nested");
       await expect(readFile(path.join(stable, "pi-runtime-links.json"), "utf8"))
         .resolves.toBe("pi-links");
       await expect(readFile(path.join(staging, "settings.json"), "utf8"))
@@ -253,9 +253,9 @@ describe("desktop launch contract", () => {
     expect(rendererLocation("https://remote.example/app")).toBeUndefined();
     expect(rendererLocation("http://192.168.1.20:8081/app")).toBeUndefined();
     expect(rendererLocation("http://127.0.0.1:8081/app#unsafe")).toBeUndefined();
-    expect(rendererURLAllowed(location!, "http://127.0.0.1:8081/chat")).toBe(true);
-    expect(rendererURLAllowed(location!, "http://localhost:8081/chat")).toBe(false);
-    expect(rendererURLAllowed(location!, "https://127.0.0.1:8081/chat")).toBe(false);
+    expect(rendererURLAllowed(location!, "http://127.0.0.1:8081/sessions")).toBe(true);
+    expect(rendererURLAllowed(location!, "http://localhost:8081/sessions")).toBe(false);
+    expect(rendererURLAllowed(location!, "https://127.0.0.1:8081/sessions")).toBe(false);
   });
 
   it("loads an exported renderer file without a credential query", () => {
@@ -300,15 +300,11 @@ describe("desktop launch contract", () => {
       type: "native_action",
       action: "open_settings",
     })).toEqual({ action: "open_settings" });
+    // The retired in-app transcript action is not a desktop navigation.
     expect(nativeActionFromDaemonMessage({
       type: "native_action",
       action: "open_chat",
       sessionId: "session-1",
-    })).toEqual({ action: "open_chat", sessionId: "session-1" });
-    expect(nativeActionFromDaemonMessage({
-      type: "native_action",
-      action: "open_chat",
-      sessionId: "",
     })).toBeUndefined();
     expect(nativeActionFromDaemonMessage({
       type: "native_action",
@@ -338,7 +334,7 @@ describe("desktop launch contract", () => {
     expect(nativeEffectFromDaemonMessage({
       type: "native_effect", action: "session_focus_failed", message: "The source is unavailable.",
       chatSessionId: "finished",
-    })).toEqual({ action: "session_focus_failed", message: "The source is unavailable.", chatSessionId: "finished" });
+    })).toEqual({ action: "session_focus_failed", message: "The source is unavailable." });
     for (const message of ["", " ", "x".repeat(1_001), 42]) {
       expect(nativeEffectFromDaemonMessage({
         type: "native_effect", action: "session_focus_failed", message,
@@ -388,17 +384,74 @@ describe("desktop launch contract", () => {
   it("allows only known owner applications", () => {
     expect(ownerApplication("Ghostty")).toBe("Ghostty");
     expect(ownerApplication("Claude Code")).toBe("Claude");
+    expect(ownerApplication("Antigravity")).toBe("Antigravity");
     expect(ownerApplication("arbitrary --argument")).toBeUndefined();
+    expect(ownerApplication("toString")).toBeUndefined();
   });
 
-  it("allows only bounded host-safe external URLs", () => {
-    expect(safeExternalURL("https://example.com/docs")).toBe("https://example.com/docs");
-    expect(safeExternalURL("mailto:owner@example.com")).toBe("mailto:owner@example.com");
-    expect(safeExternalURL("javascript:alert(1)")).toBeUndefined();
-    expect(safeExternalURL("file:///tmp/private")).toBeUndefined();
-    expect(safeExternalURL("https://example.com/\nopen")).toBeUndefined();
-    expect(safeExternalURL("https://example.com/" + "x".repeat(4_096))).toBeUndefined();
-    expect(safeExternalURL({ href: "https://example.com" })).toBeUndefined();
+  it("allowlists only Antigravity for correlated application launch and rejects untrusted names or malformed correlation IDs", () => {
+    const requestId = "4c1dcd85-d86a-4f69-bc64-8a840b86d210";
+    expect(launchableApplicationBundleId("Antigravity")).toBe("com.google.antigravity");
+    for (const untrusted of [
+      "",
+      "antigravity",
+      " Antigravity ",
+      "Safari",
+      "Terminal",
+      "com.google.antigravity",
+      "Antigravity --args",
+      "-a Calculator",
+      "toString",
+      "constructor",
+    ]) {
+      expect(launchableApplicationBundleId(untrusted)).toBeUndefined();
+      expect(nativeActionFromDaemonMessage({
+        type: "native_action",
+        action: "open_application",
+        application: untrusted,
+        requestId,
+      })).toBeUndefined();
+    }
+
+    expect(nativeActionFromDaemonMessage({
+      type: "native_action",
+      action: "open_application",
+      application: "Antigravity",
+    })).toEqual({
+      action: "open_application",
+      application: "Antigravity",
+    });
+
+    expect(nativeActionFromDaemonMessage({
+      type: "native_action",
+      action: "open_application",
+      application: "Antigravity",
+      requestId,
+    })).toEqual({
+      action: "open_application",
+      application: "Antigravity",
+      requestId,
+    });
+
+    for (const invalidRequestId of ["", "not-an-id", 42]) {
+      expect(nativeActionFromDaemonMessage({
+        type: "native_action",
+        action: "open_application",
+        application: "Antigravity",
+        requestId: invalidRequestId,
+      })).toBeUndefined();
+    }
+
+    expect(nativeActionFromDaemonMessage({
+      type: "native_action",
+      action: "open_owner",
+      owner: "Antigravity",
+      sessionId: "ag-1",
+    })).toEqual({
+      action: "open_owner",
+      owner: "Antigravity",
+      sessionId: "ag-1",
+    });
   });
 
   it("reads the daemon credential from Electron's isolated preload argument", () => {

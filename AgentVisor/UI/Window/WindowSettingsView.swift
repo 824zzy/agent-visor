@@ -75,8 +75,8 @@ struct SettingsLinkRow: View {
     }
 
     private var textColor: Color {
-        if isDestructive { return ChatTheme.statusError }
-        return isHovered ? ChatTheme.primary : ChatTheme.secondary
+        if isDestructive { return AppTheme.statusError }
+        return isHovered ? AppTheme.primary : AppTheme.secondary
     }
 }
 
@@ -104,7 +104,7 @@ struct SettingsToggleRow: View {
                     .frame(width: 6, height: 6)
                 Text(isOn ? "On" : "Off")
                     .font(.system(size: 11))
-                    .foregroundColor(ChatTheme.tertiary)
+                    .foregroundColor(AppTheme.tertiary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -118,7 +118,7 @@ struct SettingsToggleRow: View {
     }
 
     private var textColor: Color {
-        isHovered ? ChatTheme.primary : ChatTheme.secondary
+        isHovered ? AppTheme.primary : AppTheme.secondary
     }
 }
 
@@ -143,17 +143,17 @@ struct SettingsAccessibilityRow: View {
                     .frame(width: 6, height: 6)
                 Text("On")
                     .font(.system(size: 11))
-                    .foregroundColor(ChatTheme.tertiary)
+                    .foregroundColor(AppTheme.tertiary)
             } else {
                 Button(action: openAccessibilitySettings) {
                     Text("Enable")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(ChatTheme.headerBg)
+                        .foregroundColor(AppTheme.headerBg)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 5)
-                                .fill(ChatTheme.primary)
+                                .fill(AppTheme.primary)
                         )
                 }
                 .buttonStyle(.plain)
@@ -169,7 +169,7 @@ struct SettingsAccessibilityRow: View {
     }
 
     private var textColor: Color {
-        isHovered ? ChatTheme.primary : ChatTheme.secondary
+        isHovered ? AppTheme.primary : AppTheme.secondary
     }
 
     private func openAccessibilitySettings() {
@@ -235,7 +235,7 @@ struct SettingsUpdateRow: View {
         case .idle:
             Text(appVersion)
                 .font(.system(size: 11))
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
         case .upToDate:
             HStack(spacing: 6) {
                 Image(systemName: "checkmark")
@@ -278,7 +278,7 @@ struct SettingsUpdateRow: View {
         case .error:
             Text("Retry")
                 .font(.system(size: 11))
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
         }
     }
 
@@ -295,12 +295,12 @@ struct SettingsUpdateRow: View {
 
     private var iconColor: Color {
         switch updateManager.state {
-        case .idle: return isHovered ? ChatTheme.primary : ChatTheme.secondary
-        case .checking: return ChatTheme.secondary
+        case .idle: return isHovered ? AppTheme.primary : AppTheme.secondary
+        case .checking: return AppTheme.secondary
         case .upToDate, .found, .readyToInstall: return TerminalColors.green
         case .downloading, .installing: return TerminalColors.blue
         case .extracting: return TerminalColors.amber
-        case .error: return ChatTheme.statusError
+        case .error: return AppTheme.statusError
         }
     }
 
@@ -319,10 +319,10 @@ struct SettingsUpdateRow: View {
 
     private var labelColor: Color {
         switch updateManager.state {
-        case .idle, .upToDate: return isHovered ? ChatTheme.primary : ChatTheme.secondary
-        case .checking, .downloading, .extracting, .installing: return ChatTheme.primary
+        case .idle, .upToDate: return isHovered ? AppTheme.primary : AppTheme.secondary
+        case .checking, .downloading, .extracting, .installing: return AppTheme.primary
         case .found, .readyToInstall: return TerminalColors.green
-        case .error: return ChatTheme.statusError
+        case .error: return AppTheme.statusError
         }
     }
 

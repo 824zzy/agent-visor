@@ -80,7 +80,7 @@ struct SpawnSessionButton: View {
                     .scaleEffect(0.7)
             }
             Text(text)
-                .chatScaledFont(size: 11, weight: .medium)
+                .contentScaledFont(size: 11, weight: .medium)
                 .foregroundColor(Catppuccin.lavender)
         }
         .padding(.horizontal, 10)

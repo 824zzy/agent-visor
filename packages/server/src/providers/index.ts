@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { ProviderAdapter } from "../sessions.js";
 import type { ProcessProvenanceReader } from "./process-provenance.js";
+import { AntigravityProvider } from "./antigravity.js";
 import { AuggieProvider } from "./auggie.js";
 import { ClaudeProvider, type ClaudePresenceReport } from "./claude.js";
 import { CodexProvider } from "./codex.js";
@@ -38,5 +39,6 @@ export function liveProviders(
     new CursorProvider(environment),
     new ZedProvider(environment),
     new AuggieProvider(environment),
+    new AntigravityProvider(environment),
   ];
 }

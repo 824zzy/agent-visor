@@ -89,6 +89,71 @@ it("publishes verified Claude metadata changes without waiting for discovery or 
   }
 });
 
+it("keeps a conversation Working through idle metadata while its subagent still runs", async () => {
+  const f = await fixture();
+  const subagents = path.join(f.transcript.replace(/\.jsonl$/, ""), "subagents");
+  const meta = path.join(subagents, "agent-ab2af3f54151b0690.meta.json");
+  const agent = async (finished: boolean) => writeFile(meta, JSON.stringify({ agentType: "fork",
+    description: "Talos review loop on 3 PRs", ...(finished ? { finished: true } : {}) }));
+  const repository = new SessionRepository([new ClaudeProvider(f.environment)]);
+  const pill = () => menuPresentation(repository.current(), []).pills[0];
+  try {
+    await mkdir(subagents, { recursive: true });
+    await f.status("busy");
+    await agent(false);
+    await repository.refresh();
+    expect(pill()).toMatchObject({ phase: "working", backgroundAgentCount: 1 });
+    await appendFile(f.transcript, JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(),
+      message: { stop_reason: "end_turn" } }) + "\n");
+    repository.applyHook({ provider: "claude_code", sessionId: id, cwd: f.cwd,
+      event: "Stop", status: "idle", receivedAt: new Date().toISOString() });
+    await f.status("idle");
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(pill()).toMatchObject({ phase: "working", backgroundAgentCount: 1 });
+    expect(pill()?.completionUnseen).toBeUndefined();
+    await agent(true);
+    await f.status("idle");
+    await expect.poll(() => pill()?.phase, { interval: 5, timeout: 500 }).toBe("ready");
+    expect(pill()?.backgroundAgentCount).toBeUndefined();
+  } finally { await repository.close(); await rm(f.root, { recursive: true, force: true }); }
+});
+
+it("publishes mainReady transitions via live metadata watcher while subagents run and clears when subagents finish", async () => {
+  const f = await fixture();
+  const subagents = path.join(f.transcript.replace(/\.jsonl$/, ""), "subagents");
+  const meta = path.join(subagents, "agent-ab2af3f54151b0690.meta.json");
+  const agent = async (finished: boolean) => writeFile(meta, JSON.stringify({ agentType: "fork",
+    description: "Talos review loop on 3 PRs", ...(finished ? { finished: true } : {}) }));
+  const repository = new SessionRepository([new ClaudeProvider(f.environment)]);
+  const pill = () => menuPresentation(repository.current(), []).pills[0];
+  try {
+    await mkdir(subagents, { recursive: true });
+    await f.status("busy");
+    await agent(false);
+    await repository.refresh();
+    expect(pill()).toMatchObject({ phase: "working", backgroundAgentCount: 1 });
+    expect(pill()?.mainAgentReady).toBeUndefined();
+
+    // Main flips to idle in metadata while subagent runs -> watcher sets mainAgentReady immediately without Ready.
+    await f.status("idle");
+    await expect.poll(() => pill()?.mainAgentReady, { interval: 5, timeout: 500 }).toBe(true);
+    expect(pill()).toMatchObject({ phase: "working", backgroundAgentCount: 1, mainAgentReady: true });
+    expect(pill()?.completionUnseen).toBeUndefined();
+
+    // Main resumes busy in metadata -> watcher clears mainAgentReady immediately.
+    await f.status("busy");
+    await expect.poll(() => pill()?.mainAgentReady, { interval: 5, timeout: 500 }).toBeUndefined();
+    expect(pill()).toMatchObject({ phase: "working", backgroundAgentCount: 1 });
+
+    // Subagent finishes and main becomes idle -> settles cleanly to Ready with no agent flags.
+    await agent(true);
+    await f.status("idle");
+    await expect.poll(() => pill()?.phase, { interval: 5, timeout: 500 }).toBe("ready");
+    expect(pill()?.backgroundAgentCount).toBeUndefined();
+    expect(pill()?.mainAgentReady).toBeUndefined();
+  } finally { await repository.close(); await rm(f.root, { recursive: true, force: true }); }
+});
+
 it("observes an exact background worker and job completion without trusting late Stop receipts", async () => {
   const f = await fixture(false, true);
   const repository = new SessionRepository([new ClaudeProvider(f.environment)]);
@@ -183,7 +248,7 @@ it("accepts a current background completion when its idle metadata is written ju
 it("keeps a successfully opened observed Claude completion acknowledged through reconciliation", async () => {
   const f = await fixture();
   const repository = new SessionRepository([new ClaudeProvider(f.environment)]);
-  repository.setControls({ focus: async () => {}, send: async () => {} });
+  repository.setControls({ focus: async () => {} });
   try {
     await repository.refresh(); await f.status("busy");
     await expect.poll(() => repository.current().sessions[0]?.section, { interval: 5, timeout: 300 }).toBe("working");

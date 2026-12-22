@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { chatUsageGlanceFromNative, codexUsageGlance, readCodexUsage } from "./usage.js";
+import { codexUsageGlance, readCodexUsage } from "./usage.js";
 
 const roots: string[] = [];
 const originalBinary = process.env.CODEX_BINARY;
@@ -157,26 +157,6 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
         primary: { usedPercent: 18, windowDurationMins: 60 },
         secondary: { usedPercent: 39, windowDurationMins: 1_440 },
       },
-    })).toBeUndefined();
-  });
-
-  it("projects only complete Codex usage into Chat metadata", () => {
-    const native = codexUsageGlance({
-      rateLimits: {
-        primary: { usedPercent: 18, windowDurationMins: 300 },
-        secondary: { usedPercent: 39, windowDurationMins: 10_080 },
-      },
-    }, new Date("2026-08-24T12:00:00.000Z"));
-    expect(chatUsageGlanceFromNative(native)).toEqual({
-      provider: "codex",
-      percentUsed: 39,
-      label: "5h 82% | 7d 61%",
-      detail: "Codex usage, 5 hour 82 percent remaining, weekly 61 percent remaining",
-      observedAt: "2026-08-24T12:00:00.000Z",
-    });
-    expect(chatUsageGlanceFromNative({
-      id: "codex", label: "unknown", detail: "unknown", tone: "normal", priority: 1,
-      accessibilityLabel: "unknown",
     })).toBeUndefined();
   });
 });

@@ -69,7 +69,7 @@ final class TerminalFocusWiringAuditTests: XCTestCase {
         XCTAssertTrue(adapter.contains("TerminalFocusVerificationPolicy.isSuccessful"))
     }
 
-    func testZedUsesDedicatedReadOnlyAdapter() throws {
+    func testZedUsesDedicatedFocusOnlyAdapter() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
         let terminalRoot = root
             .appendingPathComponent("AgentVisor")
@@ -90,35 +90,10 @@ final class TerminalFocusWiringAuditTests: XCTestCase {
         let zedBranch = String(registry[zedCase..<ghosttyCase])
         XCTAssertTrue(zedBranch.contains("return ZedAdapter("))
 
-        guard let sendStart = adapter.range(
-            of: "func sendText(_ text: String, toSession session: SessionState) -> Bool"
-        )?.lowerBound,
-              let focusStart = adapter.range(
-                of: "func focusSession(_ session: SessionState) -> Bool",
-                range: sendStart..<adapter.endIndex
-              )?.lowerBound else {
-            return XCTFail("Could not isolate ZedAdapter input behavior.")
-        }
-        let sendText = String(adapter[sendStart..<focusStart])
-        XCTAssertTrue(sendText.contains("return false"))
         XCTAssertFalse(
-            sendText.contains("return true"),
-            "Zed input must never report a successful delivery."
+            adapter.contains("func sendText("),
+            "Agent Visor has no text input surface, so no adapter may inject text."
         )
-        for injectionSeam in [
-            "ZedKeystrokeSender",
-            "ProcessExecutor",
-            "NSAppleScript",
-            "CGEvent",
-            "AXUIElement",
-            "osascript",
-            "sendInput"
-        ] {
-            XCTAssertFalse(
-                sendText.contains(injectionSeam),
-                "ZedAdapter.sendText must not use the \(injectionSeam) injection seam."
-            )
-        }
     }
 
     func testFailedExactTerminalFocusDoesNotFallThroughToAnotherHost() throws {

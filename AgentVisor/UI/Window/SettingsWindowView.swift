@@ -7,12 +7,12 @@
 //
 //  Layout: NavigationSplitView with a category sidebar on the left,
 //  scrollable section content on the right. Top-left "← Back to app"
-//  flips MainWindowViewModel.mode back to .chat.
+//  returns to the Sessions browser.
 //
 //  All persistence still flows through `AppSettings` and the existing
 //  selectors (AppearanceSelector, ScreenSelector, SoundSelector,
-//  HotkeySelector, FullScreenPolicySelector) plus the new
-//  ChatVisibilitySelector + PillsEnabledSelector. SettingsWindowView
+//  HotkeySelector, FullScreenPolicySelector) plus
+//  PillsEnabledSelector. SettingsWindowView
 //  is purely UI — it doesn't own any state of its own beyond the
 //  selected category.
 //
@@ -27,7 +27,6 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case general
     case appearance
     case pills
-    case chat
     case notifications
     case hooks
 
@@ -38,7 +37,6 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .general: return "General"
         case .appearance: return "Appearance"
         case .pills: return "Pills"
-        case .chat: return "Chat"
         case .notifications: return "Notifications"
         case .hooks: return "Agents"
         }
@@ -49,7 +47,6 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .general: return "gearshape"
         case .appearance: return "paintbrush"
         case .pills: return "circle.grid.3x3.fill"
-        case .chat: return "bubble.left.and.bubble.right"
         case .notifications: return "bell"
         case .hooks: return "person.2"
         }
@@ -60,7 +57,7 @@ struct SettingsWindowView: View {
     @ObservedObject var windowViewModel: MainWindowViewModel
     /// Force the entire settings surface to invalidate when the user
     /// flips Light/Dark from inside the Appearance section. Without
-    /// this dependency, the canvas (`ChatTheme.headerBg`), sidebar
+    /// this dependency, the canvas (`AppTheme.headerBg`), sidebar
     /// (`Catppuccin.base`), and divider colors stay frozen at whatever
     /// flavor was active when settings first mounted — only the row
     /// directly observing AppearanceSelector inside AppearanceSection
@@ -69,7 +66,7 @@ struct SettingsWindowView: View {
 
     var body: some View {
         // Paint the entire settings surface with the same Catppuccin
-        // canvas the chat detail pane uses (`ChatTheme.headerBg` ==
+        // canvas the chat detail pane uses (`AppTheme.headerBg` ==
         // `Catppuccin.mantle`). The sidebar is bumped down to
         // `Catppuccin.base` so it reads as one tonal step deeper than
         // the content pane — same relationship as the chat sidebar
@@ -77,7 +74,7 @@ struct SettingsWindowView: View {
         // system across mode switches; a system-themed panel here
         // would feel transplanted.
         ZStack {
-            ChatTheme.headerBg.ignoresSafeArea()
+            AppTheme.headerBg.ignoresSafeArea()
             HStack(spacing: 0) {
                 sidebar
                     .frame(width: 220)
@@ -138,7 +135,6 @@ struct SettingsWindowView: View {
         case .general: GeneralSection(windowViewModel: windowViewModel)
         case .appearance: AppearanceSection()
         case .pills: PillsSection()
-        case .chat: ChatSection()
         case .notifications: NotificationsSection()
         case .hooks: HooksSection()
         }
@@ -177,7 +173,7 @@ private struct BackToAppButton: View {
     }
 
     private var textColor: Color {
-        isHovered ? ChatTheme.primary : ChatTheme.secondary
+        isHovered ? AppTheme.primary : AppTheme.secondary
     }
 }
 
@@ -197,7 +193,7 @@ private struct CategoryRow: View {
                     .frame(width: 16)
                 Text(category.title)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(isSelected ? ChatTheme.primary : ChatTheme.secondary)
+                    .foregroundColor(isSelected ? AppTheme.primary : AppTheme.secondary)
                 Spacer()
             }
             .padding(.horizontal, 10)
@@ -213,7 +209,7 @@ private struct CategoryRow: View {
 
     private var iconColor: Color {
         if isSelected { return Catppuccin.lavender }
-        return isHovered ? ChatTheme.primary : ChatTheme.tertiary
+        return isHovered ? AppTheme.primary : AppTheme.tertiary
     }
 
     private var rowBackground: Color {
@@ -242,11 +238,11 @@ struct SettingsSectionTitle: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 22, weight: .semibold))
-                .foregroundColor(ChatTheme.primary)
+                .foregroundColor(AppTheme.primary)
             if let subtitle = subtitle {
                 Text(subtitle)
                     .font(.system(size: 13))
-                    .foregroundColor(ChatTheme.secondary)
+                    .foregroundColor(AppTheme.secondary)
             }
         }
         .padding(.bottom, 12)
@@ -266,11 +262,11 @@ struct SettingsSubheading: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(ChatTheme.primary)
+                .foregroundColor(AppTheme.primary)
             if let subtitle = subtitle {
                 Text(subtitle)
                     .font(.system(size: 12))
-                    .foregroundColor(ChatTheme.secondary)
+                    .foregroundColor(AppTheme.secondary)
             }
         }
         .padding(.top, 18)
@@ -301,11 +297,11 @@ struct SettingsCard<Trailing: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(ChatTheme.primary)
+                    .foregroundColor(AppTheme.primary)
                 if let description = description {
                     Text(description)
                         .font(.system(size: 12))
-                        .foregroundColor(ChatTheme.secondary)
+                        .foregroundColor(AppTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -316,11 +312,11 @@ struct SettingsCard<Trailing: View>: View {
         .padding(.vertical, 12)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(ChatTheme.cardBg)
+                .fill(AppTheme.cardBg)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(ChatTheme.cardBorder, lineWidth: 0.5)
+                .strokeBorder(AppTheme.cardBorder, lineWidth: 0.5)
         )
     }
 }
@@ -350,13 +346,13 @@ struct SettingsGroup<Content: View>: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(Self.cardFill))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(ChatTheme.cardBorder, lineWidth: 1)
+                .strokeBorder(AppTheme.cardBorder, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     /// Card fill that ELEVATES above the page (`headerBg` = mantle) in both
-    /// modes. `ChatTheme.cardBg` (= `surface0`) only works in Mocha; in
+    /// modes. `AppTheme.cardBg` (= `surface0`) only works in Mocha; in
     /// Latte the surfaces get *darker* than the page, so a surface0 card
     /// reads as a dark gray block sitting in a light window. Use the
     /// near-white `base` in light, the raised `surface0` in dark.
@@ -376,7 +372,7 @@ private struct SettingsGroupLayout: _VariadicView_MultiViewRoot {
                 child
                 if child.id != last {
                     Rectangle()
-                        .fill(ChatTheme.cardBorder)
+                        .fill(AppTheme.cardBorder)
                         .frame(height: 0.5)
                         .padding(.leading, dividerInset)
                 }
@@ -418,17 +414,17 @@ struct SettingsRow<Trailing: View>: View {
             } else if let icon {
                 Image(systemName: icon)
                     .font(.system(size: 12))
-                    .foregroundColor(ChatTheme.secondary)
+                    .foregroundColor(AppTheme.secondary)
                     .frame(width: 16)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(ChatTheme.primary)
+                    .foregroundColor(AppTheme.primary)
                 if let description {
                     Text(description)
                         .font(.system(size: 12))
-                        .foregroundColor(ChatTheme.secondary)
+                        .foregroundColor(AppTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -448,7 +444,6 @@ private struct GeneralSection: View {
     @ObservedObject private var permissionHealth = PermissionHealthMonitor.shared
     @ObservedObject private var hotkeySelector = HotkeySelector.shared
     @ObservedObject private var updateManager = UpdateManager.shared
-    @ObservedObject private var editorPreference = EditorPreferenceSelector.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -520,7 +515,7 @@ private struct GeneralSection: View {
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(ChatTheme.link)
+                            .foregroundColor(AppTheme.link)
                         }
                     case .needsRepair:
                         Button(permissionHealth.presentation.actionTitle ?? "Open System Settings…") {
@@ -534,11 +529,6 @@ private struct GeneralSection: View {
             SettingsSubheading("Hotkey", subtitle: "Show or hide the Agent Visor main window")
             SettingsGroup(dividerInset: 38) {
                 HotkeyPickerRow(hotkeySelector: hotkeySelector)
-            }
-
-            SettingsSubheading("File links", subtitle: "Which app opens when you click a filename in chat")
-            SettingsGroup(dividerInset: 38) {
-                EditorPreferencePickerRow(selector: editorPreference)
             }
 
             SettingsSubheading("Updates")
@@ -595,7 +585,7 @@ private struct AppearanceSection: View {
                 SettingsRow(
                     icon: "textformat.size",
                     title: "Content size",
-                    description: "Sessions and Chat"
+                    description: "Sessions"
                 ) {
                     HStack(spacing: 8) {
                         Text(String(format: "%.0f%%", contentFontScale * 100))
@@ -746,149 +736,6 @@ private struct PillsSection: View {
             return "Showing the last known Claude spend; the OAuth token is refreshed by Pi."
         case .unavailable:
             return "Hidden because no signed-in Claude account exposed usage; it will appear automatically when available."
-        }
-    }
-}
-
-private struct ChatSection: View {
-    @ObservedObject private var visibility = ChatVisibilitySelector.shared
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionTitle(
-                "Chat",
-                subtitle: "What appears in the conversation timeline. Hide noisy categories to focus on prose and key actions."
-            )
-
-            HStack {
-                Spacer()
-                Button("Reset to defaults") {
-                    ChatVisibilitySelector.shared.resetToDefaults()
-                }
-                .controlSize(.small)
-            }
-            .padding(.bottom, 4)
-
-            SettingsSubheading("Layout")
-            SettingsGroup {
-                visibilityToggle(
-                    "Group Claude Code turns",
-                    description: "Collapse each completed turn's tool calls behind a \"Worked for X\" header and show only the final answer (Codex-style). Off shows the full flat transcript.",
-                    keyPath: \.collapseClaudeTurns
-                )
-                visibilityToggle(
-                    "Group Codex turns",
-                    description: "Collapse each Codex turn's commentary and commands behind a \"Worked\" header and show only the final answer. Off shows the full flat transcript.",
-                    keyPath: \.collapseCodexTurns
-                )
-                visibilityToggle(
-                    "Group Pi turns",
-                    description: "Collapse each Pi turn's reasoning and actions behind a \"Worked\" header and keep the final answer prominent. Off shows the raw activity stream.",
-                    keyPath: \.collapsePiTurns
-                )
-            }
-
-            SettingsSubheading("Messages")
-            SettingsGroup {
-                visibilityToggle(
-                    "User messages",
-                    description: "Your prompts.",
-                    keyPath: \.showUserMessage
-                )
-                visibilityToggle(
-                    "Assistant messages",
-                    description: "Claude's prose responses.",
-                    keyPath: \.showAssistantMessage
-                )
-                visibilityToggle(
-                    "Thinking",
-                    description: "Extended thinking blocks (when the model produces visible reasoning).",
-                    keyPath: \.showThinking
-                )
-            }
-
-            SettingsSubheading("Tools — Files")
-            SettingsGroup {
-                visibilityToggle("Read", keyPath: \.showRead)
-                visibilityToggle("Edit", keyPath: \.showEdit)
-                visibilityToggle("Write", keyPath: \.showWrite)
-                visibilityToggle("Grep", keyPath: \.showGrep)
-                visibilityToggle("Glob", keyPath: \.showGlob)
-            }
-
-            SettingsSubheading("Tools — Shell")
-            SettingsGroup {
-                visibilityToggle("Bash", keyPath: \.showBash)
-                visibilityToggle("BashOutput", keyPath: \.showBashOutput)
-                visibilityToggle("KillShell", keyPath: \.showKillShell)
-            }
-
-            SettingsSubheading("Tools — Web & Other")
-            SettingsGroup {
-                visibilityToggle("WebFetch", keyPath: \.showWebFetch)
-                visibilityToggle("WebSearch", keyPath: \.showWebSearch)
-                visibilityToggle("Task (subagents)", keyPath: \.showTask)
-                visibilityToggle("TodoWrite", keyPath: \.showTodoWrite)
-                visibilityToggle("AskUserQuestion", keyPath: \.showAskUserQuestion)
-                visibilityToggle("Plan mode", keyPath: \.showPlanMode)
-                visibilityToggle(
-                    "MCP tools",
-                    description: "Tools provided by MCP servers (Atlassian, Grafana, GitHub, etc.).",
-                    keyPath: \.showMCP
-                )
-                visibilityToggle(
-                    "Other tools",
-                    description: "Custom or unrecognized tool calls.",
-                    keyPath: \.showOtherTools
-                )
-            }
-
-            SettingsSubheading("Session metadata")
-            SettingsGroup {
-                visibilityToggle(
-                    "Turn duration",
-                    description: "How long Claude took for each turn.",
-                    keyPath: \.showTurnDuration
-                )
-                visibilityToggle(
-                    "Recap rows",
-                    description: "JSONL recap entries that summarize prior context.",
-                    keyPath: \.showRecap
-                )
-                visibilityToggle(
-                    "Compact boundaries",
-                    description: "Markers showing where /compact compressed earlier history.",
-                    keyPath: \.showCompactBoundary
-                )
-                visibilityToggle(
-                    "Local command output",
-                    description: "Output of slash commands run inside the TUI.",
-                    keyPath: \.showLocalCommandOutput
-                )
-                visibilityToggle(
-                    "Interrupted",
-                    description: "[Request interrupted] markers.",
-                    keyPath: \.showInterrupted
-                )
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func visibilityToggle(
-        _ title: String,
-        description: String? = nil,
-        keyPath: WritableKeyPath<ChatVisibilityRules, Bool>
-    ) -> some View {
-        SettingsRow(title: title, description: description) {
-            Toggle("", isOn: Binding(
-                get: { visibility.rules[keyPath: keyPath] },
-                set: { newValue in
-                    visibility.update { $0[keyPath: keyPath] = newValue }
-                }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
         }
     }
 }
@@ -1067,8 +914,8 @@ private struct AgentConnectionRow: View {
                 : "Not installed. Approval prompts will only be answerable in the terminal."
         case .codex:
             return isInstalled
-                ? "Hooks installed in ~/.codex/hooks.json. Codex chat history mirrored here."
-                : "Not installed. Toggle on to mirror Codex chat history in \(AppBranding.appName)."
+                ? "Hooks installed in ~/.codex/hooks.json. Codex sessions mirrored here."
+                : "Not installed. Toggle on to mirror Codex sessions in \(AppBranding.appName)."
         case .cursor:
             return "Read-only — Cursor exposes no hook seam. \(AppBranding.appName) mirrors transcripts from ~/.cursor/projects automatically when you run cursor-agent."
         case .auggie:
@@ -1112,8 +959,8 @@ private struct AgentConnectionRow: View {
                 .toggleStyle(.switch)
             } else {
                 Text("Auto")
-                    .chatScaledFont(size: 11, design: .monospaced)
-                    .foregroundColor(ChatTheme.tertiary)
+                    .contentScaledFont(size: 11, design: .monospaced)
+                    .foregroundColor(AppTheme.tertiary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(

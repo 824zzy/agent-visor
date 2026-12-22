@@ -226,7 +226,7 @@ describe("Codex production-shaped retained resume", () => {
       });
       initial.setControls(new NativeSessionControls(helper));
       await initial.refresh();
-      expect(initial.chatRecord(threadID)).toMatchObject({
+      expect(initial.transcriptRecord(threadID)).toMatchObject({
         historyIdentity: {
           verified: true,
           current: true,

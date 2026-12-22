@@ -45,12 +45,12 @@ struct FullScreenPolicyPickerRow: View {
 
                     Text(selector.policy.displayLabel)
                         .font(.system(size: 11))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                         .lineLimit(1)
 
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 10))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -80,7 +80,7 @@ struct FullScreenPolicyPickerRow: View {
     }
 
     private var textColor: Color {
-        isHovered ? ChatTheme.primary : ChatTheme.secondary
+        isHovered ? AppTheme.primary : AppTheme.secondary
     }
 }
 
@@ -101,11 +101,11 @@ private struct FullScreenPolicyOptionRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(policy.displayLabel)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(isHovered ? ChatTheme.primary : ChatTheme.secondary)
+                        .foregroundColor(isHovered ? AppTheme.primary : AppTheme.secondary)
 
                     Text(policy.displayDetail)
                         .font(.system(size: 10))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 

@@ -16,7 +16,6 @@ const sessions: SessionSummary[] = [
     owner: "Codex",
     section: "needs_you",
     updatedAt: "2026-08-22T09:12:00.000Z",
-    canEnterChat: true,
   },
   {
     ...base,
@@ -27,7 +26,6 @@ const sessions: SessionSummary[] = [
     owner: "Ghostty",
     section: "ready",
     updatedAt: "2026-08-22T09:08:00.000Z",
-    canEnterChat: true,
   },
   {
     ...base,
@@ -38,7 +36,6 @@ const sessions: SessionSummary[] = [
     owner: "Codex",
     section: "working",
     updatedAt: "2026-08-22T09:10:00.000Z",
-    canEnterChat: true,
   },
   {
     ...base,
@@ -49,7 +46,6 @@ const sessions: SessionSummary[] = [
     owner: "Ghostty",
     section: "working",
     updatedAt: "2026-08-22T09:06:00.000Z",
-    canEnterChat: true,
   },
   {
     ...base,
@@ -60,7 +56,6 @@ const sessions: SessionSummary[] = [
     owner: "Codex",
     section: "history",
     updatedAt: "2026-08-21T20:00:00.000Z",
-    canEnterChat: false,
   },
 ];
 

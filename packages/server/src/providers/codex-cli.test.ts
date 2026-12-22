@@ -81,7 +81,7 @@ it("uses exact CLI hook identities for two terminals in one cwd without stealing
   }
   expect(helper.terminalFocusRequests.map(target => target.pid)).toEqual([43, 42]);
   expect(helper.codexThreadRequests).toEqual([]);
-  expect(repository.chatRecord(desktop)?.controlTarget).toEqual({ kind: "url", url: `codex://threads/${desktop}` });
+  expect(repository.transcriptRecord(desktop)?.controlTarget).toEqual({ kind: "url", url: `codex://threads/${desktop}` });
   expect(effects).toEqual([]);
 });
 
@@ -98,14 +98,14 @@ it("projects exact live CLI ownership as open while catalog-only Desktop rows st
     owner: "Ghostty",
     presence: { state: "open", evidence: "frontend" },
   });
-  expect(repository.chatRecord(first)).toMatchObject({
+  expect(repository.transcriptRecord(first)).toMatchObject({
     presence: { state: "open", evidence: "frontend" },
     controlTarget: { kind: "terminal", target: { pid: 42, cwd } },
   });
   expect(snapshot.sessions.find(session => session.id === desktop)).toMatchObject({
     presence: { state: "unknown", evidence: "catalog" },
   });
-  expect(repository.chatRecord(desktop)).toMatchObject({
+  expect(repository.transcriptRecord(desktop)).toMatchObject({
     presence: { state: "unknown", evidence: "catalog" },
     controlTarget: { kind: "url", url: `codex://threads/${desktop}` },
   });
@@ -123,7 +123,7 @@ it("uses the exact modern TUI binding as CLI ownership beside a background app-s
     owner: "Ghostty",
     presence: { state: "open", evidence: "frontend" },
   });
-  expect(repository.chatRecord(first)?.controlTarget).toMatchObject({
+  expect(repository.transcriptRecord(first)?.controlTarget).toMatchObject({
     kind: "terminal", target: { pid: 42, cwd },
   });
   expect(snapshot.sessions.find(session => session.id === desktop)).toMatchObject({
@@ -158,7 +158,7 @@ it("keeps an exact live CLI identity unavailable when its catalog row is omitted
     id: first,
     presence: expect.objectContaining({ state: "unknown", evidence: "unavailable" }),
   }));
-  expect(repository.chatRecord(first)).toMatchObject({
+  expect(repository.transcriptRecord(first)).toMatchObject({
     controlTarget: { kind: "terminal", target: { pid: 42, cwd } },
   });
   expect(snapshot.sessions).toContainEqual(expect.objectContaining({
@@ -180,7 +180,7 @@ it.each(["stale-pid", "wrong-tty", "wrong-home", "ambiguous"])("does not guess a
   const repository = new SessionRepository([provider], { now: () => now });
   const helper = new FakeNativeHelper(); repository.setControls(new NativeSessionControls(helper));
   await repository.refresh();
-  expect(repository.chatRecord(first)?.controlTarget).toBeUndefined();
+  expect(repository.transcriptRecord(first)?.controlTarget).toBeUndefined();
   expect(await repository.focusSession(first)).toContain("Codex CLI terminal");
   expect(helper.terminalFocusRequests).toEqual([]);
 });
@@ -215,7 +215,7 @@ it("closes observed CLI history when the process exits while its catalog row rem
     environment.running = environment.running.filter((process) => process.pid !== 42);
     const snapshot = await repository.refresh();
 
-    expect(repository.chatRecord(first)).toMatchObject({
+    expect(repository.transcriptRecord(first)).toMatchObject({
       owner: "Codex CLI",
       canOpenOwner: false,
       historyIdentity: { verified: true, current: false },
@@ -260,19 +260,16 @@ it("reconstructs durable CLI provenance without restoring a Desktop route", asyn
       owner: "Codex CLI",
       canOpenOwner: false,
       sessionClass: "terminal",
-      canEnterChat: true,
     });
-    expect(repository.chatRecord(first)).toMatchObject({
+    expect(repository.transcriptRecord(first)).toMatchObject({
       owner: "Codex CLI",
       canOpenOwner: false,
       historyIdentity: { verified: true, current: false },
     });
-    expect(repository.chatRecord(first)?.controlTarget).toBeUndefined();
+    expect(repository.transcriptRecord(first)?.controlTarget).toBeUndefined();
     expect(menuPresentation(snapshot, [], now.valueOf()).pills).not.toContainEqual(expect.objectContaining({ id: first }));
     expect(nativeActionFor({ version: 1, type: "event", event: "activate_pill", sessionId: first }, snapshot))
       .toBeUndefined();
-    expect(nativeActionFor({ version: 1, type: "event", event: "activate_pill", sessionId: first, intent: "chat" }, snapshot))
-      .toEqual({ type: "native_action", action: "open_chat", sessionId: first });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -313,9 +310,9 @@ it("recovers a resumed CLI from its observer record after restart without routin
     const repository = new SessionRepository([new CodexProvider(environment)], { now: () => now });
     const helper = new FakeNativeHelper(); repository.setControls(new NativeSessionControls(helper));
     for (let refresh = 0; refresh < 2; refresh++) await repository.refresh();
-    expect(repository.chatRecord(first)?.controlTarget).toMatchObject({ kind: "terminal", target: { pid: 42, cwd } });
-    expect(repository.chatRecord(first)?.sessionClass).toBe("terminal");
-    expect(repository.chatRecord(first)?.historyIdentity).toMatchObject({
+    expect(repository.transcriptRecord(first)?.controlTarget).toMatchObject({ kind: "terminal", target: { pid: 42, cwd } });
+    expect(repository.transcriptRecord(first)?.sessionClass).toBe("terminal");
+    expect(repository.transcriptRecord(first)?.historyIdentity).toMatchObject({
       verified: true,
       canonicalId: `codex:native:${first}`,
       configHome: "/fixture/.codex",
@@ -323,7 +320,7 @@ it("recovers a resumed CLI from its observer record after restart without routin
     await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: first }, repository, () => {});
     expect(helper.terminalFocusRequests.map(target => target.pid)).toEqual([42]);
     expect(helper.codexThreadRequests).toEqual([]);
-    expect(repository.chatRecord(desktop)?.controlTarget).toEqual({ kind: "url", url: `codex://threads/${desktop}` });
+    expect(repository.transcriptRecord(desktop)?.controlTarget).toEqual({ kind: "url", url: `codex://threads/${desktop}` });
   }
 });
 
@@ -342,18 +339,18 @@ it.each(["host-lost", "pid-reused", "ended", "observer-lost", "wrong-transcript"
   const repository = new SessionRepository([new CodexProvider(environment)], { now: () => now });
   const helper = new FakeNativeHelper(); repository.setControls(new NativeSessionControls(helper));
   await repository.refresh();
-  expect(repository.chatRecord(first)?.controlTarget?.kind).toBe("terminal");
+  expect(repository.transcriptRecord(first)?.controlTarget?.kind).toBe("terminal");
   if (change === "host-lost") environment.running = environment.running.filter(process => process.pid !== 42);
   if (change === "pid-reused") environment.processStartedAt = async () => new Date(now.valueOf() + 1000);
   if (change === "ended") observation.ended = true;
   if (change === "observer-lost") environment.read = async () => undefined;
   if (change === "wrong-transcript") observation.sessionFile = `/fixture/.codex/sessions/${second}.jsonl`;
   await repository.refresh();
-  expect(repository.chatRecord(first)?.controlTarget).toBeUndefined();
+  expect(repository.transcriptRecord(first)?.controlTarget).toBeUndefined();
   expect(await repository.focusSession(first)).toContain("Codex CLI terminal");
   expect(helper.codexThreadRequests).toEqual([]);
   expect(helper.terminalFocusRequests).toEqual([]);
-  expect(repository.chatRecord(desktop)?.controlTarget?.kind).toBe("url");
+  expect(repository.transcriptRecord(desktop)?.controlTarget?.kind).toBe("url");
 });
 
 
@@ -387,7 +384,7 @@ it("does not authorize a CLI route from generic JSON after the secure observer r
   environment.codexCliObservation = async () => undefined;
   const repository = new SessionRepository([new CodexProvider(environment)], { now: () => now });
   await repository.refresh();
-  expect(repository.chatRecord(first)?.controlTarget).toBeUndefined();
+  expect(repository.transcriptRecord(first)?.controlTarget).toBeUndefined();
 });
 
 class ExplicitlyUnsupportedModernEnvironment extends Environment {
@@ -406,7 +403,7 @@ it("keeps the exact legacy CLI route when modern transport absence is explicitly
     event: "SessionStart", status: "idle", receivedAt: now.toISOString() });
   const repository = new SessionRepository([provider], { now: () => now });
   await repository.refresh();
-  expect(repository.chatRecord(first)?.controlTarget).toMatchObject({
+  expect(repository.transcriptRecord(first)?.controlTarget).toMatchObject({
     kind: "terminal", target: { pid: 42, cwd },
   });
 });
@@ -418,5 +415,5 @@ it("does not fall back to a legacy observer when modern transport probing is unk
     event: "SessionStart", status: "idle", receivedAt: now.toISOString() });
   const repository = new SessionRepository([provider], { now: () => now });
   await repository.refresh();
-  expect(repository.chatRecord(first)?.controlTarget).toBeUndefined();
+  expect(repository.transcriptRecord(first)?.controlTarget).toBeUndefined();
 });

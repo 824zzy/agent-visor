@@ -1,4 +1,3 @@
-import { defaultChatVisibility } from "@agent-visor/protocol";
 import { describe, expect, it } from "vitest";
 import {
   agentConnectionRequest,
@@ -9,6 +8,9 @@ describe("native services messages", () => {
   it("builds a typed agent connection request", () => {
     expect(agentConnectionRequest("claude", true, "agent-1")).toEqual({
       type: "set_agent_connection", id: "agent-1", agent: "claude", enabled: true,
+    });
+    expect(agentConnectionRequest("antigravity", true, "agent-ag")).toEqual({
+      type: "set_agent_connection", id: "agent-ag", agent: "antigravity", enabled: true,
     });
   });
 
@@ -35,7 +37,6 @@ describe("native services messages", () => {
         editorPreference: "auto",
         observedWindowHours: 42,
         launchAtLogin: false,
-        chatVisibility: defaultChatVisibility,
       },
       permissions: { accessibility: "needed", notifications: "not_determined" },
       agents: [{

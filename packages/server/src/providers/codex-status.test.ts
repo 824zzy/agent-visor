@@ -462,8 +462,8 @@ describe("Codex desktop lifecycle status", () => {
     expect(snapshot.sessions).toMatchObject([{
       id: sessionId, owner: "Codex CLI", canOpenOwner: false, sessionClass: "terminal", section: "ready",
     }]);
-    expect(repository.chatRecord(sessionId)?.historyIdentity).toBeUndefined();
-    expect(repository.chatRecord(sessionId)?.controlTarget).toBeUndefined();
+    expect(repository.transcriptRecord(sessionId)?.historyIdentity).toBeUndefined();
+    expect(repository.transcriptRecord(sessionId)?.controlTarget).toBeUndefined();
     expect(await repository.focusSession(sessionId)).toContain("Codex CLI terminal");
     expect(repository.current().sessions[0]?.completionUnseen).toBe(true);
   });
@@ -810,7 +810,7 @@ describe("Codex desktop lifecycle status", () => {
     expect(snapshot.sessions).toMatchObject([{
       id: sessionId, title: "hi", sessionClass: "interactive", managedBy: "Agent Room",
       section: "ready", subtitle: "Managed by Agent Room · Ready to continue",
-      canOpenOwner: true, canEnterChat: true,
+      canOpenOwner: true,
     }]);
     const presentation = menuPresentation(snapshot, [], environment.clock);
     expect(presentation.pills).toEqual([]);
@@ -894,28 +894,6 @@ describe("Codex desktop lifecycle status", () => {
     }
   });
 
-  it("advances the session revision for content flushed during an unchanged turn", async () => {
-    const { environment, repository } = setup();
-    environment.append("task_started", "turn-1");
-    const first = await repository.refresh();
-    const firstRevision = first.sessions[0]?.stateRevision;
-    expect(firstRevision).toBeTypeOf("number");
-
-    // No lifecycle marker changes here. A late response row still changes the
-    // rollout stamp, which must wake Chat so an early empty native refresh is
-    // not held until turn completion.
-    environment.clock += 1_000;
-    environment.modifiedAt = environment.clock;
-    environment.content += JSON.stringify({ type: "response_item", payload: {
-      type: "message", content: "late row",
-    } }) + "\n";
-    const second = await repository.refresh();
-    expect(second.sessions[0]?.stateRevision).toBeGreaterThan(firstRevision);
-    expect(second.sessions[0]?.sessionState).toMatchObject({
-      route: "waiting", turn: "working",
-    });
-  });
-
   it.each([null, "", "x".repeat(257)])("rejects an invalid explicit terminal identity (%s)", async (turnId) => {
     const { environment, repository } = setup();
     environment.append("task_started", "turn-1");
@@ -990,6 +968,33 @@ describe("Codex desktop lifecycle status", () => {
     expect((await repository.refresh()).sessions[0]?.section).toBe("ready");
   });
 
+  it("matches long Codex completions by turn_id even when root_turn_id comes first", async () => {
+    const { environment, repository } = setup();
+    environment.append("task_started", "current");
+    const phase = async () => menuPresentation(await repository.refresh(), [], environment.clock)
+      .navigatorPills.find(({ id }) => id === sessionId)?.phase;
+    const complete = (rootTurnId: string, turnId: string) => {
+      environment.clock += 1_000;
+      environment.modifiedAt = environment.clock;
+      environment.content += JSON.stringify({
+        timestamp: environment.now().toISOString(), ordinal: 5, type: "event_msg",
+        payload: { type: "task_complete", root_turn_id: rootTurnId, turn_id: turnId,
+          last_agent_message: "Long answer. ".repeat(2_000) },
+      }) + "\n";
+    };
+    try {
+      expect(await phase()).toBe("working");
+      complete("current", "other");
+      expect(await phase()).toBe("working");
+      complete("root", "current");
+      expect(await phase()).toBe("ready");
+      environment.append("task_started", "next");
+      expect(await phase()).toBe("working");
+    } finally {
+      await repository.close();
+    }
+  });
+
   it("keeps known transcript truth through a failed read and recovers on retry", async () => {
     const { environment, repository, hook } = setup();
     environment.append("task_started", "turn-1");
@@ -1005,7 +1010,7 @@ describe("Codex desktop lifecycle status", () => {
     expect((await repository.refresh()).sessions[0]?.section).toBe("working");
   });
 
-  it("keeps an observed unopened completion Ready beyond the stale ceiling with Open Chat", async () => {
+  it("keeps an observed unopened completion Ready beyond the stale ceiling", async () => {
     const { environment, repository, hook } = setup();
     environment.append("task_started", "turn-1");
     environment.append("task_complete", "turn-1");
@@ -1020,7 +1025,6 @@ describe("Codex desktop lifecycle status", () => {
       section: "ready",
       completionUnseen: true,
       sessionState: { conversation: "open", turn: "ready" },
-      canEnterChat: true,
     }]);
     expect(menuPresentation(snapshot, [], environment.clock).navigatorPills).toMatchObject([{
       id: sessionId,
@@ -1050,7 +1054,7 @@ describe("Codex desktop lifecycle status", () => {
     expect(snapshot.sessions[0]).toMatchObject({
       section: "history", updatedAt: completedAt,
       sessionState: { conversation: "open", turn: "ready" },
-      canOpenOwner: true, canEnterChat: true,
+      canOpenOwner: true,
     });
     expect(menuPresentation(snapshot, [], environment.clock).navigatorPills).toMatchObject([{
       id: sessionId, phase: "history", attentionTier: "history",
@@ -1076,7 +1080,7 @@ describe("Codex desktop lifecycle status", () => {
     environment.clock += 65 * 24 * 60 * 60_000;
 
     const [session] = (await repository.refresh()).sessions;
-    expect(session).toMatchObject({ id: sessionId, section: "history", canEnterChat: true });
+    expect(session).toMatchObject({ id: sessionId, section: "history" });
     expect(session?.sessionState?.turn).not.toBe("working");
   });
 
@@ -1227,7 +1231,7 @@ describe("Codex desktop lifecycle status", () => {
     const snapshot = await repository.refresh();
 
     expect(snapshot.sessions).toMatchObject([{ id: sessionId, section: "ready",
-      canOpenOwner: true, canEnterChat: true }]);
+      canOpenOwner: true }]);
     expect(menuPresentation(snapshot, [], environment.clock).navigatorPills).toMatchObject([{ id: sessionId, phase: "ready" }]);
   });
 });

@@ -89,6 +89,7 @@ printf '%s\n' runtime > "$APP_PATH/Contents/Resources/app/node_modules/smol-toml
 for integration in \
     agent-visor-state.py \
     agent-visor-codex-state.py \
+    agent-visor-antigravity-state.py \
     agent-visor-state-auggie.sh \
     agent-visor-pi.ts.txt; do
     printf '# synthetic release fixture\n' \

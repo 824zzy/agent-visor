@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -101,6 +101,78 @@ describe("macOS process discovery", () => {
       child.stdin.end();
       const timeout = setTimeout(() => child.kill("SIGKILL"), 2_000);
       try { expect(await exited).toEqual([0, null]); } finally { clearTimeout(timeout); }
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("SQLite WAL-safe read-only queries", () => {
+  it.skipIf(process.platform !== "darwin")("reads both an open uncheckpointed WAL database and a closed WAL database without mutating files", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "agent-visor-sqlite-wal-"));
+    const database = path.join(directory, "space #dir", "conversation_summaries.db");
+    mkdirSync(path.dirname(database), { recursive: true });
+    const writer = spawn("/usr/bin/python3", ["-B", "-c", [
+      "import os, sqlite3, sys",
+      "conn = sqlite3.connect(sys.argv[1])",
+      "conn.execute('PRAGMA journal_mode=WAL')",
+      "conn.execute('PRAGMA wal_autocheckpoint=0')",
+      "conn.execute('CREATE TABLE items (id TEXT, val TEXT)')",
+      "conn.execute(\"INSERT INTO items VALUES ('committed', 'v1')\")",
+      "conn.commit()",
+      "conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')",
+      "conn.execute(\"INSERT INTO items VALUES ('wal-only', 'v2')\")",
+      "conn.commit()",
+      "sys.stdout.write('ready\\n'); sys.stdout.flush()",
+      "os.read(0, 1)",
+      "conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')",
+      "conn.close()",
+    ].join(";"), database], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const exited = once(writer, "exit");
+    try {
+      const [ready] = await Promise.race([
+        once(writer.stdout, "data"),
+        exited.then(() => { throw new Error("The SQLite WAL fixture exited before readiness."); }),
+      ]);
+      expect(String(ready)).toBe("ready\n");
+      expect(statSync(`${database}-wal`).size).toBeGreaterThan(0);
+
+      const environment = new LiveProviderEnvironment(directory);
+      const liveRows = await environment.sqlite(database, "select id, val from items order by id");
+      expect(liveRows).toEqual([
+        { id: "committed", val: "v1" },
+        { id: "wal-only", val: "v2" },
+      ]);
+
+      writer.stdin.write("done");
+      writer.stdin.end();
+      const timeout = setTimeout(() => writer.kill("SIGKILL"), 2_000);
+      try { expect(await exited).toEqual([0, null]); } finally { clearTimeout(timeout); }
+
+      if (existsSync(`${database}-wal`)) expect(statSync(`${database}-wal`).size).toBe(0);
+      rmSync(`${database}-wal`, { force: true });
+      rmSync(`${database}-shm`, { force: true });
+      expect(existsSync(`${database}-wal`)).toBe(false);
+      expect(existsSync(`${database}-shm`)).toBe(false);
+
+      const closedRows = await environment.sqlite(database, "select id, val from items order by id");
+      expect(closedRows).toEqual([
+        { id: "committed", val: "v1" },
+        { id: "wal-only", val: "v2" },
+      ]);
+      expect(existsSync(`${database}-wal`)).toBe(false);
+      expect(existsSync(`${database}-shm`)).toBe(false);
+
+      await expect(
+        environment.sqlite(path.join(directory, "missing.db"), "select 1"),
+      ).rejects.toThrow("Provider database read failed");
+      await expect(
+        environment.sqlite(database, "select * from missing_table"),
+      ).rejects.toThrow("Provider database read failed");
+    } finally {
+      writer.stdin.end();
+      if (writer.exitCode === null) writer.kill("SIGKILL");
       rmSync(directory, { recursive: true, force: true });
     }
   });

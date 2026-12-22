@@ -29,7 +29,6 @@ const historyPage = {
     ambientEligible: false,
     updatedAt: "2026-10-21T18:00:00.000Z",
     canOpenOwner: false,
-    canEnterChat: false,
   }],
   total: 1,
 } as const;
@@ -54,7 +53,7 @@ describe("sessionSnapshotFromServerData", () => {
     expect(sessionHistoryPageFromServerData(JSON.stringify(snapshot))).toBeUndefined();
   });
 
-  it("merges fetched History into the browser without replacing live rows", () => {
+  it("merges fetched History into the switcher without replacing live rows", () => {
     const live = [{
       ...historyPage.sessions[0],
       id: "shared",
@@ -82,7 +81,6 @@ describe("sessionSnapshotFromServerData", () => {
       sessionClass: "interactive" as const,
       section: "history" as const,
       canOpenOwner: true,
-      canEnterChat: true,
       ambientEligible: undefined,
     };
     const history = {
@@ -96,7 +94,6 @@ describe("sessionSnapshotFromServerData", () => {
         sessionClass: "terminal" as const,
         ambientEligible: false,
         canOpenOwner: false,
-        canEnterChat: true,
       }],
     };
 
@@ -117,7 +114,6 @@ describe("sessionSnapshotFromServerData", () => {
       sessionClass: "terminal" as const,
       ambientEligible: false,
       canOpenOwner: false,
-      canEnterChat: true,
     };
     const live = {
       ...retained,
@@ -146,7 +142,6 @@ describe("sessionSnapshotFromServerData", () => {
       owner: "Codex · Copilot",
       sessionClass: "interactive" as const,
       canOpenOwner: true,
-      canEnterChat: true,
       ambientEligible: undefined,
     };
     const retained = {
@@ -158,7 +153,6 @@ describe("sessionSnapshotFromServerData", () => {
       sessionClass: "terminal" as const,
       ambientEligible: false,
       canOpenOwner: false,
-      canEnterChat: true,
     };
 
     expect(mergeSessionHistory([live], { ...historyPage, sessions: [retained] })[0]).toMatchObject({

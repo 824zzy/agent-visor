@@ -46,14 +46,10 @@ type DesktopEvidence = {
   recoveredThreads?: Set<string>;
 };
 
-type ModelCatalogCache = {
-  signature?: string;
-  value?: DiscoveredProviderSession["modelCatalog"];
-};
-
 type CodexRow = {
   id: string;
   rolloutPath: string;
+  attachedParentId?: string;
   cwd: string;
   title: string;
   updatedAt: number;
@@ -62,26 +58,29 @@ type CodexRow = {
 };
 
 const catalogPageSize = 200;
-const threadsSQL = (offset: number, automationCutoff: number): string => `
+async function hasAttachedParentColumn(environment: ProviderEnvironment, database: string): Promise<boolean> {
+  const columns = await environment.sqlite(database, "pragma table_info(threads)");
+  return columns.some(column => isRecord(column) && column.name === "attached_thread_parent_id");
+}
+
+const threadsSQL = (offset: number, automationCutoff: number, hasParent: boolean): string => `
 select id, rollout_path, cwd, substr(title, 1, 500) as title,
-       updated_at, archived, source
+       updated_at, archived, source${hasParent ? ", attached_thread_parent_id" : ""}
 from threads
 where archived = 0
   and (source in ('vscode', 'cli') or (source = 'exec' and updated_at >= ${automationCutoff}))
 order by id
 limit ${catalogPageSize} offset ${offset}`;
 
-const threadByIDSQL = (id: string): string => `
+const threadByIDSQL = (id: string, hasParent = false): string => `
 select id, rollout_path, cwd, substr(title, 1, 500) as title,
-       updated_at, archived, source
+       updated_at, archived, source${hasParent ? ", attached_thread_parent_id" : ""}
 from threads
 where id = '${id.replaceAll("'", "''")}'
 limit 1`;
 
 // Bound background presence proof without adding discovery to user actions.
 const desktopPresenceMaxAgeMs = 30_000;
-const codexSettingsCatalogTtlMs = 60_000;
-const maxSettingsCatalogCWDs = 64;
 type CliBinding = { cwd: string; owner: string; terminal?: NativeHelperTerminalTarget;
   herdr?: HerdrSurfaceTarget; sessionFile?: string; observed?: boolean; proven?: boolean;
   resume?: RetainedHistoryResumeCapability;
@@ -89,11 +88,6 @@ type CliBinding = { cwd: string; owner: string; terminal?: NativeHelperTerminalT
 
 export class CodexProvider implements ProviderAdapter {
   readonly id = "codex" as const;
-  private readonly modelCatalogCache = new Map<string, ModelCatalogCache>();
-  private readonly settingsCatalogByCWD = new Map<string, {
-    expiresAt: number;
-    value: Promise<NonNullable<DiscoveredProviderSession["chatSettingsCatalog"]> | undefined>;
-  }>();
   private readonly transcriptReader = new CodexTranscriptReader();
   private readonly discoveryWork = new BoundedWork(1);
   private readonly lastSessionsByInstance = new Map<string, DiscoveredProviderSession[]>();
@@ -336,7 +330,7 @@ export class CodexProvider implements ProviderAdapter {
   }
 
   private boundSession(instance: CodexInstance, thread: CodexRow, titles: Map<string, string>,
-    modelCatalog: DiscoveredProviderSession["modelCatalog"], bindings: Map<string, CliBinding[]>,
+    bindings: Map<string, CliBinding[]>,
     desktopEvidence?: DesktopEvidence) {
     // A resumed thread keeps its workspace cwd; the frontend may have been
     // launched elsewhere. UUID, home and process identity establish ownership.
@@ -345,7 +339,7 @@ export class CodexProvider implements ProviderAdapter {
       !binding.sessionFile || path.resolve(binding.sessionFile) === path.resolve(thread.rolloutPath));
     const binding = matches.length === 1 ? matches[0] : undefined;
     return this.session(instance, thread, titles,
-      binding?.owner ?? (candidates.length ? "Codex CLI" : instance.label), modelCatalog, binding?.terminal, binding?.herdr,
+      binding?.owner ?? (candidates.length ? "Codex CLI" : instance.label), binding?.terminal, binding?.herdr,
       binding?.observed === true, binding?.proven === true, instance.path, binding?.resume,
       desktopEvidence?.rollouts.has(path.resolve(thread.rolloutPath))
         && path.basename(thread.rolloutPath).endsWith(`-${thread.id}.jsonl`)
@@ -417,9 +411,10 @@ export class CodexProvider implements ProviderAdapter {
           found = this.lastSessionsByInstance.get(instance.id) ?? [];
           retained.push(...found.map((session) => session.id));
         } else {
+          const hasParent = await hasAttachedParentColumn(this.environment, database);
           const candidates: CodexRow[] = [];
           for (let offset = 0; ; offset += catalogPageSize) {
-            const page = await this.environment.sqlite(database, threadsSQL(offset, automationCutoff));
+            const page = await this.environment.sqlite(database, threadsSQL(offset, automationCutoff, hasParent));
             const parsed = parseRows(page);
             if (!parsed.complete) throw new Error("Incomplete provider database response");
             candidates.push(...parsed.rows.filter((thread) => !thread.archived));
@@ -486,16 +481,13 @@ export class CodexProvider implements ProviderAdapter {
             retained.push(...candidates.map((thread) => codexSessionID(instance.id, thread.id)));
             this.transcriptReader.retain(retained);
             const indexTitles = await codexIndexTitles(this.environment, instance.path);
-            const cache = this.modelCatalogCache.get(instance.id) ?? {};
-            this.modelCatalogCache.set(instance.id, cache);
-            const modelCatalog = await codexModelCatalog(this.environment, instance.path, cache);
             for (const thread of candidates) {
               if (!["vscode", "cli", "exec"].includes(thread.source)) continue;
               if (thread.cwd.includes(".claude-mem") || thread.cwd.includes("observer-sessions")) continue;
               const rollout = await this.environment.stamp(thread.rolloutPath);
               if (!rollout) continue;
               if (thread.source === "exec" && thread.updatedAt < automationCutoff) continue;
-              const session = await this.boundSession(instance, thread, indexTitles, modelCatalog, bindings, desktopEvidence);
+              const session = await this.boundSession(instance, thread, indexTitles, bindings, desktopEvidence);
               found.push(session);
               this.watchTranscript(session, thread.rolloutPath, thread.id);
             }
@@ -575,7 +567,7 @@ export class CodexProvider implements ProviderAdapter {
       // captured source into the replacement identity.
       if (!currentSource || currentSource.file !== source.file
         || currentSource.rawThreadId !== source.rawThreadId
-        || !currentSession || currentSession.chatPath !== session.chatPath) return;
+        || !currentSession || currentSession.transcriptPath !== session.transcriptPath) return;
       const updated = this.applyTranscript(session, transcript);
       if (!updated || sameLifecycleProjection(session, updated)) return;
       this.replaceSession(updated);
@@ -630,7 +622,7 @@ export class CodexProvider implements ProviderAdapter {
   }
 
   /**
-   * Opening a chat is an exact lookup, including an already-open conversation
+   * Opening a session is an exact lookup, including an already-open conversation
    * that was archived and removed from the normal catalog.
    */
   async resolve(sessionId: string): Promise<DiscoveredProviderSession | undefined> {
@@ -640,15 +632,13 @@ export class CodexProvider implements ProviderAdapter {
     if (!instance) return undefined;
     const database = await codexDatabase(this.environment, instance.path);
     if (!database) return undefined;
-    const thread = rows(await this.environment.sqlite(database, threadByIDSQL(reference.threadID)))[0];
+    const hasParent = await hasAttachedParentColumn(this.environment, database);
+    const thread = rows(await this.environment.sqlite(database, threadByIDSQL(reference.threadID, hasParent)))[0];
     if (!thread || thread.id !== reference.threadID) return undefined;
     // A database row alone is not enough to prove that the opened transcript
     // still exists. Discovery applies the same evidence requirement.
     if (!await this.environment.stamp(thread.rolloutPath)) return undefined;
     const indexTitles = await codexIndexTitles(this.environment, instance.path);
-    const cache = this.modelCatalogCache.get(instance.id) ?? {};
-    this.modelCatalogCache.set(instance.id, cache);
-    const modelCatalog = await codexModelCatalog(this.environment, instance.path, cache);
     const processes = await (this.environment.processesFresh?.() ?? this.environment.processes());
     const bindings = await this.cliBindings(instance, processes);
     const desktopEvidence = this.desktopEvidenceByInstance.get(instance.id);
@@ -656,14 +646,14 @@ export class CodexProvider implements ProviderAdapter {
     const sameDesktop = evidenceAge >= 0 && evidenceAge <= desktopPresenceMaxAgeMs
       && desktopEvidence?.ownerToken && desktopEvidence.pid === instance.pid
       && desktopEvidence.ownerToken === processes.find(value => value.pid === instance.pid)?.processStartToken;
-    const session = await this.boundSession(instance, thread, indexTitles, modelCatalog, bindings,
+    const session = await this.boundSession(instance, thread, indexTitles, bindings,
       sameDesktop ? desktopEvidence : undefined);
     // Transcript reads can overlap a failed/newer discovery. Do not publish
     // runtime proof that was invalidated while the read was in flight.
     if ((session.presence?.evidence === "runtime" || desktopEvidence?.recoveredThreads?.has(thread.id)) && desktopEvidence
       && (this.desktopEvidenceByInstance.get(instance.id) !== desktopEvidence
         || this.environment.now().valueOf() - Date.parse(desktopEvidence.observedAt) > desktopPresenceMaxAgeMs)) {
-      return this.boundSession(instance, thread, indexTitles, modelCatalog, bindings);
+      return this.boundSession(instance, thread, indexTitles, bindings);
     }
     return session;
   }
@@ -695,7 +685,6 @@ export class CodexProvider implements ProviderAdapter {
     thread: CodexRow,
     indexTitles: Map<string, string>,
     owner: string,
-    modelCatalog?: DiscoveredProviderSession["modelCatalog"],
     terminalTarget?: NativeHelperTerminalTarget,
     herdrTarget?: HerdrSurfaceTarget,
     cliObserved = false,
@@ -722,7 +711,6 @@ export class CodexProvider implements ProviderAdapter {
     if (desktopObserved || recoveredDesktopOpen) owner = instance.label;
     const storedTitle = indexTitles.get(thread.id) || thread.title;
     const title = storedTitle || await codexRolloutTitle(this.environment, thread.rolloutPath);
-    const rolloutStamp = await this.environment.stamp(thread.rolloutPath);
     let unverifiedHost = owner === "Herdr" || owner === "Unknown";
     const verifiedCli = Boolean(terminalTarget || herdrTarget);
     const latestTranscript = verifiedCli || !unverifiedHost
@@ -790,21 +778,12 @@ export class CodexProvider implements ProviderAdapter {
       presence,
       ...(codexLifecycle ? { turnState: section === "needs_you" ? "needs_you" as const : codexLifecycle.phase === "working" ? "working" as const : "ready" as const } : {}),
       ...(codexLifecycle?.turnId ? { turnId: codexLifecycle.turnId } : {}),
-      ...(rolloutStamp
-        ? { transcriptRevision: `${rolloutStamp.modifiedAt.valueOf()}:${rolloutStamp.size}` }
-        : {}),
       canOpenOwner: controlTarget !== undefined,
-      // Desktop discovery already requires an existing transcript. Inactivity
-      // does not prevent reading it; send/cancel authority is checked separately.
-      canEnterChat: true,
       sessionClass,
       ...(managedBy ? { managedBy } : {}),
-      chatPath: thread.rolloutPath,
+      ...(thread.attachedParentId ? { codexAttachedParentId: codexSessionID(instance.id, thread.attachedParentId) } : {}),
+      transcriptPath: thread.rolloutPath,
       ...(instance.id === "native" ? { messageTransport: "codex_app_server" as const } : {}),
-      ...(instance.id === "native" && !terminalTarget && !herdrTarget
-        ? { routeState: unverifiedHost ? "unavailable" as const : "available" as const, routeOwnership: "unverified" as const }
-        : {}),
-      ...(modelCatalog ? { modelCatalog } : {}),
       ...(controlTarget ? { controlTarget } : {}),
       ...(presence.state === "unknown" || (sessionClass === "terminal" && !controlTarget)
         ? { ambientEligible: false } : {}),
@@ -822,28 +801,6 @@ export class CodexProvider implements ProviderAdapter {
         },
       } : {}),
     };
-  }
-
-  async chatSettings(session: DiscoveredProviderSession): Promise<NonNullable<DiscoveredProviderSession["chatSettingsCatalog"]> | undefined> {
-    if (!this.environment.codexSettingsCatalog || session.provider !== "codex"
-      || codexThreadReference(session.id)?.instanceID !== "native") return undefined;
-    const now = Date.now();
-    for (const [cwd, cached] of this.settingsCatalogByCWD) {
-      if (cached.expiresAt <= now) this.settingsCatalogByCWD.delete(cwd);
-    }
-    const existing = this.settingsCatalogByCWD.get(session.cwd);
-    if (existing) return existing.value;
-    const value = this.environment.codexSettingsCatalog(session.cwd).catch(() => undefined);
-    this.settingsCatalogByCWD.set(session.cwd, {
-      expiresAt: now + codexSettingsCatalogTtlMs,
-      value,
-    });
-    while (this.settingsCatalogByCWD.size > maxSettingsCatalogCWDs) {
-      const oldest = this.settingsCatalogByCWD.keys().next().value;
-      if (oldest === undefined) break;
-      this.settingsCatalogByCWD.delete(oldest);
-    }
-    return value;
   }
 }
 
@@ -951,47 +908,12 @@ function parseRow(value: unknown): CodexRow | undefined {
     id,
     rolloutPath,
     cwd,
+    attachedParentId: string(value.attached_thread_parent_id) || undefined,
     title: string(value.title),
     updatedAt,
     archived: archived === 1,
     source,
   };
-}
-
-async function codexModelCatalog(
-  environment: ProviderEnvironment,
-  home: string,
-  cache: ModelCatalogCache,
-): Promise<DiscoveredProviderSession["modelCatalog"]> {
-  const file = path.join(home, "models_cache.json");
-  const stamp = await environment.stamp(file);
-  if (!stamp) {
-    cache.signature = undefined;
-    return cache.value = undefined;
-  }
-  const signature = `${stamp.modifiedAt.valueOf()}:${stamp.size}`;
-  if (cache.signature === signature) return cache.value;
-  cache.signature = signature;
-  const raw = await environment.read(file, 5 * 1_048_576);
-  if (!raw) return cache.value = undefined;
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (!isRecord(value) || !Array.isArray(value.models)) return cache.value = undefined;
-    const catalog: NonNullable<DiscoveredProviderSession["modelCatalog"]> = {};
-    for (const item of value.models.slice(0, 100)) {
-      if (!isRecord(item)) continue;
-      const id = boundedCatalogString(item.slug);
-      const displayName = boundedCatalogString(item.display_name);
-      const contextWindow = positiveInteger(item.context_window);
-      if (id && displayName) catalog[id] = {
-        displayName,
-        ...(contextWindow ? { contextWindow } : {}),
-      };
-    }
-    return cache.value = Object.keys(catalog).length ? catalog : undefined;
-  } catch {
-    return cache.value = undefined;
-  }
 }
 
 async function codexIndexTitles(environment: ProviderEnvironment, home: string): Promise<Map<string, string>> {
@@ -1037,11 +959,3 @@ function number(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function positiveInteger(value: unknown): number | undefined {
-  return Number.isSafeInteger(value) && (value as number) > 0 ? value as number : undefined;
-}
-
-function boundedCatalogString(value: unknown): string {
-  const result = string(value);
-  return result.length <= 256 ? result : "";
-}

@@ -18,7 +18,7 @@ final class GlobalSessionShortcutWiringAuditTests: XCTestCase {
         XCTAssertTrue(manager.contains("case .navigate(let position):"))
         XCTAssertTrue(appDelegate.contains("GlobalSessionShortcutManager.shared.onNavigate"))
         XCTAssertTrue(appDelegate.contains("SessionNavigationRecencyStore.shared.record(session)"))
-        XCTAssertTrue(appDelegate.contains("SessionOpenRouter.smartOpen(session, modifierIntent: .standard)"))
+        XCTAssertTrue(appDelegate.contains("SessionOpenRouter.smartOpen(session)"))
     }
 
     func testDigitActivationUsesRegisteredSystemHotKeysInsteadOfAccessibilityKeyMonitoring() throws {

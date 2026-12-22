@@ -21,19 +21,26 @@ describe("desktop notification actions", () => {
   });
 
   it("delivers the decision to the exact session and tool request", async () => {
-    const chatAction = vi.fn(async () => undefined);
+    const respondToPendingAction = vi.fn(async () => undefined);
 
     await expect(handleNotificationAction({
       type: "notification_action", action: "deny",
       sessionId: "session-1", toolUseId: "tool-7",
-    }, { chatAction })).resolves.toBeUndefined();
+    }, { respondToPendingAction })).resolves.toBeUndefined();
 
-    expect(chatAction).toHaveBeenCalledWith({
-      type: "respond_chat",
-      id: "notification-action",
+    expect(respondToPendingAction).toHaveBeenCalledWith({
       sessionId: "session-1",
       toolUseId: "tool-7",
       decision: "deny",
     });
+  });
+
+  it("rejects a malformed action without responding", async () => {
+    const respondToPendingAction = vi.fn(async () => undefined);
+    await expect(handleNotificationAction({
+      type: "notification_action", action: "allow_always",
+      sessionId: "session-1", toolUseId: "tool-7",
+    }, { respondToPendingAction })).resolves.toBe("Invalid notification action.");
+    expect(respondToPendingAction).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 import XCTest
 
 final class SessionBrowserWindowAuditTests: XCTestCase {
-    func testMainWindowIsSearchFirstAndEntersChatWithoutAModal() throws {
+    func testMainWindowIsSearchFirstWithoutAModal() throws {
         let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
         let split = try String(contentsOf: root
             .appendingPathComponent("AgentVisor/UI/Window/MainSplitView.swift"))
@@ -30,8 +30,6 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
         XCTAssertFalse(split.contains("SessionBrowserSummaryChip"))
         XCTAssertTrue(split.contains("viewModel.openOriginal"))
         XCTAssertTrue(split.contains("viewModel.activateSession"))
-        XCTAssertTrue(split.contains("viewModel.mode == .chat"))
-        XCTAssertTrue(split.contains("SessionChatWorkspace("))
         XCTAssertFalse(split.contains("viewModel.inspectSession"))
         XCTAssertFalse(split.contains(".sheet("))
         XCTAssertFalse(split.contains("NavigationSplitView"))
@@ -44,8 +42,7 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
         XCTAssertTrue(model.contains("SessionBrowserPolicy.select"))
         XCTAssertTrue(model.contains("SessionBrowserListPresentation.elements"))
         XCTAssertTrue(model.contains("SessionBrowserPrimaryActionPolicy.action"))
-        XCTAssertTrue(model.contains("func enterChat("))
-        XCTAssertTrue(model.contains("func leaveChat()"))
+        XCTAssertTrue(model.contains("func revealSession("))
         XCTAssertTrue(model.contains("CodexThreadStore.browsableThreadCandidates()"))
         XCTAssertTrue(model.contains(".cvCodexCatalogDidChange"))
         XCTAssertTrue(codexStore.contains("name: .cvCodexCatalogDidChange"))
@@ -69,10 +66,8 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
         XCTAssertFalse(split.contains("SessionBrowserActionSelector.shared"))
         XCTAssertTrue(split.contains("viewModel.activateSession(\n                        sessionId\n                    )"))
         XCTAssertTrue(split.contains("viewModel.activateKeyboardCursor()"))
-        XCTAssertTrue(split.contains("viewModel.activateKeyboardCursor(alternate: true)"))
-        XCTAssertTrue(split.contains("modifiers == .shift"))
+        XCTAssertFalse(split.contains("viewModel.activateKeyboardCursor(alternate: true)"))
         XCTAssertFalse(model.contains("defaultAction: SessionBrowserDefaultAction"))
-        XCTAssertTrue(model.contains("alternate: Bool = false"))
     }
 
     func testSessionsDoNotExposeADestinationPreferenceThatCanInvertControls() throws {
@@ -97,10 +92,9 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
 
         XCTAssertFalse(policy.contains("SessionBrowserDefaultAction"))
         XCTAssertFalse(policy.contains("defaultAction:"))
-        XCTAssertTrue(policy.contains("alternate: Bool = false"))
     }
 
-    func testRowNamesTheSourcePrimaryActionAndKeepsChatDisjoint() throws {
+    func testRowNamesTheSourcePrimaryAction() throws {
         let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
         let split = try String(contentsOf: root
             .appendingPathComponent("AgentVisor/UI/Window/MainSplitView.swift"))
@@ -110,26 +104,18 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
         XCTAssertTrue(split.contains("Label(\"Open in \\(item.ownerName)\", systemImage: \"arrow.up.forward.app\")"))
         XCTAssertTrue(split.contains("@State private var isPrimaryHovered = false"))
         XCTAssertTrue(split.contains(".background(primaryRowBackground)"))
-        XCTAssertTrue(split.contains("ChatTheme.link : ChatTheme.secondary"))
+        XCTAssertTrue(split.contains("AppTheme.link : AppTheme.secondary"))
         XCTAssertTrue(split.contains("if showsOwner, primaryAction != .openOriginal, item.ownerName != item.sourceName"))
         XCTAssertFalse(split.contains(".background(rowBackground)"))
-        XCTAssertTrue(split.contains("SessionBrowserAccessoryAction("))
-        XCTAssertTrue(split.contains("fullTitle: \"Open Chat\""))
-        XCTAssertTrue(split.contains("action: onEnterChat"))
-        XCTAssertTrue(split.contains("ChatTheme.link : ChatTheme.tertiary"))
         XCTAssertTrue(split.contains("onOpenOriginal: { viewModel.openOriginal(sessionId) }"))
-        XCTAssertTrue(split.contains(".frame(width: 138, alignment: .leading)"))
-        XCTAssertTrue(split.contains(".frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)"))
-        XCTAssertTrue(split.contains(".frame(maxWidth: .infinity, alignment: .leading)"))
-        XCTAssertFalse(split.contains("chatDisclosureChevron"))
         XCTAssertFalse(split.contains("prominent: true"))
         XCTAssertTrue(split.contains("keyboardHint(keys: \"↩\", label: footerLabel"))
-        XCTAssertTrue(split.contains("keyboardHint(keys: \"⇧↩\", label: footerLabel"))
+        XCTAssertFalse(split.contains("keyboardHint(keys: \"⇧↩\""))
         XCTAssertFalse(split.contains("keyboardHint(keys: \"⌥↩\""))
         XCTAssertFalse(split.contains("Inspect session"))
     }
 
-    func testRowActionsUseFixedLeadingAlignedColumns() throws {
+    func testPrimaryDestinationUsesAFixedLeadingAlignedColumn() throws {
         let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
         let split = try String(contentsOf: root
             .appendingPathComponent("AgentVisor/UI/Window/MainSplitView.swift"))
@@ -141,8 +127,6 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
         let destination = String(split[start..<end])
         XCTAssertTrue(destination.contains(".frame(width: 120, alignment: .leading)\n        .frame(minHeight: 32, alignment: .leading)"))
         XCTAssertFalse(destination.contains(".frame(minWidth:"))
-        XCTAssertTrue(split.contains("            ZStack(alignment: .leading) {\n                if item.canOpenOriginal && item.canEnterChat {"))
-        XCTAssertTrue(split.contains("                }\n            }\n            .frame(width: 138, alignment: .leading)"))
     }
 
     func testFooterActionCopyIsProviderNeutralWhileRowsKeepExactOwners() throws {
@@ -168,13 +152,11 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
             .appendingPathComponent("AgentVisor/UI/Window/MainWindowViewModel.swift"))
 
         XCTAssertTrue(split.contains("sessionsBrowser\n                .opacity(viewModel.mode == .sessions ? 1 : 0)"))
-        XCTAssertTrue(split.contains("onBack: { viewModel.leaveChat() }"))
-        let start = try XCTUnwrap(model.range(of: "func leaveChat()"))
-        let end = try XCTUnwrap(model.range(of: "func openOriginal(", range: start.upperBound..<model.endIndex))
-        let leaveChat = String(model[start.lowerBound..<end.lowerBound])
-        XCTAssertFalse(leaveChat.contains("searchQuery"))
-        XCTAssertFalse(leaveChat.contains("keyboardCursorSessionId"))
-        XCTAssertFalse(leaveChat.contains("browserScrollRequest"))
+        let start = try XCTUnwrap(model.range(of: "func prepareForSessionBrowser()"))
+        let end = try XCTUnwrap(model.range(of: "func prepareForUpdateSettings(", range: start.upperBound..<model.endIndex))
+        let returnToBrowser = String(model[start.lowerBound..<end.lowerBound])
+        XCTAssertFalse(returnToBrowser.contains("searchQuery ="))
+        XCTAssertFalse(returnToBrowser.contains("browserScrollRequest"))
     }
 
     func testPointerHoverDoesNotDriveKeyboardCursor() throws {
@@ -250,7 +232,7 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
         let split = try String(contentsOf: root
             .appendingPathComponent("AgentVisor/UI/Window/MainSplitView.swift"))
         let sharedScale = try String(contentsOf: root
-            .appendingPathComponent("AgentVisor/UI/Views/ChatView.swift"))
+            .appendingPathComponent("AgentVisor/UI/Components/ContentFontScale.swift"))
 
         XCTAssertTrue(sharedScale.contains("var contentFontScale: CGFloat"))
         XCTAssertTrue(sharedScale.contains("func contentScaledFont("))
@@ -316,15 +298,14 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
         let displayStart = try XCTUnwrap(appearance.range(of: "SettingsSubheading(\"Display\")"))
         let displayGroup = String(appearance[displayStart.lowerBound...])
 
-        XCTAssertTrue(settings.contains("static let chatFontScale = \"chatFontScale\""))
+        XCTAssertTrue(settings.contains("static let contentFontScale = \"chatFontScale\""))
         XCTAssertTrue(settings.contains("static var contentFontScale: Double"))
         XCTAssertTrue(settings.contains("static let contentFontScaleMin: Double = 0.8"))
         XCTAssertTrue(settings.contains("static let contentFontScaleMax: Double = 2.5"))
         XCTAssertTrue(displayGroup.contains("title: \"Content size\""))
-        XCTAssertTrue(displayGroup.contains("description: \"Sessions and Chat\""))
+        XCTAssertTrue(displayGroup.contains("description: \"Sessions\""))
         XCTAssertTrue(displayGroup.contains("value: $contentFontScale"))
         XCTAssertFalse(appearance.contains("SettingsSubheading(\"Content font size\""))
-        XCTAssertFalse(appearance.contains("SettingsSubheading(\"Chat font size\""))
         XCTAssertFalse(appearance.contains("Button(\"Reset\")"))
         XCTAssertTrue(split.contains("AppSettings.contentFontScale = command.apply("))
     }
@@ -345,21 +326,6 @@ final class SessionBrowserWindowAuditTests: XCTestCase {
         XCTAssertTrue(app.contains("step: AppSettings.contentFontScaleStep"))
         XCTAssertTrue(app.contains("min: AppSettings.contentFontScaleMin"))
         XCTAssertTrue(app.contains("max: AppSettings.contentFontScaleMax"))
-    }
-
-    func testSessionsAndTheChatSurfaceUseTheSharedScaleDecoder() throws {
-        let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
-        let split = try String(contentsOf: root
-            .appendingPathComponent("AgentVisor/UI/Window/MainSplitView.swift"))
-        let windowChat = try String(contentsOf: root
-            .appendingPathComponent("AgentVisor/UI/Window/WindowChatView.swift"))
-
-        for source in [split, windowChat] {
-            XCTAssertTrue(source.contains("ContentFontScaleCommand.decode("))
-            XCTAssertTrue(source.contains("optionHeld:"))
-            XCTAssertTrue(source.contains("controlHeld:"))
-            XCTAssertTrue(source.contains("AppSettings.contentFontScale"))
-        }
     }
 
     func testHotkeySummonRaisesTheBrowserAboveOtherAppsAsKeyWindow() throws {

@@ -119,11 +119,6 @@ actor SessionStore {
         sessionsSubject.eraseToAnyPublisher()
     }
 
-    /// Snapshot of current sessions (for synchronous reads after awaited operations)
-    func currentSessions() -> [SessionState] {
-        Array(sessions.values)
-    }
-
     func setCodexControlCapability(
         sessionId: String,
         capability: CodexControlCapability
@@ -355,7 +350,6 @@ actor SessionStore {
                 sessions.removeValue(forKey: staleId)
                 hookDidRemoveStaleSession = true
                 cancelPendingSync(sessionId: staleId)
-                await forgetRemovedSessionState(sessionId: staleId)
                 Task { @MainActor in
                     SessionFileWatcherManager.shared.stopWatching(sessionId: staleId)
                 }
@@ -498,11 +492,6 @@ actor SessionStore {
            !name.isEmpty {
             session.sessionName = name
         }
-
-        // Generation reconciliation happens after PID/token, TTY, host and
-        // origin are merged, so one authoritative hook cannot publish a
-        // partially-updated identity to the mounted composer.
-        await reconcileComposerGeneration(for: session)
 
         if event.isTerminalLifecycleStatus {
             // Keep the ended state in the store for recovery/history
@@ -2412,12 +2401,7 @@ actor SessionStore {
         // Capture the agent id off the actor so the MainActor closure
         // doesn't have to reach back across actor boundaries.
         let agent = sessions[sessionId]?.agentID
-        // Drop transient drafts: composed-but-unsent text and unsubmitted
-        // AskUserQuestion answers should not survive a session end. The
-        // chat-history transcript persists on disk regardless.
         await MainActor.run {
-            DraftStore.shared.clear(sessionId: sessionId)
-            AskUserQuestionDraftStore.shared.clear(sessionId: sessionId)
             // For claude-code, the JSONL is final — stop the watcher to
             // free the file descriptor. Codex/cursor transcripts can
             // grow if the user re-runs the same session id, so keep the
@@ -2487,28 +2471,6 @@ actor SessionStore {
     /// though Ghostty's TUI hasn't seen the keystroke yet.
     func markCycleTimestamp(sessionId: String) {
         userCycleTimestamps[sessionId] = Date()
-    }
-
-    /// Apply a mode discovered by the AX probe. Suppressed for a few
-    /// seconds after a user-initiated cycle, because the probe's tail
-    /// can still contain the prior mode's label and would otherwise
-    /// flip the chip back.
-    func applyProbedMode(sessionId: String, mode: String, startedAt: Date) {
-        // Reject if a cycle happened *after* the probe started reading.
-        // The probe was holding a snapshot from before the cycle, so its
-        // value is stale even though it's only just being applied now.
-        if let cycleAt = userCycleTimestamps[sessionId], cycleAt > startedAt {
-            Self.logger.info("probe rejected: cycle newer than probe start for \(sessionId.prefix(8), privacy: .public)")
-            return
-        }
-        // Backstop: a probe that started after the cycle can still read
-        // stale text if Ghostty's TUI hasn't redrawn the new mode label
-        // yet. Suppress for a short window after every cycle.
-        if let cycleAt = userCycleTimestamps[sessionId],
-           Date().timeIntervalSince(cycleAt) < probeSuppressionWindow {
-            return
-        }
-        applyModeUpdate(sessionId: sessionId, mode: mode, source: "probe")
     }
 
     /// Window during which a user-initiated cycle is authoritative and
@@ -3478,7 +3440,6 @@ actor SessionStore {
         // Teardown — same as the prune path.
         sessions.removeValue(forKey: sessionId)
         cancelPendingSync(sessionId: sessionId)
-        await forgetRemovedSessionState(sessionId: sessionId)
         hiddenSessionIds.remove(sessionId)
         await MainActor.run {
             SessionFileWatcherManager.shared.stopWatching(sessionId: sessionId)
@@ -3500,33 +3461,6 @@ actor SessionStore {
         }
 
         publishStateWithoutPrune()
-    }
-
-    /// Remove all app-owned chat state after the repository has authoritatively
-    /// removed a session. This runs on MainActor because the durable recovery
-    /// service, optimistic echo store, and draft stores are UI-owned. Exact
-    /// attachment IDs remain protected by every other live recovery scope, so
-    /// deleting one session cannot remove another session's image file.
-    private func forgetRemovedSessionState(sessionId: String) async {
-        await MainActor.run {
-            // ComposerRecoveryScopeStore owns snapshot attachment cleanup;
-            // this repository teardown only releases the exact app state.
-            _ = ComposerRecoveryScopeStore.shared.forget(sessionID: sessionId)
-            PendingEchoStore.shared.forget(sessionId: sessionId)
-            DraftStore.shared.clear(sessionId: sessionId)
-            AskUserQuestionDraftStore.shared.clear(sessionId: sessionId)
-            ComposerRecoveryScopeStore.shared.drainAttachmentCleanup()
-        }
-    }
-
-    /// Fold a fully merged authoritative session identity into the app-owned
-    /// recovery service. The service compares PID, process-start token, TTY,
-    /// and known terminal host, and migrates exact recovery content when the
-    /// provider instance changes.
-    private func reconcileComposerGeneration(for session: SessionState) async {
-        await MainActor.run {
-            _ = ComposerRecoveryScopeStore.shared.observeAuthoritativeSession(session)
-        }
     }
 
     private func setSessionPhase(
@@ -3562,7 +3496,6 @@ actor SessionStore {
         session.lastActivity = Date()
         session.setPhase(.idle, evidenceSource: .rediscovery)
         sessions[sessionId] = session
-        await reconcileComposerGeneration(for: session)
 
         let cwd = session.cwd
         let agentID = session.agentID
@@ -3710,7 +3643,6 @@ actor SessionStore {
                         refreshed.terminalHost = host
                     }
                     sessions[info.sessionId] = refreshed
-                    await reconcileComposerGeneration(for: refreshed)
                 }
                 if Self.hasTerminalBootstrapMetadataStatus(agentID: info.agentID, pid: info.pid),
                    existing.phase != .ended {
@@ -3782,9 +3714,6 @@ actor SessionStore {
                     if case .set(let pid) = attachment.pid {
                         sessions[info.sessionId]?.processStartToken =
                             TerminalProcessIdentityResolver.startToken(pid: pid)
-                    }
-                    if let refreshed = sessions[info.sessionId] {
-                        await reconcileComposerGeneration(for: refreshed)
                     }
                     if attachment.refreshesActivityFromTranscript,
                        let path = rediscoveryProvider?
@@ -3914,7 +3843,6 @@ actor SessionStore {
                 session.sessionName = zedTitle
             }
             sessions[info.sessionId] = session
-            await reconcileComposerGeneration(for: session)
             // Rows inside a shared app process fire no turn hooks of their
             // own, so their transcript is the only live signal and the
             // provider asks for a watcher. Rows with their own process report
@@ -4262,7 +4190,6 @@ actor SessionStore {
                 Self.logger.debug("Removing dead session: \(sessionId.prefix(8), privacy: .public)")
                 sessions.removeValue(forKey: sessionId)
                 cancelPendingSync(sessionId: sessionId)
-                await forgetRemovedSessionState(sessionId: sessionId)
                 Task { @MainActor in
                     SessionFileWatcherManager.shared.stopWatching(sessionId: sessionId)
                 }
@@ -4280,7 +4207,6 @@ actor SessionStore {
                     Self.logger.debug("Removing empty dead session: \(sessionId.prefix(8), privacy: .public)")
                     sessions.removeValue(forKey: sessionId)
                     cancelPendingSync(sessionId: sessionId)
-                    await forgetRemovedSessionState(sessionId: sessionId)
                     Task { @MainActor in
                         SessionFileWatcherManager.shared.stopWatching(sessionId: sessionId)
                     }
@@ -4359,7 +4285,6 @@ actor SessionStore {
                 Self.logger.debug("Pruning duplicate PID session: \(staleId.prefix(8), privacy: .public)")
                 sessions.removeValue(forKey: staleId)
                 cancelPendingSync(sessionId: staleId)
-                await forgetRemovedSessionState(sessionId: staleId)
                 Task { @MainActor in
                     SessionFileWatcherManager.shared.stopWatching(sessionId: staleId)
                 }

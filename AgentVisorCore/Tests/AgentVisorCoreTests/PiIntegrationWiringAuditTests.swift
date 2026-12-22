@@ -87,138 +87,6 @@ final class PiIntegrationWiringAuditTests: XCTestCase {
         XCTAssertTrue(watcher.contains("provider.transcriptURL(sessionId: sessionId, cwd: cwd).path"))
     }
 
-    func testWindowChatGroupsPiTurnsByDefaultWithRawStreamEscapeHatch() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let chat = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Views/ChatView.swift"
-        ))
-        let windowChat = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/WindowChatView.swift"
-        ))
-        let settings = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/SettingsWindowView.swift"
-        ))
-
-        XCTAssertTrue(chat.contains("func piGroupedTimelineRows"))
-        XCTAssertTrue(chat.contains("PiTurnGrouper.group"))
-        XCTAssertTrue(windowChat.contains("session?.agentID == .pi"))
-        XCTAssertTrue(windowChat.contains("collapsePiTurns"))
-        XCTAssertTrue(windowChat.contains("piGroupedTimelineRows"))
-        XCTAssertTrue(settings.contains("Group Pi turns"))
-        XCTAssertTrue(settings.contains("keyPath: \\.collapsePiTurns"))
-    }
-
-    func testPiWorkedHeaderCountsActionsWithoutCountingReasoning() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let table = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/ChatTableView.swift"
-        ))
-
-        XCTAssertTrue(table.contains("PiTurnActivitySummarizer.summarize"))
-        XCTAssertTrue(table.contains("turnCountLabel"))
-        XCTAssertTrue(table.contains("countLabel: row.turnCountLabel"))
-    }
-
-    func testPiReasoningIsNestedAndMarkdownRendered() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let chat = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Views/ChatView.swift"
-        ))
-        let table = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/ChatTableView.swift"
-        ))
-
-        XCTAssertTrue(chat.contains("PiReasoningGroupView"))
-        XCTAssertTrue(chat.contains("makePiReasoningGroup"))
-        XCTAssertTrue(chat.contains("Reasoning ("))
-        XCTAssertTrue(chat.contains("MarkdownText(markdown"))
-        XCTAssertTrue(table.contains("PiReasoningGroupView.sentinelToolName"))
-    }
-
-    func testPiToolRowsUseProviderAwarePresentation() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let chat = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Views/ChatView.swift"
-        ))
-        let table = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/ChatTableView.swift"
-        ))
-
-        XCTAssertTrue(chat.contains("ToolPresentationPolicy.presentation"))
-        XCTAssertTrue(chat.contains("agent: agentID"))
-        XCTAssertTrue(table.contains("agentID: agentID"))
-        XCTAssertTrue(table.contains("agentID: row.agentID"))
-    }
-
-    func testExpandedPiWorkBatchesAdjacentActionsWithDrillDown() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let table = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/ChatTableView.swift"
-        ))
-
-        XCTAssertTrue(table.contains("PiToolBatchPlanner.groups"))
-        XCTAssertTrue(table.contains("batchedItems"))
-        XCTAssertTrue(table.contains("PiToolBatchView"))
-        XCTAssertTrue(table.contains("MessageItemView("))
-        XCTAssertTrue(table.contains("@Environment(\\.openToolDetail)"))
-        XCTAssertTrue(table.contains(".environment(\\.openToolDetail, openToolDetail)"))
-    }
-
-    func testPiPaginationAlignsToPromptBoundaries() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let windowChat = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/WindowChatView.swift"
-        ))
-
-        XCTAssertTrue(windowChat.contains("sliceAlignedToPrompt"))
-        XCTAssertTrue(windowChat.contains("promptIndices"))
-        XCTAssertTrue(windowChat.contains("collapsePiTurns"))
-    }
-
-    func testGroupedLivePiTurnSuppressesDuplicateProcessingIndicator() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let windowChat = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/WindowChatView.swift"
-        ))
-
-        XCTAssertTrue(windowChat.contains("hasLiveTurnHeader"))
-        XCTAssertTrue(windowChat.contains("!viewModel.hasLiveTurnHeader"))
-    }
-
-    func testPiConversationProseUsesSharedChatContentRail() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let chat = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Views/ChatView.swift"
-        ))
-        let table = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/ChatTableView.swift"
-        ))
-
-        XCTAssertTrue(table.contains("MainContentRailLayout.resolve"))
-        XCTAssertFalse(chat.contains("ChatMessageReadableWidth"))
-    }
-
-    func testExpandedPiWorkRowsAreVisuallyNested() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let table = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/ChatTableView.swift"
-        ))
-
-        XCTAssertTrue(table.contains("row.agentID == .pi && row.groupingDepth == 1"))
-        XCTAssertTrue(table.contains(".padding(.leading, workIndent)"))
-    }
-
-    func testCollapsedPiWorkPinsFailuresAndApprovals() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let table = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/ChatTableView.swift"
-        ))
-
-        XCTAssertTrue(table.contains("alwaysVisibleChildren:"))
-        XCTAssertTrue(table.contains("piAlwaysVisibleIssueIds"))
-        XCTAssertTrue(table.contains(".waitingForApproval"))
-    }
-
     func testPiTranscriptRenameIsAuthoritativeInSharedMetadataMerge() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
         let providerProtocol = try String(contentsOf: root.appendingPathComponent(
@@ -245,7 +113,7 @@ final class PiIntegrationWiringAuditTests: XCTestCase {
         XCTAssertTrue(metadataMerge.contains("transcriptTitleAuthority"))
     }
 
-    func testLivePiHookMakesAPreviouslyHistoricalSessionTextSendable() throws {
+    func testLivePiHookRefreshesHistoricalOriginMetadata() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
         let store = try String(contentsOf: root.appendingPathComponent(
             "AgentVisor/Services/State/SessionStore.swift"
@@ -294,7 +162,7 @@ final class PiIntegrationWiringAuditTests: XCTestCase {
         )
     }
 
-    func testApprovalFallbackSharesTheChatTransportLaneAndOperationIdentity() throws {
+    func testApprovalFallbackUsesTheTerminalTransportLaneAndOperationIdentity() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
         let monitor = try String(contentsOf: root.appendingPathComponent(
             "AgentVisor/Services/Session/SessionMonitor.swift"
@@ -306,89 +174,6 @@ final class PiIntegrationWiringAuditTests: XCTestCase {
         XCTAssertTrue(monitor.contains("terminateActiveProcesses"))
         XCTAssertTrue(monitor.contains("TerminalProcessIdentityResolver"))
         XCTAssertTrue(monitor.contains("await Self.sendTUIKey"))
-    }
-
-    func testPiComposerUsesProviderAwareImagePathSubmission() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let sender = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Chat/SessionSender.swift"
-        ))
-        let imageSender = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Chat/ImagePasteSender.swift"
-        ))
-        let composer = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/WindowComposer.swift"
-        ))
-
-        // The route itself is covered by behaviour now, in SessionStateBehaviourTests: no terminal
-        // gives no route, Claude with a terminal attaches, Pi with a terminal prompts with a path,
-        // and Cursor has no route at all.
-
-        for source in [composer] {
-            XCTAssertTrue(source.contains("session.imageSubmissionRoute != .unavailable"))
-            XCTAssertTrue(source.contains("scheduleAttachmentCleanup("))
-            XCTAssertFalse(source.contains("guard session.agentID != .pi else { return }"))
-        }
-        XCTAssertTrue(sender.contains("case .terminalPathPrompt:"))
-        XCTAssertTrue(sender.contains("PiImagePromptComposer.compose("))
-        XCTAssertTrue(sender.contains("imagePaths: attachments.map { $0.url.path }"))
-        XCTAssertTrue(sender.contains("postImageDeliveryFailure(for: session)"))
-        XCTAssertFalse(sender.contains("let effectiveAttachments = session.agentID == .pi ? [] : attachments"))
-        XCTAssertTrue(imageSender.contains("ImageAttachmentRetentionPolicy.staleFileAge"))
-    }
-
-    func testPiWindowComposerEchoesTheExactPathPromptBeforeTranscriptSync() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let composer = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/WindowComposer.swift"
-        ))
-
-        XCTAssertTrue(composer.contains("let pendingEchoText: String?"))
-        XCTAssertTrue(composer.contains("case .terminalPathPrompt:"))
-        XCTAssertTrue(composer.contains("PiImagePromptComposer.compose("))
-        XCTAssertTrue(composer.contains("imagePaths: currentAttachments.map { $0.url.path }"))
-        // Keep this wiring audit format-independent: the production call also
-        // carries exact image references for Pi's terminal-path prompt, so
-        // Swift's multiline formatting is intentional.
-        XCTAssertTrue(composer.contains("PendingEchoStore.shared.push("))
-        XCTAssertTrue(composer.contains("sessionId: session.sessionId"))
-        XCTAssertTrue(composer.contains("text: pendingEchoText"))
-        XCTAssertTrue(composer.contains("imageReferences: currentAttachments.map { $0.url.path }"))
-    }
-
-    func testPiUsesTheSharedWindowChatWithProviderAwareImageInput() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let providerProtocol = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Agents/AgentProvider.swift"
-        ))
-        let piProvider = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Agents/PiAgentProvider.swift"
-        ))
-        let browserModel = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/MainWindowViewModel.swift"
-        ))
-        let workspace = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/SessionWorkspaceDetail.swift"
-        ))
-        let windowChat = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/WindowChatView.swift"
-        ))
-        let composer = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/WindowComposer.swift"
-        ))
-        let sender = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Chat/SessionSender.swift"
-        ))
-
-        XCTAssertTrue(providerProtocol.contains("nonisolated var canRenderChat: Bool { get }"))
-        XCTAssertTrue(providerProtocol.contains("nonisolated var canRenderChat: Bool { false }"))
-        XCTAssertTrue(piProvider.contains("nonisolated let canRenderChat = true"))
-        XCTAssertTrue(browserModel.contains("canEnterChat: provider?.canRenderChat == true"))
-        XCTAssertTrue(workspace.contains("ChatViewHost(sessionId: sessionId)"))
-        XCTAssertTrue(windowChat.contains("WindowComposer("))
-        XCTAssertFalse(workspace.contains("session.agentID == .claudeCode"))
-        XCTAssertTrue(composer.contains("session.imageSubmissionRoute != .unavailable"))
-        XCTAssertTrue(sender.contains("PiImagePromptComposer.compose("))
     }
 
     func testBundledPiExtensionMaintainsOneSessionScopedHeartbeat() throws {

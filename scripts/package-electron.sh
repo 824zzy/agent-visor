@@ -22,7 +22,17 @@ else
     IDENTITY="${AV_RELEASE_SIGN_IDENTITY:-$AGENT_VISOR_RELEASE_IDENTITY}"
 fi
 TEAM_IDENTIFIER="${AV_RELEASE_TEAM_ID:-}"
-EXPECTED_MODE="$(release_build_mode "$IDENTITY" "$TEAM_IDENTIFIER")"
+# Local development may sign with the self-signed dev identity from
+# scripts/dev-sign-setup.sh so Accessibility grants survive rebuilds. It is
+# deliberately outside release_build_mode: a dev-signed app is never a
+# publishable candidate, and the identity must be requested explicitly with
+# AV_SIGN_IDENTITY="AgentVisor Dev".
+DEV_IDENTITY="${AV_DEV_CERT:-AgentVisor Dev}"
+if [[ "$IDENTITY" == "$DEV_IDENTITY" && -z "$TEAM_IDENTIFIER" ]]; then
+    EXPECTED_MODE="local-dev"
+else
+    EXPECTED_MODE="$(release_build_mode "$IDENTITY" "$TEAM_IDENTIFIER")"
+fi
 if [[ -n "${AV_RELEASE_BUILD_MODE:-}" && "$AV_RELEASE_BUILD_MODE" != "$EXPECTED_MODE" ]]; then
     echo "ERROR: requested Electron build mode '$AV_RELEASE_BUILD_MODE' does not match the signing policy '$EXPECTED_MODE'" >&2
     exit 1
@@ -36,6 +46,17 @@ case "$BUILD_MODE" in
             exit 1
         fi
         CODESIGN_IDENTITY="-"
+        CODESIGN_TIMESTAMP=(--timestamp=none)
+        ;;
+    local-dev)
+        if ! security find-identity -v -p codesigning \
+            "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null \
+            | grep -Fq "\"$IDENTITY\""; then
+            echo "ERROR: development signing identity is unavailable: $IDENTITY" >&2
+            echo "       Run scripts/dev-sign-setup.sh once to create it." >&2
+            exit 1
+        fi
+        CODESIGN_IDENTITY="$IDENTITY"
         CODESIGN_TIMESTAMP=(--timestamp=none)
         ;;
     self-signed)
@@ -242,6 +263,7 @@ mkdir -p "$RESOURCES/AgentIntegrations"
 for integration in \
     agent-visor-state.py \
     agent-visor-codex-state.py \
+    agent-visor-antigravity-state.py \
     agent-visor-state-auggie.sh \
     agent-visor-pi.ts.txt; do
     if [[ ! -f "$ROOT/AgentVisor/Resources/$integration" ]]; then

@@ -15,7 +15,6 @@ import Foundation
 /// settings remains a separate context inside the same NSWindow.
 enum WindowMode {
     case sessions
-    case chat
     case settings
 }
 
@@ -28,7 +27,7 @@ struct SessionBrowserScrollRequest: Equatable {
 final class MainWindowViewModel: ObservableObject {
     /// Current live/recent session lookup. Browser rows carry only their
     /// lightweight `SessionBrowserItem`; this dictionary is consulted only
-    /// for navigation and the explicitly entered Chat destination.
+    /// for navigation.
     @Published private(set) var sessionsById: [String: SessionState] = [:]
     @Published var searchQuery = "" {
         didSet {
@@ -52,18 +51,6 @@ final class MainWindowViewModel: ObservableObject {
     /// Sourced from persistence (hidden rows aren't in the published session
     /// array), refreshed on every hide/unhide.
     @Published private(set) var hiddenSessions: [HiddenSessionEntry] = MainWindowSettings.hiddenSessions()
-    /// The selected id identifies the full-window Chat destination.
-    /// The Sessions browser stays mounted so Back restores its state.
-    @Published var selectedSessionId: String? {
-        didSet {
-            if let id = selectedSessionId {
-                MainWindowSettings.setLastSessionId(id)
-                if let session = sessionsById[id] {
-                    SessionNavigationRecencyStore.shared.record(session)
-                }
-            }
-        }
-    }
     @Published var mode: WindowMode = .sessions
     private var cancellables: Set<AnyCancellable> = []
     private var historicalCodexItemsById: [String: SessionBrowserItem] = [:]
@@ -74,29 +61,11 @@ final class MainWindowViewModel: ObservableObject {
     /// SessionStore publishes on every assistant token (lastActivity /
     /// lastContextTokens tick); without dedupe the browser would
     /// re-render at streaming frequency, and SwiftUI's per-row ForEach
-    /// diff would deep-copy each SessionState (which contains the
-    /// entire chatItems array) on every publish — pinning the main
-    /// thread at 99% CPU.
+    /// diff would deep-copy each SessionState on every publish — pinning
+    /// the main thread at 99% CPU.
     private var lastBrowserFingerprint: String = ""
 
     init() {
-        // Boot with no Chat destination so conversation work doesn't
-        // auto-load a multi-hundred-megabyte JSONL on launch. This
-        // matches Codex / Claude Desktop's "instant window, lazy
-        // chat" boot. Entering Chat is always explicit.
-        //
-        // Test escape hatch: setting `AV_AUTOSELECT_LAST=1` in the
-        // environment auto-restores the last session — used by the
-        // pagination stress test to deterministically open a giant
-        // session without UI scripting. Off by default in user
-        // builds.
-        if Foundation.ProcessInfo.processInfo.environment["AV_AUTOSELECT_LAST"] == "1",
-           let stored = MainWindowSettings.lastSessionId() {
-            selectedSessionId = stored
-            mode = .chat
-        } else {
-            selectedSessionId = nil
-        }
         SessionStore.shared.sessionsPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] sessions in
@@ -114,7 +83,7 @@ final class MainWindowViewModel: ObservableObject {
 
     /// Only the fields the browser row and ordering policy render. Excludes
     /// rapidly-changing scalars (lastContextTokens, totalInputTokens,
-    /// chatItems, etc.) so streaming doesn't republish.
+    /// etc.) so streaming doesn't republish.
     private static func browserFingerprint(_ sessions: [SessionState]) -> String {
         var s = ""
         s.reserveCapacity(sessions.count * 80)
@@ -169,7 +138,7 @@ final class MainWindowViewModel: ObservableObject {
     private func refresh(from rawSessions: [SessionState]) {
         let snapshot = SidebarSessionListBuilder.build(
             from: rawSessions,
-            selectedSessionId: selectedSessionId
+            selectedSessionId: nil
         )
         let fingerprint = Self.browserFingerprint(snapshot.visibleSessions)
         if fingerprint == lastBrowserFingerprint { return }
@@ -177,13 +146,6 @@ final class MainWindowViewModel: ObservableObject {
 
         sessionsById = snapshot.sessionsById
         rebuildBrowser(interaction: .backgroundResultsChanged)
-
-        let allIds = Set(browserItemsById.keys)
-        if let current = selectedSessionId, !allIds.contains(current) {
-            selectedSessionId = nil
-            if mode == .chat { mode = .sessions }
-        }
-        // Full conversation parsing remains lazy until Chat is entered.
     }
 
     func refreshHistoricalSessions() {
@@ -218,7 +180,6 @@ final class MainWindowViewModel: ObservableObject {
                         sortDate: Date(timeIntervalSince1970: TimeInterval(thread.updatedAt)),
                         isHistorical: true,
                         transcriptPath: thread.rolloutPath,
-                        canEnterChat: false,
                         canOpenOriginal: true
                     )
                     return (thread.id, item)
@@ -285,7 +246,6 @@ final class MainWindowViewModel: ObservableObject {
             sortDate: Self.sortKey(for: session),
             isHistorical: false,
             transcriptPath: nil,
-            canEnterChat: provider?.canRenderChat == true,
             canOpenOriginal: session.phase != .ended && session.origin != .visorSpawned
         )
     }
@@ -350,43 +310,21 @@ final class MainWindowViewModel: ObservableObject {
         )
     }
 
-    func activateKeyboardCursor(alternate: Bool = false) {
+    func activateKeyboardCursor() {
         guard let keyboardCursorSessionId else { return }
-        activateSession(
-            keyboardCursorSessionId,
-            alternate: alternate
-        )
+        activateSession(keyboardCursorSessionId)
     }
 
-    func activateSession(
-        _ sessionId: String,
-        alternate: Bool = false
-    ) {
+    func activateSession(_ sessionId: String) {
         guard let item = browserItemsById[sessionId] else { return }
         switch SessionBrowserPrimaryActionPolicy.action(
-            canEnterChat: item.canEnterChat,
-            canOpenOriginal: item.canOpenOriginal,
-            alternate: alternate
+            canOpenOriginal: item.canOpenOriginal
         ) {
-        case .enterChat:
-            enterChat(sessionId)
         case .openOriginal:
             openOriginal(sessionId)
         case .none:
             break
         }
-    }
-
-    func enterChat(_ sessionId: String) {
-        guard browserItemsById[sessionId]?.canEnterChat == true else { return }
-        keyboardCursorSessionId = sessionId
-        selectedSessionId = sessionId
-        mode = .chat
-    }
-
-    func leaveChat() {
-        mode = .sessions
-        selectedSessionId = nil
     }
 
     func openOriginal(_ sessionId: String) {
@@ -404,13 +342,11 @@ final class MainWindowViewModel: ObservableObject {
     }
 
     func prepareForSessionBrowser() {
-        selectedSessionId = nil
         mode = .sessions
         searchFocusRequest &+= 1
     }
 
     func prepareForUpdateSettings() {
-        selectedSessionId = nil
         selectedSettingsCategory = .general
         mode = .settings
         settingsUpdateRevealRequest &+= 1
@@ -428,7 +364,6 @@ final class MainWindowViewModel: ObservableObject {
             agentRaw: item.agentID.rawValue
         )
         hiddenSessions = MainWindowSettings.hiddenSessions()
-        if selectedSessionId == sessionId { selectedSessionId = nil }
         rebuildBrowser(interaction: .backgroundResultsChanged)
     }
 
@@ -449,8 +384,16 @@ final class MainWindowViewModel: ObservableObject {
         openOriginal(ids[position])
     }
 
-    func selectSession(_ sessionId: String) {
-        enterChat(sessionId)
+    /// Show the Sessions browser with the keyboard cursor on `sessionId`.
+    func revealSession(_ sessionId: String) {
+        mode = .sessions
+        guard browserSelection.orderedSessionIds.contains(sessionId) else { return }
+        keyboardCursorSessionId = sessionId
+        nextBrowserScrollRequestID &+= 1
+        browserScrollRequest = SessionBrowserScrollRequest(
+            requestID: nextBrowserScrollRequestID,
+            sessionId: sessionId
+        )
     }
 
     // MARK: - Hide / delete
@@ -461,7 +404,6 @@ final class MainWindowViewModel: ObservableObject {
         guard let session = sessionsById[sessionId] else { return }
         let title = session.displayTitle
         let agentRaw = session.agentID.rawValue
-        if selectedSessionId == sessionId { selectedSessionId = nil }
         Task {
             await SessionStore.shared.hideSession(id: sessionId, title: title, agentRaw: agentRaw)
             await MainActor.run {
@@ -513,7 +455,6 @@ struct SessionBrowserItem: Identifiable, Equatable {
     let sortDate: Date
     let isHistorical: Bool
     let transcriptPath: String?
-    let canEnterChat: Bool
     let canOpenOriginal: Bool
 
     init(
@@ -530,7 +471,6 @@ struct SessionBrowserItem: Identifiable, Equatable {
         sortDate: Date,
         isHistorical: Bool,
         transcriptPath: String?,
-        canEnterChat: Bool,
         canOpenOriginal: Bool
     ) {
         self.id = sessionId
@@ -547,14 +487,13 @@ struct SessionBrowserItem: Identifiable, Equatable {
         self.sortDate = sortDate
         self.isHistorical = isHistorical
         self.transcriptPath = transcriptPath
-        self.canEnterChat = canEnterChat
         self.canOpenOriginal = canOpenOriginal
     }
 }
 
 /// Lightweight window-side group. Stores only row IDs/metadata, not
 /// `SessionState`, so `ForEach` keypath reads stay cheap even when a
-/// session has a very large chat history.
+/// session has a very large transcript.
 struct SidebarFlatRowGroup: Identifiable, Equatable {
     let id: String
     let kind: SidebarPathGroupKind

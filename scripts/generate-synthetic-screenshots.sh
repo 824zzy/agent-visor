@@ -34,16 +34,15 @@ fi
 assert_fixture_copy() {
     local copy
     local required_copy=(
-        "Search all sessions"
+        "Search sessions"
         "Needs you"
-        "Ready to continue"
-        "In progress"
-        "History"
+        "Ready · Unopened"
+        "Working"
+        "Saved"
+        "Can’t open until Agent Visor can check it"
         "Open in Codex"
-        "Open in Claude Code"
-        "Open in Cursor"
-        "Open in Pi"
-        "Open Chat"
+        "Resume"
+        "Actions"
         "Accessibility"
         "Notifications"
         "Content size"
@@ -205,13 +204,11 @@ render() {
 assert_fixture_copy
 mkdir -p "$PROJECT_DIR/screenshots"
 
-# These four images are the tracked release-facing surfaces.
+# These three images are the tracked release-facing surfaces.
 assert_surface menubar
 render menubar 100 1800,84 "$PROJECT_DIR/screenshots/menubar-sessions.png"
 assert_surface sessions
 render sessions 100 1600,1000 "$PROJECT_DIR/screenshots/session-browser.png"
-assert_surface chat
-render chat 100 1600,1000 "$PROJECT_DIR/screenshots/chat.png"
 assert_surface settings
 render settings 100 1200,900 "$PROJECT_DIR/screenshots/settings.png"
 
@@ -231,8 +228,6 @@ assert_surface menubar
 render menubar 250 1800,84 "$qa_dir/menubar-250.png"
 assert_surface sessions
 render sessions 250 1600,1400 "$qa_dir/sessions-250.png"
-assert_surface chat
-render chat 250 1600,1400 "$qa_dir/chat-250.png"
 assert_surface settings
 render settings 250 1200,900 "$qa_dir/settings-250.png"
 

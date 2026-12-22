@@ -4,8 +4,6 @@ import os from "node:os";
 import {
   appSettingsPatchSchema,
   appSettingsSchema,
-  chatVisibilitySchema,
-  defaultChatVisibility,
   type AppSettings,
   type AppSettingsPatch,
 } from "@agent-visor/protocol";
@@ -31,7 +29,6 @@ const defaults: AppSettings = {
   editorPreference: "auto",
   observedWindowHours: 42,
   launchAtLogin: false,
-  chatVisibility: { ...defaultChatVisibility },
 };
 
 export class SettingsRepository {
@@ -53,9 +50,10 @@ export class SettingsRepository {
     const file = path.join(options.root, "settings.json");
     try {
       const stored = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-      const storedSettings = record(stored.settings);
+      const storedSettings = withoutRetiredSettings(record(stored.settings));
       const needsDefaults = storedSettings != null
-        && Object.keys(defaults).some((key) => !Object.hasOwn(storedSettings, key));
+        && (Object.keys(defaults).some((key) => !Object.hasOwn(storedSettings, key))
+          || retiredSettingKeys.some((key) => Object.hasOwn(record(stored.settings) ?? {}, key)));
       const legacy = await restorePreservedLegacy(record(stored.legacy) ?? {}, options.root);
       const repository = new SettingsRepository(
         file,
@@ -157,9 +155,8 @@ async function restorePreservedLegacy(
   const hasDisplay = Object.hasOwn(legacy, "screenSelectionMode")
     && (legacy.screenSelectionMode !== "specificScreen"
       || Object.hasOwn(legacy, "selectedScreenIdentifier"));
-  const hasChatVisibility = Object.hasOwn(legacy, "chatVisibility");
   if (typeof legacy.__rawPlistBase64 !== "string"
-      || (hasDisplay && Object.hasOwn(legacy, "fullScreenPolicy") && hasChatVisibility)) {
+      || (hasDisplay && Object.hasOwn(legacy, "fullScreenPolicy"))) {
     return legacy;
   }
   const plist = path.join(scratchRoot, "preserved-legacy-settings.plist");
@@ -180,14 +177,6 @@ async function restorePreservedLegacy(
     }
     restored.screenSelectionMode ??= "automatic";
     restored.fullScreenPolicy ??= "onDemand";
-    if (!hasChatVisibility) {
-      const extracted = await runProcess(
-        "/usr/bin/plutil",
-        ["-extract", "chatVisibility", "raw", "-o", "-", plist],
-        { deadlineMs: 1_000, maxOutputBytes: 1_048_576 },
-      );
-      restored.chatVisibility = extracted.status === "success" ? extracted.stdout.trim() : null;
-    }
   } finally {
     await rm(plist, { force: true });
   }
@@ -210,7 +199,7 @@ export async function readLegacyDefaults(
     "appearance", "chatFontScale", "pillsEnabled", "codexUsageGlanceEnabled",
     "claudeUsageGlanceEnabled", "notificationSound", "hotkeyTrigger", "customHotkeyCombo",
     "sessionShortcutModifierFamily", "editorPreference", "observedWindowHours",
-    "screenSelectionMode", "selectedScreenIdentifier", "fullScreenPolicy", "chatVisibility",
+    "screenSelectionMode", "selectedScreenIdentifier", "fullScreenPolicy",
   ];
   for (const key of keys) {
     const extracted = await runProcess(
@@ -263,7 +252,6 @@ function migrate(legacy: Record<string, unknown>): AppSettings {
       168,
     )),
     launchAtLogin: defaults.launchAtLogin,
-    chatVisibility: migratedChatVisibility(legacy.chatVisibility),
   });
 }
 
@@ -290,15 +278,17 @@ function migratedFullScreenPolicy(value: unknown): AppSettings["fullScreenPolicy
   return oneOf(value, ["onDemand", "alwaysHide", "alwaysShow"]) ?? "onDemand";
 }
 
-function migratedChatVisibility(value: unknown): AppSettings["chatVisibility"] {
-  try {
-    const decoded = typeof value === "string"
-      ? JSON.parse(Buffer.from(value, "base64").toString("utf8"))
-      : value;
-    return chatVisibilitySchema.parse(record(decoded) ?? {});
-  } catch {
-    return { ...defaultChatVisibility };
-  }
+// Settings files written before the in-app transcript view was removed may
+// still carry its visibility key; the strict schema would otherwise reject them.
+const retiredSettingKeys = ["chatVisibility"] as const;
+
+function withoutRetiredSettings(
+  value: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!value) return value;
+  const current = { ...value };
+  for (const key of retiredSettingKeys) delete current[key];
+  return current;
 }
 
 function rawValue(value: string): string | number | boolean {

@@ -145,7 +145,7 @@ it("publishes a streamed Paseo question while unrelated discovery is stalled", a
       section: "needs_you", sourceProfile: "claude-copilot", canOpenOwner: true,
     });
     let focused: unknown;
-    repository.setControls({ focus: async session => { focused = session.controlTarget; }, send: async () => undefined });
+    repository.setControls({ focus: async session => { focused = session.controlTarget; } });
     expect(await repository.focusSession("paseo:srv_fixture:agent_one")).toBeUndefined();
     expect(focused).toEqual({ kind: "url", url: "paseo://h/srv_fixture/agent/agent_one" });
   } finally {
@@ -162,7 +162,8 @@ it("keeps a legacy connection-scoped Paseo directory live for a custom-profile q
   try {
     await repository.refresh();
     f.update({ ...base, updatedAt: "2026-10-30T20:00:01.000Z", pendingPermissions: [{}], attentionReason: "permission" });
-    await expect.poll(() => menuPresentation(repository.current(), []).pills[0]?.phase,
+    // Pin the clock: the menu hides sessions older than seven days.
+    await expect.poll(() => menuPresentation(repository.current(), [], Date.parse("2026-10-30T20:00:02.000Z")).pills[0]?.phase,
       { interval: 5, timeout: 200 }).toBe("needs_you");
     expect(repository.current().sessions[0]?.sourceProfile).toBe("claude-copilot");
     // Legacy directory slots belong to this connection and have no release RPC.

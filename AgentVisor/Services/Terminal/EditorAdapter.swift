@@ -25,22 +25,6 @@ struct EditorAdapter: TerminalAdapter {
     let bundleID: String
     let displayName: String
 
-    func sendText(_ text: String, toSession session: SessionState) -> Bool {
-        // Cursor: AX-write the message into the chat input + Return
-        // key via CGEventPostToPid (which delivers to a specific pid
-        // without requiring frontmost). agent-visor stays in focus.
-        // Verified 2026-05-20: JSONL grows with the user message and
-        // assistant response; Cursor remains backgrounded.
-        if bundleID == CursorAXSender.cursorBundleID {
-            return CursorAXSender.send(text: text, toSession: session)
-        }
-        // VS Code stable / Insiders: no equivalent AX shape verified
-        // yet — likely works with the same approach (Anthropic's
-        // extension shares code with the Cursor variant), but needs
-        // a separate empirical check before enabling.
-        return false
-    }
-
     @discardableResult
     private func runOsa(source: String) -> Bool {
         let proc = Process()

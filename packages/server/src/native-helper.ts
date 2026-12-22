@@ -8,11 +8,12 @@ import { saveNativeHelperDiagnostic } from "./native-helper-diagnostics.js";
 import { navigationRecorder } from "./navigation-diagnostics.js";
 import {
   NATIVE_HELPER_MAX_FRAME_BYTES,
-  NATIVE_HELPER_MAX_TEXT_BYTES,
   nativeHelperResponseSchema,
   type AppSettings,
   type NativeHelperFocusTarget,
+  type NativeHelperCursorClaudeTabTarget,
   type NativeHelperCodexThreadTarget,
+  type NativeHelperAntigravityConversationTarget,
   type NativeHelperClaudeAttachTarget,
   type NativeHelperGhosttyResumeDispatch,
   type NativeHelperGhosttyResumeTarget,
@@ -66,16 +67,14 @@ export interface NativeHelperAdapter {
     menuBarIconEnabled?: AppSettings["menuBarIconEnabled"],
   ): Promise<void>;
   focus(target: NativeHelperFocusTarget): Promise<void>;
+  focusCursorClaudeTab?(target: NativeHelperCursorClaudeTabTarget): Promise<void>;
+  focusAntigravityConversation?(target: NativeHelperAntigravityConversationTarget): Promise<void>;
   openCodexThread(target: NativeHelperCodexThreadTarget): Promise<void>;
   /** Attach to a Claude background job in a new window of the running terminal. */
   openClaudeAttach(target: NativeHelperClaudeAttachTarget): Promise<void>;
   openGhosttyResume(target: NativeHelperGhosttyResumeTarget): Promise<NativeHelperGhosttyResumeDispatch>;
   readProcessProvenance(target: NativeHelperProcessProvenanceTarget): Promise<NativeHelperProcessProvenanceResult>;
   focusTerminal(target: NativeHelperTerminalTarget, conversationOnly?: boolean): Promise<void>;
-  sendTerminal(target: NativeHelperTerminalTarget, text: string, submit: boolean): Promise<void>;
-  cancelTerminal(target: NativeHelperTerminalTarget): Promise<void>;
-  /** Send Claude Code's provider-native Shift+Tab to the exact terminal. */
-  cyclePermissionMode(target: NativeHelperTerminalTarget): Promise<void>;
 }
 
 export type NativeHelperEvent = Extract<NativeHelperResponse, { type: "event" }>;
@@ -105,8 +104,8 @@ export class NativeHelperRequestError extends Error {
 /**
  * Serialize one helper request completely before touching the socket. The
  * helper protocol uses a four-byte length prefix around a JSON payload; doing
- * both bounds checks here makes an oversized terminal send fail atomically
- * instead of writing a partial request. The caller owns the generated id so
+ * the bounds check here makes an oversized request fail atomically instead
+ * of writing a partial request. The caller owns the generated id so
  * it can use the same identity for pending/error handling.
  */
 export function serializeNativeHelperRequest(
@@ -114,14 +113,6 @@ export function serializeNativeHelperRequest(
   params?: unknown,
   id = randomUUID(),
 ): { id: string; frame: Buffer } {
-  if (method === "send_terminal" && isRecord(params) && typeof params.text === "string") {
-    const textBytes = Buffer.byteLength(params.text, "utf8");
-    if (textBytes > NATIVE_HELPER_MAX_TEXT_BYTES) {
-      throw new NativeHelperRequestTooLargeError(
-        `Terminal text exceeds the ${NATIVE_HELPER_MAX_TEXT_BYTES}-byte helper limit.`,
-      );
-    }
-  }
   const body = Buffer.from(JSON.stringify({
     version: 1,
     id,
@@ -172,6 +163,7 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     this.ghosttyBindingFocusRequests.push(structuredClone(target));
   }
   readonly focusRequests: NativeHelperFocusTarget[] = [];
+  readonly antigravityConversationRequests: NativeHelperAntigravityConversationTarget[] = [];
   readonly codexThreadRequests: NativeHelperCodexThreadTarget[] = [];
   readonly claudeAttachRequests: NativeHelperClaudeAttachTarget[] = [];
   readonly ghosttyResumeRequests: NativeHelperGhosttyResumeTarget[] = [];
@@ -180,9 +172,6 @@ export class FakeNativeHelper implements NativeHelperAdapter {
   ghosttyResumeError?: Error;
   processProvenanceResult?: NativeHelperProcessProvenanceResult;
   readonly terminalFocusRequests: NativeHelperTerminalTarget[] = [];
-  readonly terminalSendRequests: Array<{ target: NativeHelperTerminalTarget; text: string; submit: boolean }> = [];
-  readonly terminalCancelRequests: NativeHelperTerminalTarget[] = [];
-  readonly cyclePermissionModeRequests: NativeHelperTerminalTarget[] = [];
   presentedPills: NativeHelperPill[] = [];
   presentedNotifications: NativeHelperNotification[] = [];
   presentedNewNotifications = false;
@@ -302,6 +291,10 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     this.focusRequests.push(structuredClone(target));
   }
 
+  async focusAntigravityConversation(target: NativeHelperAntigravityConversationTarget): Promise<void> {
+    this.antigravityConversationRequests.push(structuredClone(target));
+  }
+
   async prepareTerminal(target: NativeHelperTerminalTarget, conversationOnly = true): Promise<void> {
     this.terminalPreparationRequests.push(structuredClone(target));
     this.terminalPreparationPolicies.push(conversationOnly);
@@ -343,18 +336,6 @@ export class FakeNativeHelper implements NativeHelperAdapter {
     this.terminalFocusRequests.push(structuredClone(target));
     this.terminalFocusPolicies.push(conversationOnly);
   }
-
-  async sendTerminal(target: NativeHelperTerminalTarget, text: string, submit: boolean): Promise<void> {
-    this.terminalSendRequests.push(structuredClone({ target, text, submit }));
-  }
-
-  async cancelTerminal(target: NativeHelperTerminalTarget): Promise<void> {
-    this.terminalCancelRequests.push(structuredClone(target));
-  }
-
-  async cyclePermissionMode(target: NativeHelperTerminalTarget): Promise<void> {
-    this.cyclePermissionModeRequests.push(structuredClone(target));
-  }
 }
 
 export class UnavailableNativeHelper implements NativeHelperAdapter {
@@ -369,6 +350,7 @@ export class UnavailableNativeHelper implements NativeHelperAdapter {
   async openAccessibilitySettings(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async presentPills(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async focus(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
+  async focusAntigravityConversation(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async openCodexThread(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async openClaudeAttach(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
   async openGhosttyResume(): Promise<NativeHelperGhosttyResumeDispatch> {
@@ -378,9 +360,6 @@ export class UnavailableNativeHelper implements NativeHelperAdapter {
     throw new Error("The signed native helper is unavailable.");
   }
   async focusTerminal(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
-  async sendTerminal(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
-  async cancelTerminal(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
-  async cyclePermissionMode(): Promise<void> { throw new Error("The signed native helper is unavailable."); }
 }
 
 export async function retryNativeHelperStart<T>(start: () => Promise<T>): Promise<T> {
@@ -533,6 +512,14 @@ export class NativeHelperProcess implements NativeHelperAdapter {
     await this.accepted("focus", { target });
   }
 
+  async focusCursorClaudeTab(target: NativeHelperCursorClaudeTabTarget): Promise<void> {
+    await this.accepted("focus_cursor_claude_tab", { target });
+  }
+
+  async focusAntigravityConversation(target: NativeHelperAntigravityConversationTarget): Promise<void> {
+    await this.accepted("focus_antigravity_conversation", { target });
+  }
+
   async prepareTerminal(target: NativeHelperTerminalTarget, conversationOnly = true): Promise<void> {
     await this.accepted("prepare_terminal", { target, conversationOnly });
   }
@@ -612,18 +599,6 @@ export class NativeHelperProcess implements NativeHelperAdapter {
     await this.accepted("focus_terminal", { target, ...(conversationOnly !== undefined ? { conversationOnly } : {}) });
   }
 
-  async sendTerminal(target: NativeHelperTerminalTarget, text: string, submit: boolean): Promise<void> {
-    await this.accepted("send_terminal", { target, text, submit });
-  }
-
-  async cancelTerminal(target: NativeHelperTerminalTarget): Promise<void> {
-    await this.accepted("cancel_terminal", { target });
-  }
-
-  async cyclePermissionMode(target: NativeHelperTerminalTarget): Promise<void> {
-    await this.accepted("cycle_permission_mode", { target });
-  }
-
   async close(): Promise<void> {
     if (this.closed) return;
     let invalidationError: unknown;
@@ -676,17 +651,24 @@ export class NativeHelperProcess implements NativeHelperAdapter {
     trace("helper_request", { method, requestId: id });
 
     return new Promise<Extract<NativeHelperResponse, { ok: true }>>((resolve, reject) => {
+      // Allow the Cursor helper up to three verified attempts at the tab, then its wait for the message field.
+      const timeoutMs = method === "focus_cursor_claude_tab" ? 12_000 : 3_000;
       const deadline = setTimeout(() => {
         this.pending.delete(id);
         trace("helper_response", { method, requestId: id, outcome: "timeout" });
         reject(new Error(`The native helper did not answer ${method}.`));
-      }, 3_000);
+      }, timeoutMs);
       this.pending.set(id, {
         method,
         resolve: (response) => {
           trace("helper_response", {
             method, requestId: id, outcome: response.ok ? "accepted" : "failed",
-            ...(!response.ok ? { reason: response.error.reason, systemCode: response.error.systemCode } : {}),
+            retriedAfter: response.ok
+              ? "retriedAfter" in response.result ? response.result.retriedAfter : undefined
+              : response.error.retriedAfter,
+            ...(!response.ok ? { reason: response.error.reason, systemCode: response.error.systemCode,
+              windowEvidence: response.error.windowEvidence, tabHitEvidence: response.error.tabHitEvidence,
+              tabStripEvidence: response.error.tabStripEvidence } : {}),
           });
           if (response.ok) resolve(response);
           else reject(new NativeHelperRequestError(

@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 cask "agent-visor" do
-  version "2.9.3"
-  sha256 "ef9d8384bca08f0895456fff07552bad223b3a1d9846b52c689e532d7b00f0a0"
+  version "2.9.4"
+  sha256 "afebc38c974836ff4a1916fa25cb897bfbd50d62e0df8325ea842411287b59e5"
 
   url "https://github.com/824zzy/agent-visor/releases/download/v#{version}/AgentVisor-v#{version}.zip"
   name "Agent Visor"

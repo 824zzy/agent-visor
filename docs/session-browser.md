@@ -7,6 +7,14 @@ Last reviewed: 2026-10-21
 
 The Sessions browser is the full, keyboard-friendly way to find an actionable session, enter Agent Visor Chat, or return to the app that owns it. Chat is an in-window destination, not a modal inspector or permanent split pane.
 
+Known Claude Desktop conversations remain available after a worker restart when
+their exact existing Desktop destination is revalidated. Without current worker
+evidence they belong in Saved, even when their retained shortcut appears in the
+menu bar. A worker disappearing cannot create a Ready completion or confirm live
+presence. Existing unopened completion attention and successful-only acknowledgment
+remain separate from presence. Recovery does not import the entire Desktop catalog
+or replace a verified CLI destination.
+
 The browser optimizes for three tasks:
 
 1. Enter Agent Visor Chat for a visible actionable session with as little input as possible.

@@ -1,45 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_MAX_WIRE_BYTES, serverMessageSchema, type ServerMessage } from "@agent-visor/protocol";
+import { DAEMON_MAX_WIRE_BYTES, serverMessageSchema, type ServerMessage } from "@agent-visor/protocol";
 import { daemonWireLimit, sendDaemonMessage, serializeDaemonMessage } from "./outbound.js";
 
 const page: ServerMessage = {
-  type: "chat_page",
-  sessionId: "session-1",
-  items: [{ id: "answer-1", kind: "assistant", text: "A response" }],
-  hasMoreBefore: false,
-  capabilities: {
-    canSendText: true,
-    canSendImages: false,
-    canCancel: false,
-    canApprove: false,
-    canAnswer: false,
-  },
-  pendingAction: null,
+  type: "session_history_page",
+  sessions: [{
+    id: "closed-1",
+    title: "Closed conversation",
+    subtitle: "Closed terminal conversation",
+    source: "Claude Code",
+    project: "agent-visor",
+    owner: "Ghostty",
+    cwd: "/Users/me/Codes/agent-visor",
+    section: "history",
+    updatedAt: "2026-10-21T18:00:00.000Z",
+    canOpenOwner: false,
+  }],
+  total: 1,
 };
 
-const commands: ServerMessage = {
-  type: "chat_commands",
-  sessionId: "session-1",
-  commands: [{
-    name: "review",
-    aliases: [],
-    description: "Review the current branch",
-    argNames: [],
-    source: "builtin",
-    isHidden: false,
-    opensInTerminalDialog: false,
-  }],
-  truncated: false,
+const snapshot: ServerMessage = {
+  type: "session_snapshot",
+  revision: 3,
+  sessions: [],
 };
 
 describe("daemon outbound protocol seam", () => {
   it("never permits a test limit above the production protocol ceiling", () => {
-    expect(daemonWireLimit(Number.MAX_SAFE_INTEGER)).toBe(CHAT_MAX_WIRE_BYTES);
-    expect(daemonWireLimit(Infinity)).toBe(CHAT_MAX_WIRE_BYTES);
-    expect(daemonWireLimit(0)).toBe(CHAT_MAX_WIRE_BYTES);
-    expect(daemonWireLimit(-1)).toBe(CHAT_MAX_WIRE_BYTES);
-    expect(daemonWireLimit(1.5)).toBe(CHAT_MAX_WIRE_BYTES);
-    expect(daemonWireLimit(CHAT_MAX_WIRE_BYTES - 1)).toBe(CHAT_MAX_WIRE_BYTES - 1);
+    expect(daemonWireLimit(Number.MAX_SAFE_INTEGER)).toBe(DAEMON_MAX_WIRE_BYTES);
+    expect(daemonWireLimit(Infinity)).toBe(DAEMON_MAX_WIRE_BYTES);
+    expect(daemonWireLimit(0)).toBe(DAEMON_MAX_WIRE_BYTES);
+    expect(daemonWireLimit(-1)).toBe(DAEMON_MAX_WIRE_BYTES);
+    expect(daemonWireLimit(1.5)).toBe(DAEMON_MAX_WIRE_BYTES);
+    expect(daemonWireLimit(DAEMON_MAX_WIRE_BYTES - 1)).toBe(DAEMON_MAX_WIRE_BYTES - 1);
   });
 
   it("accepts a message exactly at the configured UTF-8 byte boundary", () => {
@@ -51,10 +44,10 @@ describe("daemon outbound protocol seam", () => {
     expect(serverMessageSchema.parse(JSON.parse(result.data))).toEqual(page);
   });
 
-  it("returns a contextual protocol error for an oversized Chat page", () => {
+  it("returns a contextual protocol error for an oversized History page", () => {
     const result = serializeDaemonMessage(
       page,
-      { requestType: "open_chat", requestId: "open-1", sessionId: "session-1" },
+      { requestType: "get_session_history", requestId: "history-1" },
       Buffer.byteLength(JSON.stringify(page), "utf8") - 1,
     );
 
@@ -63,28 +56,25 @@ describe("daemon outbound protocol seam", () => {
       type: "daemon_error",
       code: "response_too_large",
       message: "Daemon response exceeded the protocol wire limit.",
-      responseType: "chat_page",
-      requestType: "open_chat",
-      requestId: "open-1",
-      sessionId: "session-1",
+      responseType: "session_history_page",
+      requestType: "get_session_history",
+      requestId: "history-1",
     });
   });
 
-  it("returns a contextual protocol error for an oversized slash catalog", () => {
+  it("returns a contextual protocol error for an oversized session snapshot", () => {
     const result = serializeDaemonMessage(
-      commands,
-      { requestType: "get_chat_commands", requestId: "commands-1", sessionId: "session-1" },
-      Buffer.byteLength(JSON.stringify(commands), "utf8") - 1,
+      snapshot,
+      { requestType: "subscribe_sessions" },
+      Buffer.byteLength(JSON.stringify(snapshot), "utf8") - 1,
     );
 
     expect(result.usedFallback).toBe(true);
     expect(result.message).toMatchObject({
       type: "daemon_error",
       code: "response_too_large",
-      responseType: "chat_commands",
-      requestType: "get_chat_commands",
-      requestId: "commands-1",
-      sessionId: "session-1",
+      responseType: "session_snapshot",
+      requestType: "subscribe_sessions",
     });
   });
 
@@ -103,12 +93,12 @@ describe("daemon outbound protocol seam", () => {
 
   it("retains request context when an invalid response has no type", () => {
     const pageResult = serializeDaemonMessage({}, {
-      requestType: "open_chat",
+      requestType: "remove_history_session",
       sessionId: "session-1",
     });
-    const slashResult = serializeDaemonMessage({}, {
-      requestType: "get_chat_commands",
-      requestId: "commands-1",
+    const focusResult = serializeDaemonMessage({}, {
+      requestType: "focus_session",
+      requestId: "focus-1",
       sessionId: "session-1",
     });
 
@@ -116,15 +106,15 @@ describe("daemon outbound protocol seam", () => {
       type: "daemon_error",
       code: "invalid_response",
       message: "Daemon produced an invalid protocol response.",
-      requestType: "open_chat",
+      requestType: "remove_history_session",
       sessionId: "session-1",
     });
-    expect(slashResult.message).toEqual({
+    expect(focusResult.message).toEqual({
       type: "daemon_error",
       code: "invalid_response",
       message: "Daemon produced an invalid protocol response.",
-      requestType: "get_chat_commands",
-      requestId: "commands-1",
+      requestType: "focus_session",
+      requestId: "focus-1",
       sessionId: "session-1",
     });
   });

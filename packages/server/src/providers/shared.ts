@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import type { NativeHelperFocusTarget, NativeHelperTerminalTarget } from "@agent-visor/protocol";
+import type {
+  NativeHelperFocusTarget,
+  NativeHelperTerminalTarget,
+  SessionSummary,
+} from "@agent-visor/protocol";
 import type { ProcessRecord } from "./environment.js";
 
 export function ownerForProcess(pid: number, processes: ProcessRecord[]): string {
@@ -20,10 +24,13 @@ export function ownerForProcess(pid: number, processes: ProcessRecord[]): string
     if (identity.includes("/terminal.app/") || path.basename(process.command) === "Terminal") {
       return "Terminal";
     }
+    if (identity.includes("/visual studio code.app/")
+      || identity.includes("/visual studio code - insiders.app/")) return "VS Code";
     if (identity.includes("/cursor.app/")) return "Cursor";
     if (identity.includes("/zed") && identity.includes(".app/")) return "Zed";
     if (identity.includes("/claude.app/")) return "Claude";
     if (identity.includes("/codex.app/")) return "Codex";
+    if (identity.includes("/antigravity.app/")) return "Antigravity";
     process = byPID.get(process.parentPID);
   }
 
@@ -46,8 +53,14 @@ export function applicationTargetForProcess(
       ? "com.anthropic.claudefordesktop"
       : command.endsWith("/Cursor.app/Contents/MacOS/Cursor")
         ? "com.todesktop.230313mzl4w4u92"
+        : command.endsWith("/Visual Studio Code.app/Contents/MacOS/Code")
+          ? "com.microsoft.VSCode"
+        : command.endsWith("/Visual Studio Code - Insiders.app/Contents/MacOS/Code - Insiders")
+          ? "com.microsoft.VSCodeInsiders"
         : /\/Zed(?: Preview| Nightly| Dev)?\.app\/Contents\/MacOS\/zed$/.test(command)
           ? "dev.zed.Zed"
+        : command.endsWith("/Antigravity.app/Contents/MacOS/Antigravity")
+          ? "com.google.antigravity"
           : undefined;
     if (bundleIdentifier) return { pid: current.pid, bundleIdentifier };
     current = byPID.get(current.parentPID);
@@ -116,4 +129,24 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function iso(value: Date | number): string {
   return new Date(value).toISOString();
+}
+
+export type RunningAgents = NonNullable<SessionSummary["runningAgents"]>;
+
+export function clearRunningAgentsMainReady(agents: RunningAgents): RunningAgents {
+  const { mainReady: _cleared, ...rest } = agents;
+  return rest;
+}
+
+export function markRunningAgentsMainReady(agents: RunningAgents): RunningAgents {
+  return { ...agents, mainReady: true };
+}
+
+export function runningAgentsSubtitle(agents: RunningAgents): string {
+  const count = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
+  return [
+    ...(agents.mainReady === true ? ["Main ready"] : []),
+    count,
+    agents.description,
+  ].filter(Boolean).join(" · ");
 }

@@ -126,7 +126,7 @@ describe("cmux Claude source integration", () => {
     const snapshot = await source.refresh();
 
     expect(snapshot.sessions).toMatchObject([{ id: sessionID, owner: "cmux",
-      sessionState: { turn: "ready", route: "unavailable" } }]);
+      canOpenOwner: false, sessionState: { turn: "ready" } }]);
     expect(menuPresentation(snapshot, [], now.valueOf()).pills).toEqual([]);
   });
 
@@ -136,7 +136,7 @@ describe("cmux Claude source integration", () => {
     environment.cmuxSurface = client.resolve.bind(client);
     const helper = new FakeNativeHelper();
     // The helper is an OS boundary. The real cmux client uses a local socket fixture.
-    const controls = new NativeSessionControls(helper, undefined, undefined, undefined, undefined, undefined,
+    const controls = new NativeSessionControls(helper, undefined,
       undefined, undefined, client.focus.bind(client));
     const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
     source.setControls(controls);
@@ -151,7 +151,6 @@ describe("cmux Claude source integration", () => {
       { method: "surface.focus", params: { window_id: windowId, workspace_id: workspaceId, surface_id: surfaceId } },
     ]);
     expect(helper.terminalFocusRequests).toEqual([]);
-    expect(helper.terminalSendRequests).toEqual([]);
     expect(helper.claudeAttachRequests).toEqual([]);
   });
 
@@ -160,8 +159,7 @@ describe("cmux Claude source integration", () => {
     const environment = new CmuxEnvironment(); environment.cmuxSurface = client.resolve.bind(client);
     const helper = new FakeNativeHelper();
     const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
-    source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, client.focus.bind(client)));
+    source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined, client.focus.bind(client)));
     await source.refresh();
     const effects: unknown[] = [];
     await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: sessionID }, source,
@@ -172,7 +170,6 @@ describe("cmux Claude source integration", () => {
     expect(requests.filter(r => r.method !== "system.identify")).toEqual([
       { method: "surface.focus", params: { window_id: windowId, workspace_id: workspaceId, surface_id: surfaceId } },
     ]);
-    expect(helper.terminalSendRequests).toEqual([]);
     expect(helper.claudeAttachRequests).toEqual([]);
   });
 
@@ -188,8 +185,7 @@ describe("cmux Claude source integration", () => {
       }] : [],
     }) });
     const source = new SessionRepository([paseo, new ClaudeProvider(environment)], { now: () => now });
-    source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, client.focus.bind(client)));
+    source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined, client.focus.bind(client)));
     expect(menuPresentation(await source.refresh(), [], now.valueOf()).pills)
       .toMatchObject([{ id: sessionID, phase: "ready", owner: "cmux" }]);
 
@@ -201,7 +197,6 @@ describe("cmux Claude source integration", () => {
       { method: "surface.focus", params: { window_id: windowId, workspace_id: workspaceId, surface_id: surfaceId } },
     ]);
     expect(helper.terminalFocusRequests).toEqual([]);
-    expect(helper.terminalSendRequests).toEqual([]);
     expect(helper.claudeAttachRequests).toEqual([]);
   });
 
@@ -212,8 +207,7 @@ describe("cmux Claude source integration", () => {
     const environment = new CmuxEnvironment(); environment.cmuxSurface = client.resolve.bind(client);
     const helper = new FakeNativeHelper();
     const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
-    source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, client.focus.bind(client)));
+    source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined, client.focus.bind(client)));
     expect(menuPresentation(await source.refresh(), [], now.valueOf()).pills)
       .toMatchObject([{ id: sessionID, owner: "cmux" }]);
     const effects: unknown[] = [];
@@ -224,7 +218,6 @@ describe("cmux Claude source integration", () => {
     expect(requests.filter(r => r.method !== "system.identify")).toEqual([
       { method: "surface.focus", params: { window_id: windowId, workspace_id: workspaceId, surface_id: surfaceId } },
     ]);
-    expect(helper.terminalSendRequests).toEqual([]);
     expect(helper.claudeAttachRequests).toEqual([]);
   });
 
@@ -250,8 +243,7 @@ describe("cmux Claude source integration", () => {
     const environment = new CmuxEnvironment();
     environment.cmuxSurface = client.resolve.bind(client);
     const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
-    source.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, client.focus.bind(client)));
+    source.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined, undefined, client.focus.bind(client)));
     await source.refresh();
 
     expect(await source.focusSession(sessionID)).toContain("changed");
@@ -264,8 +256,7 @@ describe("cmux Claude source integration", () => {
       const environment = new CmuxEnvironment(); environment.cmuxSurface = client.resolve.bind(client);
       const helper = new FakeNativeHelper();
       const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
-      source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined,
-        undefined, undefined, undefined, undefined, client.focus.bind(client)));
+      source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined, client.focus.bind(client)));
       expect((await source.refresh()).sessions).toMatchObject([{ owner: "cmux", canOpenOwner: false }]);
       expect(await source.focusSession(sessionID)).toContain("could not verify this conversation’s original window");
       expect(requests.filter(r => r.method === "surface.focus")).toEqual([]);
@@ -278,8 +269,7 @@ describe("cmux Claude source integration", () => {
     const { client } = await socketFixture({ wrongFocus: true });
     const environment = new CmuxEnvironment(); environment.cmuxSurface = client.resolve.bind(client);
     const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
-    source.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, client.focus.bind(client)));
+    source.setControls(new NativeSessionControls(new FakeNativeHelper(), undefined, undefined, undefined, client.focus.bind(client)));
     await source.refresh();
     expect(await source.focusSession(sessionID)).toContain("could not be focused");
   });
@@ -289,8 +279,7 @@ describe("cmux Claude source integration", () => {
     const environment = new CmuxEnvironment(); environment.cmuxSurface = client.resolve.bind(client);
     const helper = new FakeNativeHelper();
     const source = new SessionRepository([new ClaudeProvider(environment)], { now: () => now });
-    source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, client.focus.bind(client)));
+    source.setControls(new NativeSessionControls(helper, undefined, undefined, undefined, client.focus.bind(client)));
     await source.refresh();
     const root = await mkdtemp(path.join(os.tmpdir(), "av-cmux-trace-"));
     cleanup.push(() => rm(root, { recursive: true, force: true }));

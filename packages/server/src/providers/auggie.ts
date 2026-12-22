@@ -30,7 +30,7 @@ export class AuggieProvider implements ProviderAdapter {
     for (const event of this.runtimes.values()) {
       const process = processes.find(row => row.pid === event.pid && path.basename(row.command) === "auggie"
         && row.tty?.replace(/^\/dev\//, "") === event.tty?.replace(/^\/dev\//, ""));
-      if (!process || await this.environment.cwd(process.pid) !== event.cwd) continue;
+      if (!process || !event.cwd || await this.environment.cwd(process.pid) !== event.cwd) continue;
       const started = await this.environment.processStartedAt(process.pid);
       const token = process.processStartToken ?? processInstanceToken(process.pid, started);
       if (!token || !started || started.valueOf() > Date.parse(event.receivedAt)) continue;
@@ -41,7 +41,7 @@ export class AuggieProvider implements ProviderAdapter {
       if (!target) continue;
       sessions.push({ id: event.sessionId, provider: this.id, cwd: event.cwd,
         owner: ownerForProcess(process.pid, processes), section: "history", turnState: "unknown",
-        updatedAt: event.activityAt ?? event.receivedAt, canOpenOwner: true, canEnterChat: false,
+        updatedAt: event.activityAt ?? event.receivedAt, canOpenOwner: true,
         sessionClass: "terminal", conversationState: "open",
         presence: { state: "open", evidence: "runtime", observedAt: this.environment.now().toISOString() },
         controlTarget: { kind: "terminal", target },

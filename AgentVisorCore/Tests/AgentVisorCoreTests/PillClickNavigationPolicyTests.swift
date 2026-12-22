@@ -66,41 +66,12 @@ final class PillClickNavigationPolicyTests: XCTestCase {
         XCTAssertEqual(action, .openAgentVisor)
     }
 
-    func testOptionClickForcesAgentVisorForClaudeCodeTerminal() {
-        let action = PillClickNavigationPolicy.action(
-            ownership: .terminal(host: .iterm2),
-            modifierIntent: .forceAgentVisor
-        )
-
-        XCTAssertEqual(action, .openAgentVisor)
-    }
-
-    func testOptionClickOpensAgentVisorForCodexDesktopMirror() {
-        let action = PillClickNavigationPolicy.action(
-            ownership: .ownerApp(host: .codexApp),
-            modifierIntent: .forceAgentVisor
-        )
-
-        XCTAssertEqual(action, .openAgentVisor)
-    }
-
-    func testOptionClickFallsBackToOriginalWhenAgentVisorDetailUnavailable() {
-        let action = PillClickNavigationPolicy.action(
-            ownership: .ownerApp(host: .cursor),
-            modifierIntent: .forceAgentVisor,
-            agentVisorDetailAvailable: false
-        )
-
-        XCTAssertEqual(action, .openOriginal)
-    }
-
-    func testClaudeCodeCLIMenuUsesAgentVisorAndTerminalActions() {
+    func testClaudeCodeCLIMenuUsesTerminalAction() {
         let model = PillClickMenuModel.session(
             agentID: .claudeCode,
             ownership: .terminal(host: .iterm2)
         )
 
-        XCTAssertEqual(model.openAgentVisorTitle, "Open in Agent Visor")
         XCTAssertEqual(model.openOriginalTitle, "Focus iTerm2")
         XCTAssertTrue(model.canOpenOriginal)
     }

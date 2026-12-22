@@ -584,7 +584,7 @@ struct ClaudeUsagePopover: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Claude Usage")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(ChatTheme.primary)
+                        .foregroundColor(AppTheme.primary)
                     Spacer()
                     freshness(now: context.date)
                 }
@@ -595,7 +595,7 @@ struct ClaudeUsagePopover: View {
                     HStack {
                         Text("This month")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(ChatTheme.primary)
+                            .foregroundColor(AppTheme.primary)
                         Spacer()
                         Text("\(used) of \(limit)")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -606,19 +606,19 @@ struct ClaudeUsagePopover: View {
                         .tint(toneColor(spend.severity))
                     Text("\(spend.usedPercent)% used · \(spend.remainingPercent)% remaining")
                         .font(.system(size: 10))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                 } else {
                     HStack(spacing: 8) {
                         if monitor.isRefreshing { ProgressView().controlSize(.small) }
                         Text(monitor.lastError ?? "Loading Claude usage...")
                             .font(.system(size: 11))
-                            .foregroundColor(ChatTheme.secondary)
+                            .foregroundColor(AppTheme.secondary)
                     }
                 }
             }
             .padding(14)
             .frame(width: 300)
-            .background(ChatTheme.headerBg)
+            .background(AppTheme.headerBg)
         }
     }
 
@@ -635,7 +635,7 @@ struct ClaudeUsagePopover: View {
         }
         return Text(text)
             .font(.system(size: 9.5))
-            .foregroundColor(ChatTheme.tertiary)
+            .foregroundColor(AppTheme.tertiary)
     }
 
     private func toneColor(_ severity: ClaudeUsageSeverity) -> Color {
@@ -660,7 +660,7 @@ struct CodexUsagePopover: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Codex Usage")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(ChatTheme.primary)
+                        .foregroundColor(AppTheme.primary)
                     Spacer()
                     freshness(now: context.date)
                 }
@@ -677,7 +677,7 @@ struct CodexUsagePopover: View {
                         Divider().opacity(0.4)
                         Text("\(credits) usage reset \(credits == 1 ? "credit" : "credits") available")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(ChatTheme.secondary)
+                            .foregroundColor(AppTheme.secondary)
                     }
                 } else {
                     HStack(spacing: 8) {
@@ -686,13 +686,13 @@ struct CodexUsagePopover: View {
                         }
                         Text(monitor.lastError ?? "Loading Codex usage...")
                             .font(.system(size: 11))
-                            .foregroundColor(ChatTheme.secondary)
+                            .foregroundColor(AppTheme.secondary)
                     }
                 }
             }
             .padding(14)
             .frame(width: 300)
-            .background(ChatTheme.headerBg)
+            .background(AppTheme.headerBg)
         }
     }
 
@@ -706,7 +706,7 @@ struct CodexUsagePopover: View {
             HStack {
                 Text(windowTitle(window, fallback: fallbackTitle))
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(ChatTheme.primary)
+                    .foregroundColor(AppTheme.primary)
                 Spacer()
                 Text("\(window.remainingPercent)% left")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -718,7 +718,7 @@ struct CodexUsagePopover: View {
             if let resetsAt = window.resetsAt {
                 Text("Resets \(relativeDate(resetsAt, now: now))")
                     .font(.system(size: 10))
-                    .foregroundColor(ChatTheme.tertiary)
+                    .foregroundColor(AppTheme.tertiary)
             }
         }
     }
@@ -736,7 +736,7 @@ struct CodexUsagePopover: View {
         }
         return Text(text)
             .font(.system(size: 9.5))
-            .foregroundColor(ChatTheme.tertiary)
+            .foregroundColor(AppTheme.tertiary)
     }
 
     private func windowTitle(_ window: CodexUsageWindow, fallback: String) -> String {
@@ -767,8 +767,7 @@ struct SessionNavigatorPopover: View {
     let snapshot: SidebarSessionListSnapshot
     let allSessionsSnapshot: SidebarSessionListSnapshot
     let totalSessionCount: Int
-    let onSelect: (SessionState, PillClickModifierIntent) -> Void
-    let onOpenAgentVisor: (SessionState) -> Void
+    let onSelect: (SessionState) -> Void
     let onOpenOriginal: (SessionState) -> Void
     let onOpenMainWindow: () -> Void
     let onOpenSettings: () -> Void
@@ -796,7 +795,7 @@ struct SessionNavigatorPopover: View {
                                     ? "No matching sessions"
                                     : "No recent sessions")
                                     .font(.system(size: 12))
-                                    .foregroundColor(ChatTheme.tertiary)
+                                    .foregroundColor(AppTheme.tertiary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 18)
@@ -826,7 +825,7 @@ struct SessionNavigatorPopover: View {
                 footer
             }
             .frame(width: popoverWidth)
-            .background(ChatTheme.headerBg)
+            .background(AppTheme.headerBg)
             .onAppear {
                 keyboardMonitor.onEvent = handleKeyboardEvent
                 keyboardMonitor.start()
@@ -852,11 +851,11 @@ struct SessionNavigatorPopover: View {
                     ? SessionNavigatorSummaryPolicy.searchTitle
                     : SessionNavigatorSummaryPolicy.overflowTitle)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(ChatTheme.primary)
+                    .foregroundColor(AppTheme.primary)
                 Spacer()
                 Text("\(displayedSessionIDs.count)")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(ChatTheme.tertiary)
+                    .foregroundColor(AppTheme.tertiary)
             }
             Text(searchSelection.isSearching
                 ? SessionNavigatorSummaryPolicy.searchHeaderText(
@@ -865,7 +864,7 @@ struct SessionNavigatorPopover: View {
                 )
                 : SessionNavigatorSummaryPolicy.headerText(for: navigatorSummary))
                 .font(.system(size: 10, weight: .medium))
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -875,7 +874,7 @@ struct SessionNavigatorPopover: View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
             TextField(
                 SessionNavigatorSummaryPolicy.searchPlaceholder(
                     totalSessionCount: totalSessionCount
@@ -884,7 +883,7 @@ struct SessionNavigatorPopover: View {
             )
             .textFieldStyle(.plain)
             .font(.system(size: 12))
-            .foregroundColor(ChatTheme.primary)
+            .foregroundColor(AppTheme.primary)
             .focused($isSearchFocused)
 
             if !searchQuery.isEmpty {
@@ -894,7 +893,7 @@ struct SessionNavigatorPopover: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -976,7 +975,7 @@ struct SessionNavigatorPopover: View {
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .contentShape(Rectangle())
@@ -998,7 +997,7 @@ struct SessionNavigatorPopover: View {
                     Text(SessionNavigatorSummaryPolicy.settingsLabel)
                         .font(.system(size: 12, weight: .medium))
                 }
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .contentShape(Rectangle())
@@ -1017,7 +1016,7 @@ struct SessionNavigatorPopover: View {
     private func navigatorSection(_ group: SidebarFlatRowGroup, now: Date) -> some View {
         Text(group.displayTitle)
             .font(.system(size: 11, weight: .semibold))
-            .foregroundColor(ChatTheme.tertiary)
+            .foregroundColor(AppTheme.tertiary)
             .padding(.horizontal, 4)
             .padding(.top, group.kind == .needsAttention ? 0 : 8)
             .padding(.bottom, 2)
@@ -1029,7 +1028,6 @@ struct SessionNavigatorPopover: View {
                     now: now,
                     isKeyboardSelected: session.sessionId == keyboardCursorSessionID,
                     onSelect: onSelect,
-                    onOpenAgentVisor: onOpenAgentVisor,
                     onOpenOriginal: onOpenOriginal
                 )
                 .id(row.sessionId)
@@ -1047,7 +1045,6 @@ struct SessionNavigatorPopover: View {
                     now: now,
                     isKeyboardSelected: sessionID == keyboardCursorSessionID,
                     onSelect: onSelect,
-                    onOpenAgentVisor: onOpenAgentVisor,
                     onOpenOriginal: onOpenOriginal
                 )
                 .id(sessionID)
@@ -1091,10 +1088,10 @@ struct SessionNavigatorPopover: View {
         switch decision.action {
         case .none:
             break
-        case .open(let sessionID, let modifierIntent):
+        case .open(let sessionID):
             guard let session = allSessionsSnapshot.sessionsById[sessionID]
                     ?? snapshot.sessionsById[sessionID] else { return }
-            onSelect(session, modifierIntent)
+            onSelect(session)
         case .focusSearch:
             isSearchFocused = true
         case .dismiss:
@@ -1108,8 +1105,7 @@ struct SessionNavigatorRow: View {
     let projectName: String?
     let now: Date
     let isKeyboardSelected: Bool
-    let onSelect: (SessionState, PillClickModifierIntent) -> Void
-    let onOpenAgentVisor: (SessionState) -> Void
+    let onSelect: (SessionState) -> Void
     let onOpenOriginal: (SessionState) -> Void
 
     @State private var isHovered = false
@@ -1175,9 +1171,6 @@ struct SessionNavigatorRow: View {
             )
         }
         .contextMenu {
-            Button(menuModel.openAgentVisorTitle) {
-                onOpenAgentVisor(session)
-            }
             if menuModel.canOpenOriginal {
                 Button(menuModel.openOriginalTitle) {
                     onOpenOriginal(session)
@@ -1191,23 +1184,22 @@ struct SessionNavigatorRow: View {
         selectSession(modifierFlags: NSApp.currentEvent?.modifierFlags ?? [])
     }
 
-    private func selectSession(modifierFlags: NSEvent.ModifierFlags) {
-        let optionHeld = modifierFlags.contains(.option)
-        onSelect(session, optionHeld ? .forceAgentVisor : .standard)
+    private func selectSession(modifierFlags _: NSEvent.ModifierFlags) {
+        onSelect(session)
     }
 
     private var titleLine: some View {
         HStack(spacing: 6) {
             Text(rowTitle)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(ChatTheme.primary)
+                .foregroundColor(AppTheme.primary)
                 .lineLimit(1)
                 .layoutPriority(1)
             Spacer(minLength: 6)
             if let relativeTimestampLabel {
                 Text(relativeTimestampLabel)
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(ChatTheme.tertiary)
+                    .foregroundColor(AppTheme.tertiary)
             }
         }
     }
@@ -1218,7 +1210,7 @@ struct SessionNavigatorRow: View {
             if let projectName, !projectName.isEmpty {
                 Text(projectName)
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundColor(ChatTheme.tertiary)
+                    .foregroundColor(AppTheme.tertiary)
                     .lineLimit(1)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
@@ -1229,7 +1221,7 @@ struct SessionNavigatorRow: View {
             }
             Text(statusFreshnessText)
                 .font(.system(size: 10))
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
                 .lineLimit(1)
         }
     }
@@ -1298,8 +1290,7 @@ struct OverflowPopoverConfiguration {
     let allSessionsSnapshot: SidebarSessionListSnapshot
     let totalSessionCount: Int
     let onWindowChange: (NSWindow?) -> Void
-    let onSelect: (SessionState, PillClickModifierIntent) -> Void
-    let onOpenAgentVisor: (SessionState) -> Void
+    let onSelect: (SessionState) -> Void
     let onOpenOriginal: (SessionState) -> Void
     let onOpenMainWindow: () -> Void
     let onOpenSettings: () -> Void
@@ -1378,7 +1369,6 @@ struct PillBar: View {
                                         allSessionsSnapshot: overflowPopover.allSessionsSnapshot,
                                         totalSessionCount: overflowPopover.totalSessionCount,
                                         onSelect: overflowPopover.onSelect,
-                                        onOpenAgentVisor: overflowPopover.onOpenAgentVisor,
                                         onOpenOriginal: overflowPopover.onOpenOriginal,
                                         onOpenMainWindow: overflowPopover.onOpenMainWindow,
                                         onOpenSettings: overflowPopover.onOpenSettings,

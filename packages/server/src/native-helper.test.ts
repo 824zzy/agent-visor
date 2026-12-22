@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  NATIVE_HELPER_MAX_FRAME_BYTES,
-  NATIVE_HELPER_MAX_TEXT_BYTES,
-} from "@agent-visor/protocol";
+import { NATIVE_HELPER_MAX_FRAME_BYTES } from "@agent-visor/protocol";
 import {
   FakeNativeHelper,
   NativeHelperRequestTooLargeError,
@@ -34,12 +31,12 @@ const pill = {
 
 const navigatorPill = {
   ...pill,
-  id: "history-chat-only",
-  title: "Chat history",
+  id: "history-transcript-only",
+  title: "Transcript history",
   owner: undefined,
   phase: "history" as const,
   priority: 2,
-  accessibilityLabel: "Chat history, recent session",
+  accessibilityLabel: "Transcript history, recent session",
 };
 
 const usage = {
@@ -120,9 +117,6 @@ describe("FakeNativeHelper", () => {
     await helper.focus(focus);
     const terminal = { application: "Ghostty" as const, tty: "ttys012", cwd: "/tmp/project" };
     await helper.focusTerminal(terminal);
-    await helper.sendTerminal(terminal, "Continue", true);
-    await helper.cancelTerminal(terminal);
-    await helper.cyclePermissionMode(terminal);
 
     expect(helper.requestedNotifications).toBe(true);
     expect(helper.presentedNotifications).toEqual([notification]);
@@ -146,9 +140,6 @@ describe("FakeNativeHelper", () => {
     expect(helper.menuBarIconEnabled).toBe(false);
     expect(helper.focusRequests).toEqual([focus]);
     expect(helper.terminalFocusRequests).toEqual([terminal]);
-    expect(helper.terminalSendRequests).toEqual([{ target: terminal, text: "Continue", submit: true }]);
-    expect(helper.terminalCancelRequests).toEqual([terminal]);
-    expect(helper.cyclePermissionModeRequests).toEqual([terminal]);
   });
 
   it("copies mutable inputs at the adapter boundary", async () => {
@@ -195,27 +186,34 @@ describe("FakeNativeHelper", () => {
 });
 
 describe("native helper request preflight", () => {
-  const target = { application: "Ghostty" as const, tty: "ttys012", cwd: "/tmp/project" };
+  const method = "reconcile_notifications";
+  // Pad a string payload so the serialized JSON body is exactly `bytes` long.
+  function paddedParams(bytes: number, unit: string) {
+    const empty = serializeNativeHelperRequest(method, { data: "" }, "00000000-0000-4000-8000-000000000001").frame.readUInt32BE(0);
+    const unitBytes = Buffer.byteLength(unit, "utf8");
+    const units = Math.floor((bytes - empty) / unitBytes);
+    return { data: unit.repeat(units) + "x".repeat(bytes - empty - units * unitBytes) };
+  }
 
-  it("accepts the ASCII and multibyte text byte boundaries", () => {
-    const ascii = serializeNativeHelperRequest("send_terminal", {
-      target, text: "x".repeat(NATIVE_HELPER_MAX_TEXT_BYTES), submit: true,
-    }, "ascii-boundary");
-    expect(ascii.frame.readUInt32BE(0)).toBeLessThanOrEqual(NATIVE_HELPER_MAX_FRAME_BYTES);
-
-    const multibyteText = "😀".repeat(NATIVE_HELPER_MAX_TEXT_BYTES / 4);
-    const multibyte = serializeNativeHelperRequest("send_terminal", {
-      target, text: multibyteText, submit: true,
-    }, "multibyte-boundary");
-    expect(multibyte.frame.readUInt32BE(0)).toBeLessThanOrEqual(NATIVE_HELPER_MAX_FRAME_BYTES);
+  it("accepts ASCII and multibyte payloads at the UTF-8 frame byte boundary", () => {
+    for (const unit of ["x", "😀"]) {
+      const request = serializeNativeHelperRequest(method, paddedParams(NATIVE_HELPER_MAX_FRAME_BYTES, unit), "00000000-0000-4000-8000-000000000001");
+      expect(request.frame.readUInt32BE(0)).toBe(NATIVE_HELPER_MAX_FRAME_BYTES);
+      expect(request.frame.byteLength).toBe(NATIVE_HELPER_MAX_FRAME_BYTES + 4);
+    }
   });
 
-  it("rejects text overflow before constructing a frame", () => {
-    expect(() => serializeNativeHelperRequest("send_terminal", {
-      target,
-      text: `${"😀".repeat(NATIVE_HELPER_MAX_TEXT_BYTES / 4)}x`,
-      submit: true,
-    }, "text-overflow")).toThrow(NativeHelperRequestTooLargeError);
+  it("rejects one byte over the frame limit, measuring multibyte text in UTF-8", () => {
+    for (const unit of ["x", "😀"]) {
+      expect(() => serializeNativeHelperRequest(
+        method, paddedParams(NATIVE_HELPER_MAX_FRAME_BYTES + 1, unit), "00000000-0000-4000-8000-000000000001",
+      )).toThrow(NativeHelperRequestTooLargeError);
+    }
+    // Fewer UTF-16 units than the limit can still exceed it in UTF-8 bytes.
+    const multibyte = "😀".repeat(Math.ceil(NATIVE_HELPER_MAX_FRAME_BYTES / 4));
+    expect(multibyte.length).toBeLessThan(NATIVE_HELPER_MAX_FRAME_BYTES);
+    expect(() => serializeNativeHelperRequest(method, { data: multibyte }, "00000000-0000-4000-8000-000000000002"))
+      .toThrow(NativeHelperRequestTooLargeError);
   });
 
   it("rejects an attachment-sized serialized frame before any write", () => {

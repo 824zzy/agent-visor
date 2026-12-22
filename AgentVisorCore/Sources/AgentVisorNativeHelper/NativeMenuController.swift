@@ -155,17 +155,7 @@ private struct NativeMenuSessionDetailView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var statusTint: Color {
-        switch (presentation.phase, colorScheme) {
-        case (.needsYou, .light): return Color(red: 0.874, green: 0.557, blue: 0.114)
-        case (.ready, .light): return Color(red: 0.251, green: 0.627, blue: 0.169)
-        case (.working, .light): return Color(red: 0.996, green: 0.392, blue: 0.043)
-        case (.history, .light): return Color(red: 0.549, green: 0.561, blue: 0.631)
-        case (.needsYou, .dark): return Color(red: 0.957, green: 0.757, blue: 0.078)
-        case (.ready, .dark): return Color(red: 0.651, green: 0.890, blue: 0.631)
-        case (.working, .dark): return Color(red: 0.851, green: 0.471, blue: 0.341)
-        case (.history, .dark): return Color(red: 0.498, green: 0.518, blue: 0.612)
-        @unknown default: return Color(nsColor: .secondaryLabelColor)
-        }
+        NativeMenuStatusPalette.color(for: presentation.phase, colorScheme: colorScheme)
     }
 
     private var contextTint: Color {
@@ -190,9 +180,7 @@ private struct NativeMenuSessionDetailView: View {
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(statusTint)
-                        .frame(width: 6, height: 6)
+                    NativeMenuStatusDotIndicator(presentation: presentation.dotPresentation)
                     Text(presentation.status)
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Color(nsColor: .secondaryLabelColor))
@@ -684,12 +672,17 @@ final class NativeMenuController: NSObject {
             ? green.withAlphaComponent(0.65) : NSColor.white.withAlphaComponent(0.07)).cgColor
         button.refreshBackground()
         if shortcutSnapshot?.positions[pill.id] == nil {
-            button.contentTintColor = color(for: NativeMenuStatusPresentation.tone(for: pill)).withAlphaComponent(
-                isReady ? readyAttention.opacity(
-                    id: pill.id, phase: pill.phase, attentionTier: pill.attentionTier, now: now,
-                    reduceMotion: reduceMotion
-                ) : 1
-            )
+            let dots = NativeMenuStatusDotPresentation.resolve(for: pill)
+            if dots.hasSatelliteDot {
+                button.contentTintColor = nil
+            } else {
+                button.contentTintColor = color(for: dots.primaryTone).withAlphaComponent(
+                    isReady ? readyAttention.opacity(
+                        id: pill.id, phase: pill.phase, attentionTier: pill.attentionTier, now: now,
+                        reduceMotion: reduceMotion
+                    ) : 1
+                )
+            }
         }
     }
 
@@ -706,28 +699,34 @@ final class NativeMenuController: NSObject {
             if event.window is NativePillPanel {
                 self?.updateLayoutFrames()
             } else {
-                self?.handleClick(at: NSEvent.mouseLocation, modifiers: event.modifierFlags)
+                let point = event.window?.convertPoint(toScreen: event.locationInWindow)
+                    ?? NSEvent.mouseLocation
+                self?.handleClick(at: point, eventWindow: event.window)
             }
             return event
         }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) {
             [weak self] event in
             let point = NSEvent.mouseLocation
-            let modifiers = event.modifierFlags
-            Task { @MainActor in self?.handleClick(at: point, modifiers: modifiers) }
+            Task { @MainActor in self?.handleClick(at: point) }
         }
     }
 
-    private func handleClick(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
-        let isInsidePopover = popover(overflowPopover, contains: point)
-            || popover(usagePopover, contains: point)
+    private func handleClick(at point: CGPoint, eventWindow: NSWindow? = nil) {
+        let popoverWindows = [overflowPopover, usagePopover].compactMap(visiblePopoverWindow)
+        let isInsidePopover = TransientPopoverHitRegionPolicy.isInside(
+            eventWindowMatches: eventWindow.map { target in
+                popoverWindows.contains { $0 === target }
+            } ?? false,
+            screenPoint: point,
+            visiblePopoverFrames: popoverWindows.map(\.frame)
+        )
+        if isInsidePopover { return }
         guard presentationIsVisible else { return }
         updateLayoutFrames(pointer: point)
         guard renderedGeometryIsFresh() else {
-            if !isInsidePopover {
-                dismissOverflowPopover()
-                dismissUsagePopover()
-            }
+            dismissOverflowPopover()
+            dismissUsagePopover()
             return
         }
         guard let panelHitSnapshot else { return }
@@ -740,14 +739,12 @@ final class NativeMenuController: NSObject {
             usageFrames: panelHitSnapshot.usageFrames,
             frontToBack: layoutFrontToBack
         ) {
-        case .session(let id): activateSession(id, intent: activationIntent(for: modifiers))
+        case .session(let id): activateSession(id)
         case .overflow: activateOverflow()
         case .usage(let id): activateUsage(id)
         case .none:
-            if !isInsidePopover {
-                dismissOverflowPopover()
-                dismissUsagePopover()
-            }
+            dismissOverflowPopover()
+            dismissUsagePopover()
         }
     }
 
@@ -831,12 +828,6 @@ final class NativeMenuController: NSObject {
         updatePresentationVisibility()
     }
 
-    private func activationIntent(
-        for modifiers: NSEvent.ModifierFlags
-    ) -> NativeHelperPillActivationIntent {
-        modifiers.contains(.option) ? .chat : .standard
-    }
-
     private func activateSession(
         _ id: String,
         intent: NativeHelperPillActivationIntent = .standard
@@ -901,10 +892,6 @@ final class NativeMenuController: NSObject {
             onSelect: { [weak self] id in
                 self?.dismissOverflowPopover()
                 self?.activateSession(id)
-            },
-            onSelectChat: { [weak self] id in
-                self?.dismissOverflowPopover()
-                self?.activateSession(id, intent: .chat)
             },
             onOpenSessions: { [weak self] in
                 self?.dismissOverflowPopover()
@@ -974,10 +961,9 @@ final class NativeMenuController: NSObject {
         updatePresentationVisibility()
     }
 
-    private func popover(_ popover: NSPopover?, contains point: CGPoint) -> Bool {
-        guard let popover, popover.isShown,
-              let window = popover.contentViewController?.view.window else { return false }
-        return window.frame.contains(point)
+    private func visiblePopoverWindow(_ popover: NSPopover?) -> NSWindow? {
+        guard let popover, popover.isShown else { return nil }
+        return popover.contentViewController?.view.window
     }
 
     private func startShortcutRevealMonitoring() {
@@ -1352,7 +1338,12 @@ final class NativeMenuController: NSObject {
             guard let label = labels[pill.id] else { return nil }
             return PillBarPacker.Candidate(
                 id: pill.id,
-                pillWidth: capsuleWidth(label, includesDot: true, padding: standardPadding)
+                pillWidth: capsuleWidth(
+                    label,
+                    includesDot: true,
+                    hasRunningSubagents: NativeMenuStatusDotPresentation.resolve(for: pill).hasSatelliteDot,
+                    padding: standardPadding
+                )
             )
         }
         let menuPillIDs = Set(orderedPills.map(\.id))
@@ -1547,7 +1538,18 @@ final class NativeMenuController: NSObject {
     ) -> [LayoutElement] {
         ids.compactMap { id in
             labels[id].map {
-                .session(id, capsuleWidth($0, includesDot: true, padding: padding))
+                let hasRunningSubagents = sessionPresentations[id]
+                    .map { NativeMenuStatusDotPresentation.resolve(for: $0).hasSatelliteDot }
+                    ?? false
+                return .session(
+                    id,
+                    capsuleWidth(
+                        $0,
+                        includesDot: true,
+                        hasRunningSubagents: hasRunningSubagents,
+                        padding: padding
+                    )
+                )
             }
         }
     }
@@ -1580,28 +1582,37 @@ final class NativeMenuController: NSObject {
             pill.inactive == true ? "inactive" : "",
             pill.attentionTier?.rawValue ?? "",
             pill.failureAlert == true ? "failure-alert" : "",
+            pill.backgroundAgentCount.map { "agents-\($0)" } ?? "",
+            pill.mainAgentReady == true ? "main-ready" : "",
             pill.accessibilityLabel,
             shortcutPosition.map(String.init) ?? "",
         ].joined(separator: "|")
         guard panel.renderKey != key else { return }
         panel.renderKey = key
         let isRecent = NativeMenuDisplayPhase.phase(for: pill) == .history
+        let dots = NativeMenuStatusDotPresentation.resolve(for: pill)
+        let statusImage: NSImage
+        if let shortcutPosition {
+            statusImage = keycapImage(shortcutPosition)
+        } else if let satelliteTone = dots.satelliteTone {
+            statusImage = agentsDotImage(
+                primaryColor: color(for: dots.primaryTone),
+                satelliteColor: color(for: satelliteTone)
+            )
+        } else {
+            statusImage = dotImage()
+        }
         configure(
             panel,
             title: label,
             fontSize: 11,
             foregroundColor: .white.withAlphaComponent(isRecent ? 0.62 : 0.85),
-            image: shortcutPosition.map(keycapImage) ?? dotImage(),
+            image: statusImage,
             tooltip: nil,
             identifier: pill.id,
             backgroundAlpha: isRecent ? 0.24 : 0.35,
             borderAlpha: isRecent ? 0.07 : 0,
-            onActivate: { [weak self] modifiers in
-                self?.activateSession(
-                    pill.id,
-                    intent: self?.activationIntent(for: modifiers) ?? .standard
-                )
-            },
+            onActivate: { [weak self] _ in self?.activateSession(pill.id) },
             accessibilityLabel: pill.accessibilityLabel,
             accessibilityHelp: "Open session in source app",
             accessibilityAction: { [weak self] in self?.activateSession(pill.id) },
@@ -1954,11 +1965,17 @@ final class NativeMenuController: NSObject {
     private func capsuleWidth(
         _ title: String,
         includesDot: Bool,
+        hasRunningSubagents: Bool = false,
         padding: CGFloat
     ) -> CGFloat {
         let font = NSFont.systemFont(ofSize: includesDot ? 11 : 10.5, weight: .medium)
-        let textWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
-        return max(28, textWidth + (includesDot ? 9 : 0) + 2 * padding)
+        let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+        return NativeMenuPillMetrics.capsuleWidth(
+            textWidth: textWidth,
+            includesDot: includesDot,
+            hasRunningSubagents: hasRunningSubagents,
+            padding: padding
+        )
     }
 
     private func overflowWidth(_ count: Int, padding: CGFloat) -> CGFloat {
@@ -2003,6 +2020,35 @@ final class NativeMenuController: NSObject {
         return image
     }
 
+    /// Two-color status dot with a small satellite when background subagents are running.
+    private func agentsDotImage(primaryColor: NSColor, satelliteColor: NSColor) -> NSImage {
+        let primarySize = NativeMenuPillMetrics.singleDotDiameter
+        let gap = NativeMenuPillMetrics.dotGap
+        let satelliteSize = NativeMenuPillMetrics.satelliteDotDiameter
+        let totalWidth = NativeMenuPillMetrics.twoDotIconWidth
+        let image = NSImage(
+            size: NSSize(width: totalWidth, height: primarySize),
+            flipped: false
+        ) { _ in
+            primaryColor.setFill()
+            NSBezierPath(
+                ovalIn: NSRect(x: 0, y: 0, width: primarySize, height: primarySize)
+            ).fill()
+            satelliteColor.setFill()
+            NSBezierPath(
+                ovalIn: NSRect(
+                    x: primarySize + gap,
+                    y: (primarySize - satelliteSize) / 2,
+                    width: satelliteSize,
+                    height: satelliteSize
+                )
+            ).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
     private func keycapImage(_ position: Int) -> NSImage {
         let image = NSImage(size: NSSize(width: 10, height: 12), flipped: false) { bounds in
             NSColor.white.withAlphaComponent(0.88).setFill()
@@ -2028,12 +2074,13 @@ final class NativeMenuController: NSObject {
     }
 
     private func color(for phase: NativeHelperPillPhase) -> NSColor {
-        switch phase {
-        case .needsYou: return srgb(0xF4, 0xC1, 0x14)
-        case .ready: return srgb(0xA6, 0xE3, 0xA1)
-        case .working: return srgb(0xD9, 0x78, 0x57)
-        case .history: return srgb(0x7F, 0x84, 0x9C).withAlphaComponent(0.55)
-        }
+        let rgb = NativeMenuStatusPalette.components(for: phase, darkMode: true)
+        return NSColor(
+            srgbRed: rgb.red,
+            green: rgb.green,
+            blue: rgb.blue,
+            alpha: phase == .history ? 0.55 : 1
+        )
     }
 
     private func color(for tone: NativeHelperUsageTone) -> NSColor {

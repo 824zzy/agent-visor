@@ -29,10 +29,9 @@ final class SessionHoverDetailWiringAuditTests: XCTestCase {
     func testPiSurfacesDoNotUseClaudeContextWindowFallback() throws {
         let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
         let settings = try String(contentsOf: root
-            .appendingPathComponent("AgentVisor/Services/Shared/ClaudeSettings.swift"))
+            .appendingPathComponent("AgentVisor/Services/Shared/ModelContextWindow.swift"))
         let surfacePaths = [
             "AgentVisor/UI/Components/SessionDetailPopover.swift",
-            "AgentVisor/UI/Window/WindowChatView.swift",
         ]
 
         XCTAssertTrue(settings.contains("if session.agentID == .pi { return 0 }"))

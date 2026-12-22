@@ -78,27 +78,4 @@ final class AgentControlSessionOwnershipTests: XCTestCase {
             "We cannot drive a session we only read, so the surface must say so."
         )
     }
-
-    // MARK: - What the surfaces do with it
-
-    func testOurOwnSessionsAllowTheComposer() {
-        let decision = AgentControlSurfacePolicy.decision(
-            agentID: .codex,
-            ownership: .agentVisorAppServer,
-            lifecycle: .live
-        )
-        XCTAssertTrue(decision.allowsComposer)
-    }
-
-    func testAnOpaqueSessionOffersNoComposer() {
-        let decision = AgentControlSurfacePolicy.decision(
-            agentID: .claudeCode,
-            ownership: .opaqueHost(host: .zed),
-            lifecycle: .live
-        )
-        XCTAssertFalse(
-            decision.allowsComposer,
-            "Typing into a session we only observe would go nowhere."
-        )
-    }
 }

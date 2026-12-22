@@ -1,5 +1,5 @@
 import {
-  CHAT_MAX_WIRE_BYTES,
+  DAEMON_MAX_WIRE_BYTES,
   daemonErrorSchema,
   serverMessageSchema,
   type DaemonError,
@@ -23,9 +23,9 @@ export type SerializedDaemonMessage = {
 };
 
 /** Keep test-only lower limits inside the production protocol ceiling. */
-export function daemonWireLimit(maxBytes = CHAT_MAX_WIRE_BYTES): number {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) return CHAT_MAX_WIRE_BYTES;
-  return Math.min(maxBytes, CHAT_MAX_WIRE_BYTES);
+export function daemonWireLimit(maxBytes = DAEMON_MAX_WIRE_BYTES): number {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) return DAEMON_MAX_WIRE_BYTES;
+  return Math.min(maxBytes, DAEMON_MAX_WIRE_BYTES);
 }
 
 /**
@@ -35,7 +35,7 @@ export function daemonWireLimit(maxBytes = CHAT_MAX_WIRE_BYTES): number {
 export function serializeDaemonMessage(
   value: unknown,
   context: DaemonSendContext = {},
-  maxBytes = CHAT_MAX_WIRE_BYTES,
+  maxBytes = DAEMON_MAX_WIRE_BYTES,
 ): SerializedDaemonMessage {
   const errorContext = contextFor(value, context);
   const limit = daemonWireLimit(maxBytes);
@@ -64,7 +64,7 @@ export function sendDaemonMessage(
   socket: DaemonSendSocket,
   value: unknown,
   context: DaemonSendContext = {},
-  maxBytes = CHAT_MAX_WIRE_BYTES,
+  maxBytes = DAEMON_MAX_WIRE_BYTES,
 ): boolean {
   const serialized = serializeDaemonMessage(value, context, maxBytes);
   try {

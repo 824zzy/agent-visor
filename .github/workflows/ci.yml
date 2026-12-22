@@ -44,8 +44,6 @@ jobs:
         run: npm run test:daemon-lifetime
       - name: Sessions E2E
         run: npm run test:sessions
-      - name: Chat E2E
-        run: npm run test:chat
       - name: Clean profile and native services
         run: npm run test:clean-profile
       - name: Native services E2E

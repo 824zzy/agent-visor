@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  NATIVE_HELPER_MAX_TEXT_BYTES,
   nativeHelperRequestSchema,
   nativeHelperResponseSchema,
   nativeHelperUsageGlanceSchema,
@@ -18,6 +17,21 @@ it("preserves an independent launcher visibility choice without supplying it for
   }
 });
 
+it("binds a Cursor tab to one worker or one restored workspace", () => {
+  const target = { pid: 7, processStartToken: "cursor-start", cwd: "/project", workspace: "/project",
+    sessionId: "11111111-2222-4333-8444-555555555555", group: 1, index: 0, count: 1, title: "Restored" };
+  function accepts(binding: Record<string, unknown>) {
+    return nativeHelperRequestSchema.safeParse({ version: 1, id: "tab", method: "focus_cursor_claude_tab",
+      params: { target: { ...target, ...binding } } }).success;
+  }
+  expect(accepts({ restored: true })).toBe(true);
+  expect(accepts({ workerPID: 42 })).toBe(true);
+  for (const invalid of [{}, { restored: false }, { restored: true, workerPID: 42 },
+    { restored: true, cwd: "/other" }, { workerPID: 7 }]) {
+    expect(accepts(invalid)).toBe(false);
+  }
+});
+
 it("retains a bounded Claude conversation identity across terminal navigation requests", () => {
   for (const method of ["focus_terminal", "prepare_terminal"]) {
     const target = { application: "Ghostty", pid: 42, processStartToken: "start-a", tty: "ttys001",
@@ -31,13 +45,11 @@ it("retains a bounded Claude conversation identity across terminal navigation re
   }
 });
 
-it("preserves terminal input payloads when the shared target carries navigation identity", () => {
-  const target = { application: "Ghostty", pid: 42, processStartToken: "start-a", tty: "ttys001",
-    cwd: "/project", claudeSessionId: "11111111-2222-4333-8444-555555555555" };
+it("rejects the retired terminal input requests", () => {
+  const target = { application: "Ghostty", tty: "ttys001", cwd: "/project" };
   for (const method of ["send_terminal", "cancel_terminal", "cycle_permission_mode"]) {
     const params = { target, ...(method === "send_terminal" ? { text: "fixture", submit: true } : {}) };
-    const request = { version: 1, id: "input", method, params };
-    expect(nativeHelperRequestSchema.parse(request)).toEqual(request);
+    expect(nativeHelperRequestSchema.safeParse({ version: 1, id: "input", method, params }).success).toBe(false);
   }
 });
 
@@ -162,11 +174,11 @@ const requests = [
         },
       ],
       navigatorPills: [{
-        id: "chat-history",
-        title: "Chat history",
+        id: "transcript-history",
+        title: "Transcript history",
         phase: "history",
         priority: 3,
-        accessibilityLabel: "Chat history, recent session",
+        accessibilityLabel: "Transcript history, recent session",
       }],
       shortcutModifierFamily: "controlCommand",
       pillScreen: { mode: "specific", displayId: 5, name: "XZ322QU V3" },
@@ -266,31 +278,30 @@ const requests = [
   },
   {
     version: 1,
+    id: "focus-antigravity-conversation",
+    method: "focus_antigravity_conversation",
+    params: { target: {
+      pid: 36326,
+      bundleIdentifier: "com.google.antigravity",
+      conversationId: "432b0318-5040-4a02-aec5-fcefb5ca21c2",
+      projectName: "agent-visor",
+    } },
+  },
+  {
+    version: 1,
+    id: "focus-antigravity-personal-conversation",
+    method: "focus_antigravity_conversation",
+    params: { target: {
+      pid: 36326,
+      bundleIdentifier: "com.google.antigravity",
+      conversationId: "e9b69f28-987d-48ab-acd3-ac62bea28fd8",
+    } },
+  },
+  {
+    version: 1,
     id: "open-claude-attach",
     method: "open_claude_attach",
     params: { target: { cwd: "/tmp/project", executable: "/Users/me/.local/bin/claude", jobId: "62c740e7" } },
-  },
-  {
-    version: 1,
-    id: "send-terminal",
-    method: "send_terminal",
-    params: {
-      target: { application: "Ghostty", tty: "/dev/ttys012", cwd: "/tmp/project" },
-      text: "Continue",
-      submit: true,
-    },
-  },
-  {
-    version: 1,
-    id: "cancel-terminal",
-    method: "cancel_terminal",
-    params: { target: { application: "Ghostty", tty: "/dev/ttys012", cwd: "/tmp/project" } },
-  },
-  {
-    version: 1,
-    id: "cycle-permission",
-    method: "cycle_permission_mode",
-    params: { target: { application: "Ghostty", tty: "/dev/ttys012", cwd: "/tmp/project" } },
   },
 ] as const;
 
@@ -346,43 +357,49 @@ describe("native helper protocol", () => {
       params: { target: { ...binding, extra: true } },
     }).success).toBe(false);
   });
-  it("accepts the terminal text boundary but rejects one more UTF-16 unit", () => {
-    const base = {
-      version: 1 as const,
-      id: "send-boundary",
-      method: "send_terminal" as const,
-      params: {
-        target: { application: "Ghostty" as const, tty: "ttys012", cwd: "/tmp/project" },
-        text: "x".repeat(NATIVE_HELPER_MAX_TEXT_BYTES),
-        submit: true,
-      },
-    };
-    expect(nativeHelperRequestSchema.safeParse(base).success).toBe(true);
-    expect(nativeHelperRequestSchema.safeParse({
-      ...base,
-      params: { ...base.params, text: `${base.params.text}x` },
-    }).success).toBe(false);
-  });
-
-  it("rejects multibyte terminal text when its UTF-8 bytes exceed the limit", () => {
-    const boundary = "😀".repeat(NATIVE_HELPER_MAX_TEXT_BYTES / 4);
-    const result = nativeHelperRequestSchema.safeParse({
-      version: 1,
-      id: "multibyte-overflow",
-      method: "send_terminal",
-      params: {
-        target: { application: "Ghostty", tty: "ttys012", cwd: "/tmp/project" },
-        text: `${boundary}x`,
-        submit: true,
-      },
-    });
-    expect(result.success).toBe(false);
-  });
-
   it("validates every supported request", () => {
     for (const request of requests) {
       expect(nativeHelperRequestSchema.parse(request)).toEqual(request);
     }
+  });
+
+  it("accepts optional inspector projectPath while rejecting empty or null paths", () => {
+    const inspector = {
+      status: "Ready",
+      runtimeItems: ["Antigravity"],
+      detailRows: [],
+      activityAt: "2026-08-22T21:02:18.000Z",
+    };
+    const request = (pillInspector: Record<string, unknown>, project?: unknown) => ({
+      version: 1,
+      id: "workspace-less-pill",
+      method: "present_pills",
+      params: {
+        pills: [{
+          id: "personal-1",
+          title: "Personal Q&A",
+          source: "Antigravity",
+          ...(project !== undefined ? { project } : {}),
+          owner: "Antigravity",
+          inspector: pillInspector,
+          phase: "ready",
+          priority: 0,
+          accessibilityLabel: "Personal Q&A, Ready, Antigravity",
+        }],
+      },
+    });
+
+    expect(nativeHelperRequestSchema.parse(request(inspector))).toEqual(request(inspector));
+    expect(nativeHelperRequestSchema.parse(request({
+      ...inspector,
+      projectPath: "~/Codes/agent-visor",
+    }, "agent-visor +1"))).toEqual(request({
+      ...inspector,
+      projectPath: "~/Codes/agent-visor",
+    }, "agent-visor +1"));
+    expect(nativeHelperRequestSchema.safeParse(request({ ...inspector, projectPath: "" })).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse(request({ ...inspector, projectPath: null })).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse(request(inspector, "")).success).toBe(false);
   });
 
   it("rejects unknown methods and inexact focus targets", () => {
@@ -412,8 +429,8 @@ describe("native helper protocol", () => {
     ).toBe(false);
     expect(nativeHelperRequestSchema.safeParse({
       version: 1,
-      id: "unsafe-cancel-terminal",
-      method: "cancel_terminal",
+      id: "unsafe-focus-terminal",
+      method: "focus_terminal",
       params: { target: { application: "Ghostty", tty: "ttys012", cwd: "/", extra: true } },
     }).success).toBe(false);
     expect(nativeHelperRequestSchema.safeParse({
@@ -421,6 +438,36 @@ describe("native helper protocol", () => {
       id: "unsafe-hotkey",
       method: "present_pills",
       params: { pills: [], hotkeyTrigger: "custom", customHotkeyCombo: "99999:99" },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-bundle",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.example.other", conversationId: "abc-123" } },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-traversal",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.google.antigravity", conversationId: "abc..123" } },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-slash",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.google.antigravity", conversationId: "a/b" } },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-project",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.google.antigravity", conversationId: "abc-123", projectName: "" } },
+    }).success).toBe(false);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "bad-antigravity-extra",
+      method: "focus_antigravity_conversation",
+      params: { target: { pid: 36326, bundleIdentifier: "com.google.antigravity", conversationId: "abc-123", title: "Do not match by title" } },
     }).success).toBe(false);
     expect(nativeHelperRequestSchema.safeParse({
       version: 1,
@@ -494,8 +541,16 @@ describe("native helper protocol", () => {
       type: "event",
       event: "activate_pill",
       sessionId: "session-1",
-      intent: "chat",
+      intent: "dismiss",
     }).success).toBe(true);
+    // The retired in-app transcript intent is rejected, not reinterpreted.
+    expect(nativeHelperResponseSchema.safeParse({
+      version: 1,
+      type: "event",
+      event: "activate_pill",
+      sessionId: "session-1",
+      intent: "chat",
+    }).success).toBe(false);
     expect(nativeHelperResponseSchema.safeParse({
       version: 1,
       type: "event",
@@ -625,6 +680,39 @@ describe("native helper protocol", () => {
 });
 
 // Native failures carry bounded machine reasons without exposing command/environment text.
+it.each(["cursor_accessibility_unavailable", "cursor_tab_binding_unavailable", "cursor_target_changed",
+  "cursor_worker_changed", "cursor_window_binding_changed", "cursor_window_focus_lost",
+  "cursor_tab_handle_changed", "cursor_selected_session_changed",
+  "cursor_tab_hit_unavailable", "cursor_selection_unconfirmed", "cursor_input_focus_unconfirmed", "cursor_window_missing",
+  "cursor_window_unreadable", "cursor_workspace_title_mismatch", "cursor_workspace_document_mismatch", "cursor_window_ambiguous",
+  "cursor_tab_scan_deadline", "cursor_tab_scan_budget", "cursor_tab_group_missing", "cursor_tab_group_ambiguous",
+  "cursor_tab_children_invalid", "cursor_tab_title_missing", "cursor_tab_title_ambiguous",
+  "cursor_tab_count_mismatch", "cursor_tab_index_mismatch"])("accepts the bounded Cursor failure reason %s", reason => {
+  const response = { version: 1, id: "focus", ok: false,
+    error: { code: "failed", message: "Cursor could not verify the exact tab.", reason } };
+  expect(nativeHelperResponseSchema.safeParse(response).success).toBe(true);
+});
+
+it("accepts only bounded, title-free window evidence on a Cursor window binding failure", () => {
+  const detail = { verificationStage: "initial_binding", windowReads: 14, waitedMs: 2410, slowestReadMs: 121,
+    windows: [{ titleError: -25204, titleLength: 0, hasWorkspaceName: false, titleMatches: false },
+      { titleLength: 13, hasWorkspaceName: false, titleMatches: false }] };
+  const reply = (windowEvidence: object, reason = "cursor_window_unreadable") => ({
+    version: 1, id: "focus", ok: false, error: { code: "failed", message: "Cursor did not respond.", reason, windowEvidence },
+  });
+  expect(nativeHelperResponseSchema.safeParse(reply(detail)).success).toBe(true);
+  expect(nativeHelperResponseSchema.safeParse(reply({ ...detail, windowListError: -25204, windows: [] })).success).toBe(true);
+  expect(nativeHelperResponseSchema.safeParse(reply(detail, "cursor_workspace_title_mismatch")).success).toBe(true);
+  for (const invalid of [
+    { windowReads: -1 }, { waitedMs: 60_001 }, { slowestReadMs: 1.5 }, { verificationStage: "post_selection" },
+    { title: "private" }, { windows: Array.from({ length: 33 }, () => detail.windows[1]) },
+    { windows: [{ ...detail.windows[1], title: "ibm-support — Codes" }] }, { windows: [{ ...detail.windows[1], titleLength: 4_097 }] },
+  ]) {
+    expect(nativeHelperResponseSchema.safeParse(reply({ ...detail, ...invalid })).success).toBe(false);
+  }
+  expect(nativeHelperResponseSchema.safeParse(reply(detail, "cursor_tab_title_missing")).success).toBe(false);
+});
+
 it("accepts structured focus reasons and rejects arbitrary diagnostic fields", () => {
   const response = {
     version: 1, id: "click", ok: false,
@@ -638,4 +726,41 @@ it("accepts structured focus reasons and rejects arbitrary diagnostic fields", (
   expect(nativeHelperResponseSchema.safeParse({ ...response,
     error: { ...response.error, environment: "secret" },
   }).success).toBe(false);
+});
+
+it("accepts optional mainAgentReady on native pills only with backgroundAgentCount and rejects malformed values", () => {
+  const basePill = {
+    id: "ag-1",
+    title: "Coordinate subagents",
+    phase: "working",
+    lifecycleStatus: "working",
+    priority: 0,
+    accessibilityLabel: "Coordinate subagents, Working, 2 agents running",
+  };
+  const request = (pill: Record<string, unknown>) => ({
+    version: 1,
+    id: "pills",
+    method: "present_pills",
+    params: { pills: [pill] },
+  });
+
+  for (const valid of [
+    basePill,
+    { ...basePill, backgroundAgentCount: 2 },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: true },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: false },
+    { ...basePill, mainAgentReady: false },
+  ]) {
+    expect(nativeHelperRequestSchema.parse(request(valid))).toEqual(request(valid));
+  }
+
+  for (const invalid of [
+    { ...basePill, mainAgentReady: true },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: null },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: 1 },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: "true" },
+    { ...basePill, backgroundAgentCount: 2, mainAgentReady: true, unexpected: true },
+  ]) {
+    expect(nativeHelperRequestSchema.safeParse(request(invalid)).success).toBe(false);
+  }
 });

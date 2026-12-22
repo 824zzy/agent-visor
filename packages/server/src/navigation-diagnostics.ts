@@ -2,9 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, chmod, mkdir, rename, stat } from "node:fs/promises";
 import path from "node:path";
-import { nativeHelperFocusFailureReasonSchema } from "@agent-visor/protocol";
+import {
+  nativeHelperCursorTabHitEvidenceSchema, nativeHelperCursorTabStripEvidenceSchema, nativeHelperCursorWindowEvidenceSchema, nativeHelperFocusFailureReasonSchema,
+  nativeHelperRetriedAfterSchema,
+} from "@agent-visor/protocol";
 
-type Stage = "received" | "dismissed" | "chat" | "target" | "helper_request"
+type Stage = "received" | "dismissed" | "target" | "helper_request"
   | "helper_response" | "failed" | "completed" | "superseded"
   | "cmux_focus" | "cmux_readback" | "route_prepared" | "route_recovery" | "herdr_readback"
   | "route_queued" | "route_dequeued" | "process_validated" | "herdr_rpc_request" | "herdr_rpc_response" | "lease_released"
@@ -18,15 +21,16 @@ export type FocusFailureReason = typeof focusReasonValues[number];
 const focusReasons = new Set<string>(focusReasonValues);
 type Details = {
   targetKind?: string; pid?: number; home?: string; requestId?: string;
-  method?: string; outcome?: string; reason?: string; systemCode?: number;
+  method?: string; outcome?: string; reason?: string; systemCode?: number; windowEvidence?: unknown; tabHitEvidence?: unknown;
+  tabStripEvidence?: unknown; retriedAfter?: unknown;
   windowId?: unknown; workspaceId?: unknown; surfaceId?: unknown;
   focusedWindowId?: unknown; focusedWorkspaceId?: unknown; focusedSurfaceId?: unknown;
   attempt?: number; identityMatch?: boolean; scope?: "ambient" | "window"; focusReason?: string;
 };
 type Recorder = (stage: Stage, details?: Details) => void;
 const context = new AsyncLocalStorage<Recorder>();
-const targetKinds = new Set(["url", "cursor_workspace", "codex_thread", "claude_background", "terminal", "application", "cmux_surface", "herdr_surface"]);
-const methods = new Set(["focus", "open_codex_thread", "focus_terminal", "open_claude_attach", "focus_ghostty_terminal", "ghostty_binding_status", "resolve_ghostty_binding", "focus_ghostty_binding", "prepare_ghostty_binding", "prepare_terminal",
+const targetKinds = new Set(["url", "open_application", "cursor_workspace", "cursor_claude_tab", "vscode_claude_tab", "codex_thread", "antigravity_conversation", "claude_background", "terminal", "application", "cmux_surface", "herdr_surface"]);
+const methods = new Set(["focus", "focus_cursor_claude_tab", "focus_antigravity_conversation", "open_codex_thread", "focus_terminal", "open_claude_attach", "focus_ghostty_terminal", "ghostty_binding_status", "resolve_ghostty_binding", "focus_ghostty_binding", "prepare_ghostty_binding", "prepare_terminal",
   "client.target", "client.list", "client.get", "client.focus_exclusive", "client.bind_begin", "client.bind_end"]);
 const outcomes = new Set(["accepted", "failed", "timeout", "connection_closed", "invalid_response"]);
 const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 16);
@@ -52,7 +56,7 @@ export class NavigationDiagnostics {
 
   constructor(private readonly dataRoot: string) {}
 
-  run<T>(sessionId: string, intent: "standard" | "chat" | "dismiss", action: () => Promise<T>,
+  run<T>(sessionId: string, intent: "standard" | "dismiss", action: () => Promise<T>,
     origin: "pill" | "sessions" | "notification" = "pill", activatedAt?: number): Promise<T> {
     const clickId = randomUUID();
     const started = performance.now();
@@ -62,6 +66,14 @@ export class NavigationDiagnostics {
     const sessionHash = fingerprint(sessionId);
     const record: Recorder = (stage, details = {}) => {
       const elapsedMs = Math.round(performance.now() - started);
+      const cursorFailure = stage === "helper_response" && details.method === "focus_cursor_claude_tab"
+        && details.outcome === "failed";
+      const windowEvidence = cursorFailure && details.windowEvidence !== undefined
+        ? nativeHelperCursorWindowEvidenceSchema.safeParse(details.windowEvidence) : undefined;
+      const tabHitEvidence = cursorFailure && details.tabHitEvidence !== undefined
+        ? nativeHelperCursorTabHitEvidenceSchema.safeParse(details.tabHitEvidence) : undefined;
+      const tabStripEvidence = cursorFailure && details.tabStripEvidence !== undefined
+        ? nativeHelperCursorTabStripEvidenceSchema.safeParse(details.tabStripEvidence) : undefined;
       const safe = {
         observedAt: new Date().toISOString(), clickId, sessionHash, intent, origin, stage,
         elapsedMs,
@@ -75,6 +87,12 @@ export class NavigationDiagnostics {
         ...(focusReasons.has(details.focusReason ?? "") ? { focusReason: details.focusReason } : {}),
         ...(nativeHelperFocusFailureReasonSchema.safeParse(details.reason).success ? { reason: details.reason } : {}),
         ...(Number.isInteger(details.systemCode) && Math.abs(details.systemCode!) <= 2_147_483_648 ? { systemCode: details.systemCode } : {}),
+        ...(windowEvidence?.success ? { windowEvidence: windowEvidence.data } : {}),
+        ...(tabHitEvidence?.success ? { tabHitEvidence: tabHitEvidence.data } : {}),
+        ...(tabStripEvidence?.success ? { tabStripEvidence: tabStripEvidence.data } : {}),
+        ...(stage === "helper_response" && details.method === "focus_cursor_claude_tab"
+          && nativeHelperRetriedAfterSchema.safeParse(details.retriedAfter).success
+          ? { retriedAfter: details.retriedAfter } : {}),
         ...identityHashes(details),
         ...(Number.isInteger(details.attempt) && details.attempt! >= 1 && details.attempt! <= 4 ? { attempt: details.attempt } : {}),
         ...(typeof details.identityMatch === "boolean" ? { identityMatch: details.identityMatch } : {}),

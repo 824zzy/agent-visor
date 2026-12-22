@@ -107,7 +107,7 @@ final class MainWindowController: NSWindowController {
     }
 
     func showSession(_ sessionId: String) {
-        viewModel.selectSession(sessionId)
+        viewModel.revealSession(sessionId)
         show()
     }
 

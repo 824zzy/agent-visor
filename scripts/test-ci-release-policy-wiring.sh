@@ -56,7 +56,6 @@ for command in \
     'run: npm run typecheck' \
     'run: npm test' \
     'run: npm run test:sessions' \
-    'run: npm run test:chat' \
     'run: npm run test:clean-profile' \
     'run: npm run test:native-services' \
     'run: npm run test:native-helper' \

@@ -16,15 +16,15 @@ final class SessionNavigatorKeyboardPolicyTests: XCTestCase {
         )
     }
 
-    func testPhysicalActivationKeysMapStandardAndOptionReturn() {
+    func testPhysicalActivationKeysMapReturnAndOptionReturnToTheSameOpen() {
         for keyCode: UInt16 in [36, 76] {
             XCTAssertEqual(
                 SessionNavigatorKeyboardInputPolicy.event(keyCode: keyCode, modifiers: []),
-                .activate(modifierIntent: .standard)
+                .activate
             )
             XCTAssertEqual(
                 SessionNavigatorKeyboardInputPolicy.event(keyCode: keyCode, modifiers: .option),
-                .activate(modifierIntent: .forceAgentVisor)
+                .activate
             )
         }
     }
@@ -124,13 +124,13 @@ final class SessionNavigatorKeyboardPolicyTests: XCTestCase {
         let decision = SessionNavigatorKeyboardPolicy.reduce(
             currentCursorID: "second",
             visibleSessionIDs: ["first", "second"],
-            event: .activate(modifierIntent: .standard)
+            event: .activate
         )
 
         XCTAssertEqual(decision.cursorSessionID, "second")
         XCTAssertEqual(
             decision.action,
-            .open(sessionID: "second", modifierIntent: .standard)
+            .open(sessionID: "second")
         )
     }
 
@@ -184,16 +184,4 @@ final class SessionNavigatorKeyboardPolicyTests: XCTestCase {
         XCTAssertEqual(deletedDecision.action, .none)
     }
 
-    func testOptionReturnOpensSelectedSessionInAgentVisor() {
-        let decision = SessionNavigatorKeyboardPolicy.reduce(
-            currentCursorID: "first",
-            visibleSessionIDs: ["first", "second"],
-            event: .activate(modifierIntent: .forceAgentVisor)
-        )
-
-        XCTAssertEqual(
-            decision.action,
-            .open(sessionID: "first", modifierIntent: .forceAgentVisor)
-        )
-    }
 }

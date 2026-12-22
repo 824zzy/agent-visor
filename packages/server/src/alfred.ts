@@ -1,7 +1,7 @@
 import {
+  rankSessionResults,
   sessionHasUsableOriginalAppOpen,
   type SessionSnapshot,
-  type SessionSummary,
 } from "@agent-visor/protocol";
 import { chmod, lstat, mkdir, unlink } from "node:fs/promises";
 import net from "node:net";
@@ -25,20 +25,11 @@ const labels: Record<string, string> = {
 };
 
 /** Only session summaries enter Alfred; conversation bodies and runtime credentials stay private. */
-export function alfredResults(snapshot: SessionSnapshot, query: string) {
-  const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const matches = snapshot.sessions.filter(sessionHasUsableOriginalAppOpen).filter((session) => {
-    const text = [session.title, session.project, session.source, session.owner, session.cwd]
-      .join(" ").toLocaleLowerCase();
-    return words.every((word) => text.includes(word));
-  }).sort((left, right) => {
-    const rank = (session: SessionSummary) => (
-      words.every((word) => session.title.toLocaleLowerCase().includes(word)) ? 0 : 1
-    );
-    return rank(left) - rank(right)
-      || right.updatedAt.localeCompare(left.updatedAt)
-      || left.id.localeCompare(right.id);
-  });
+export function alfredResults(snapshot: SessionSnapshot, query: string, now = Date.now()) {
+  const words = query.trim().split(/\s+/).filter(Boolean);
+  // Alfred lists only Open-capable sessions; the shared ranker orders them
+  // the same way as the Agent Visor quick switcher.
+  const matches = rankSessionResults(snapshot.sessions.filter(sessionHasUsableOriginalAppOpen), query, now);
   const items: AlfredItem[] = matches.slice(0, 100).map((session) => ({
     uid: session.id,
     title: session.title.slice(0, 512),
@@ -46,7 +37,7 @@ export function alfredResults(snapshot: SessionSnapshot, query: string) {
       labels[session.section], session.source, session.project,
       session.canOpenOwner ? `Open ${session.owner}` : "Original app unavailable",
       session.cwd,
-    ].join(" · ").slice(0, 2_048),
+    ].filter(Boolean).join(" · ").slice(0, 2_048),
     arg: session.id,
     valid: session.canOpenOwner,
   }));
@@ -115,7 +106,7 @@ export async function startAlfredSocket(options: { socketPath: string; source: S
         socket.end(JSON.stringify({ error: "The original app for this session is no longer available. Search again." }));
         return;
       }
-      // Reuse the same exact-owner navigation and Ready acknowledgment as the Sessions browser.
+      // Reuse the same exact-owner navigation and Ready acknowledgment as the quick switcher.
       const error = await options.source.focusSession(request.sessionId);
       socket.end(JSON.stringify(error ? { error } : { ok: true }));
     }

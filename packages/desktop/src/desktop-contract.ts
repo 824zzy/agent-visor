@@ -51,21 +51,6 @@ export function rendererURLAllowed(location: RendererLocation, value: string): b
   }
 }
 
-/** Validate renderer-requested links before they cross into the host OS. */
-export function safeExternalURL(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const raw = value.trim();
-  // ponytail: keep renderer-controlled external navigation bounded; extending
-  // this cap requires reviewing both IPC and host-app URL handling.
-  if (!raw || raw.length > 4_096 || /[\u0000-\u001f\u007f]/.test(raw)) return undefined;
-  try {
-    const url = new URL(raw);
-    return ["http:", "https:", "mailto:"].includes(url.protocol) ? raw : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function isApprovedDevRendererURL(url: URL): boolean {
   return url.protocol === "http:"
     && (url.hostname === "127.0.0.1" || url.hostname === "localhost")
@@ -86,9 +71,15 @@ export type NativeAction =
   | { action: "open_sessions" }
   | { action: "toggle_sessions" }
   | { action: "open_settings" }
-  | { action: "open_chat"; sessionId: string }
   | { action: "open_owner"; owner: string; sessionId: string }
+  | { action: "open_application"; application: string; requestId?: string }
   | { action: "open_session_url"; url: string; requestId?: string };
+
+const correlationRequestIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function isValidOptionalRequestId(value: unknown): value is string | undefined {
+  return value === undefined || (typeof value === "string" && correlationRequestIdPattern.test(value));
+}
 
 export function nativeActionFromDaemonMessage(value: unknown): NativeAction | undefined {
   if (typeof value !== "object" || value === null) return undefined;
@@ -99,16 +90,17 @@ export function nativeActionFromDaemonMessage(value: unknown): NativeAction | un
     || message.action === "open_settings") {
     return { action: message.action };
   }
-  if (message.action === "open_chat") {
-    return typeof message.sessionId === "string"
-      && message.sessionId.length > 0
-      && message.sessionId.length <= 128
-      ? { action: "open_chat", sessionId: message.sessionId }
-      : undefined;
+  if (message.action === "open_application" && typeof message.application === "string") {
+    if (!launchableApplicationBundleId(message.application)) return undefined;
+    if (!isValidOptionalRequestId(message.requestId)) return undefined;
+    return {
+      action: "open_application",
+      application: message.application,
+      ...(typeof message.requestId === "string" ? { requestId: message.requestId } : {}),
+    };
   }
   if (message.action === "open_session_url" && typeof message.url === "string") {
-    if (message.requestId !== undefined && (typeof message.requestId !== "string"
-      || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(message.requestId))) return undefined;
+    if (!isValidOptionalRequestId(message.requestId)) return undefined;
     const action = { action: "open_session_url" as const, url: message.url,
       ...(typeof message.requestId === "string" ? { requestId: message.requestId } : {}) };
     if (/^paseo:\/\/h\/[a-zA-Z0-9_-]{1,128}\/agent\/[a-zA-Z0-9_-]{1,128}$/.test(message.url)) {
@@ -136,7 +128,7 @@ export function nativeActionFromDaemonMessage(value: unknown): NativeAction | un
 }
 
 export type NativeEffect =
-  | { action: "session_focus_failed"; message: string; chatSessionId?: string }
+  | { action: "session_focus_failed"; message: string }
   | { action: "set_login_item"; enabled: boolean }
   | { action: "open_update"; url: string }
   | { action: "request_notifications" };
@@ -148,9 +140,7 @@ export function nativeEffectFromDaemonMessage(value: unknown): NativeEffect | un
   if (message.action === "session_focus_failed") {
     return typeof message.message === "string" && message.message.trim().length > 0
       && message.message.length <= 1_000
-      ? { action: "session_focus_failed", message: message.message,
-        ...(typeof message.chatSessionId === "string" && message.chatSessionId.length > 0
-          && message.chatSessionId.length <= 128 ? { chatSessionId: message.chatSessionId } : {}) }
+      ? { action: "session_focus_failed", message: message.message }
       : undefined;
   }
   if (message.action === "request_notifications") return { action: "request_notifications" };
@@ -169,20 +159,33 @@ export function nativeEffectFromDaemonMessage(value: unknown): NativeEffect | un
   }
 }
 
+const ownerApplications: Record<string, string> = {
+  Antigravity: "Antigravity",
+  Auggie: "Auggie",
+  Claude: "Claude",
+  "Claude Code": "Claude",
+  Codex: "Codex",
+  Cursor: "Cursor",
+  Ghostty: "Ghostty",
+  iTerm2: "iTerm",
+  Pi: "Pi",
+  Paseo: "Paseo",
+  Terminal: "Terminal",
+  Zed: "Zed",
+};
+
 export function ownerApplication(owner: string): string | undefined {
-  return {
-    Auggie: "Auggie",
-    Claude: "Claude",
-    "Claude Code": "Claude",
-    Codex: "Codex",
-    Cursor: "Cursor",
-    Ghostty: "Ghostty",
-    iTerm2: "iTerm",
-    Pi: "Pi",
-    Paseo: "Paseo",
-    Terminal: "Terminal",
-    Zed: "Zed",
-  }[owner];
+  return Object.hasOwn(ownerApplications, owner) ? ownerApplications[owner] : undefined;
+}
+
+const launchableApplicationBundleIds: Record<string, string> = {
+  Antigravity: "com.google.antigravity",
+};
+
+export function launchableApplicationBundleId(application: string): string | undefined {
+  return Object.hasOwn(launchableApplicationBundleIds, application)
+    ? launchableApplicationBundleIds[application]
+    : undefined;
 }
 
 export function daemonUrlFromArguments(arguments_: string[]): string | undefined {

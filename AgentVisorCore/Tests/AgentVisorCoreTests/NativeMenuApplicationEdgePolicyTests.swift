@@ -41,6 +41,33 @@ final class NativeMenuApplicationEdgePolicyTests: XCTestCase {
         )
     }
 
+    func testAdjacentItemsSharingOnePointBorderKeepTheMenuEdge() {
+        // macOS 27.2 reports neighbouring menu-bar items overlapping by one point
+        // (ChatGPT: Apple 10...44, ChatGPT 43...122, File 121...163, ...).
+        let items = [
+            CGRect(x: 10, y: 0, width: 34, height: 30),
+            CGRect(x: 43, y: 0, width: 79, height: 30),
+            CGRect(x: 121, y: 0, width: 42, height: 30),
+            CGRect(x: 162, y: 0, width: 44, height: 30),
+            CGRect(x: 205, y: 0, width: 50, height: 30),
+            CGRect(x: 254, y: 0, width: 70, height: 30),
+            CGRect(x: 323, y: 0, width: 49, height: 30),
+        ]
+        XCTAssertEqual(NativeMenuApplicationEdgePolicy.rightEdge(
+            targetScreen: external, screens: [external, builtIn], menuItemFrames: items
+        ), 372)
+    }
+
+    func testOverlapBeyondASharedBorderStillRejectsTheReading() {
+        let items = [
+            CGRect(x: 10, y: 0, width: 34, height: 30),
+            CGRect(x: 41, y: 0, width: 80, height: 30),
+        ]
+        XCTAssertNil(NativeMenuApplicationEdgePolicy.rightEdge(
+            targetScreen: external, screens: [external, builtIn], menuItemFrames: items
+        ))
+    }
+
     func testFailedMiddleChildDoesNotShortenTheMenuToItsPrefix() {
         // Chrome reaches x=628; an unreadable Bookmarks child leaves a gap.
         let items = [

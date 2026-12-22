@@ -2,8 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow } from "electron";
-import { defaultChatVisibility } from "../../protocol/dist/index.js";
+import { app, BrowserWindow, ipcMain } from "electron";
 import { startServer } from "../../server/dist/server.js";
 import { fixtureSnapshot } from "../../server/dist/fixture.js";
 
@@ -35,7 +34,6 @@ async function run() {
       notificationSound: "Pop", hotkeyTrigger: "shift", customHotkeyCombo: null,
       sessionShortcutModifierFamily: "optionCommand", editorPreference: "auto",
       observedWindowHours: 42, launchAtLogin: false,
-      chatVisibility: { ...defaultChatVisibility },
     },
     permissions: { accessibility: "needed", notifications: "not_determined" },
     agents: [
@@ -79,12 +77,16 @@ async function run() {
     },
   };
   const server = await startServer({ port: 0, token, snapshot: fixtureSnapshot, nativeServices });
+  const appearances = [];
+  ipcMain.on("app:appearance", (_event, value) => appearances.push(value));
+  // The Settings window: same renderer bundle, selected by a preload argument.
   const window = new BrowserWindow({
     show: false,
-    width: 1_040,
-    height: 760,
+    width: 640,
+    height: 640,
+    title: "Agent Visor Settings",
     webPreferences: {
-      additionalArguments: [`--agent-visor-daemon=${server.url}`],
+      additionalArguments: [`--agent-visor-daemon=${server.url}`, "--agent-visor-view=settings"],
       contextIsolation: true,
       nodeIntegration: false,
       preload: path.resolve(directory, "../dist/preload.cjs"),
@@ -94,14 +96,16 @@ async function run() {
 
   try {
     await window.loadFile(path.resolve(directory, "../../app/dist/index.html"));
-    await waitFor(window, `Boolean(document.querySelector('[aria-label="Settings"]'))`);
-    await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Settings"]').click()`);
     await waitFor(window, `document.body.textContent.includes('Launch at login')`);
+    assert(!await window.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="Back to Sessions"]')
+      || document.querySelector('[aria-label="Search sessions"]'))`),
+    "the Settings window has no Sessions route or Back button");
+    await waitUntil(() => appearances.includes("dark"));
 
     const labels = await window.webContents.executeJavaScript(`[
-      'Back to Sessions', 'Launch at login, Off', 'Enable for Accessibility',
+      'Launch at login, Off', 'Enable for Accessibility',
       'Enable for Notifications', 'Check now for Updates', 'General', 'Appearance',
-      'Chat', 'Pills', 'Notifications', 'Agents'
+      'Pills', 'Notifications', 'Agents'
     ].every((label) => Boolean(document.querySelector('[aria-label="' + label + '"]'))
       || document.body.textContent.includes(label))`);
     assert(labels, "settings expose native categories, permissions, and updates");
@@ -122,18 +126,7 @@ async function run() {
       message.type === "update_settings" && message.patch.appearance === "light"));
     await waitFor(window, `[...document.querySelectorAll('*')].some((item) =>
       getComputedStyle(item).backgroundColor === 'rgb(239, 241, 245)')`);
-
-    await clickButton(window, "Chat");
-    await waitFor(window, `Boolean(document.querySelector('[aria-label="Thinking, On"]'))
-      && document.body.textContent.includes('MCP tools')
-      && document.body.textContent.includes('Compact boundaries')`);
-    await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Thinking, On"]')?.click()`);
-    await waitUntil(() => actions.some((message) => message.type === "update_settings"
-      && message.patch.chatVisibility?.showThinking === false));
-    await waitFor(window, `Boolean(document.querySelector('[aria-label="Thinking, Off"]'))`);
-    await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Reset for Visibility defaults"]')?.click()`);
-    await waitUntil(() => actions.some((message) => message.type === "update_settings"
-      && message.patch.chatVisibility?.showThinking === true));
+    await waitUntil(() => appearances.at(-1) === "light");
 
     await clickButton(window, "Pills");
     await waitFor(window, `Boolean(document.querySelector('[aria-label="Show session pills, On"]'))`);
@@ -196,19 +189,24 @@ async function run() {
     await waitUntil(() => actions.some((message) =>
       message.type === "native_service_action" && message.action === "request_accessibility"));
 
-    await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Back to Sessions"]').click()`);
-    await waitFor(window, `Boolean(document.querySelector('[aria-label="Search sessions"]'))`);
+    // The minimum window width keeps every category readable without sideways scrolling.
+    window.setSize(560, 480);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert(!await window.webContents.executeJavaScript(`document.documentElement.scrollWidth > window.innerWidth`),
+      "Settings fits its minimum window width");
 
-    const chatSession = fixtureSnapshot.sessions.find((session) => session.canEnterChat);
-    assert(chatSession, "fixture provides a Chat session");
-    window.webContents.send("app:navigate", { page: "chat", sessionId: chatSession.id });
-    await waitFor(window, `Boolean(document.querySelector('[aria-label="Back to Sessions"]'))`);
+    // Navigation: retired and switcher pages are dropped; Check for Updates runs.
+    window.webContents.send("app:navigate", { page: "chat", sessionId: fixtureSnapshot.sessions[0]?.id });
     window.webContents.send("app:navigate", { page: "sessions" });
-    await waitFor(window, `Boolean(document.querySelector('[aria-label="Search sessions"]'))`);
-    window.webContents.send("app:navigate", { page: "settings" });
-    await waitFor(window, `document.body.textContent.includes('Launch at login')`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert(await window.webContents.executeJavaScript(`document.body.textContent.includes('Launch at login')
+      && !document.querySelector('[aria-label="Search sessions"]')`),
+    "other navigations leave the Settings window in place");
+    window.webContents.send("app:navigate", { page: "settings", checkUpdates: true });
+    await waitUntil(() => actions.some((message) =>
+      message.type === "native_service_action" && message.action === "check_updates"));
 
-    console.log("Native services accessibility PASS: Chat visibility, settings, agent connections, navigation, permissions, updates, theme, and Back.");
+    console.log("Native services accessibility PASS: Settings window, agent connections, navigation, permissions, updates and theme.");
   } finally {
     window.destroy();
     await server.close();

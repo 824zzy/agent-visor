@@ -22,7 +22,7 @@ function session(overrides: Partial<SessionSummary> = {}): SessionSummary {
     id: "cursor:one", title: "Fix the session browser", subtitle: "Private transcript preview",
     project: "agent-visor", cwd: "/Users/test/agent-visor", source: "Cursor", owner: "Cursor",
     section: "working", updatedAt: "2026-09-07T20:00:00.000Z", canOpenOwner: true,
-    canEnterChat: true, ...overrides,
+    ...overrides,
   };
 }
 
@@ -58,7 +58,7 @@ describe("Alfred session search", () => {
     expect(JSON.stringify(alfredResults(snapshot(), ""))).not.toContain("Private transcript preview");
   });
 
-  it("ranks title matches before metadata matches, then uses recency regardless of status", () => {
+  it("uses the shared ranking: title before metadata, then the pills' order", () => {
     const sessions = [
       session({ id: "metadata", title: "Something else", project: "browser", section: "needs_you",
         updatedAt: "2026-09-07T23:00:00.000Z" }),
@@ -67,15 +67,17 @@ describe("Alfred session search", () => {
       session({ id: "seen", section: "ready", attentionTier: "acknowledged_ready",
         updatedAt: "2026-09-07T21:00:00.000Z" }),
       session({ id: "recent", section: "history", updatedAt: "2026-09-07T22:00:00.000Z" }),
+      session({ id: "substring", title: "Webbrowsers", updatedAt: "2026-09-08T00:00:00.000Z" }),
     ];
-    expect(alfredResults(snapshot(sessions), "browser").items.map((item) => item.arg))
-      .toEqual(["recent", "seen", "working", "older", "metadata"]);
-    expect(alfredResults(snapshot(sessions), "").items.map((item) => item.arg))
-      .toEqual(["metadata", "recent", "seen", "working", "older"]);
+    const at = Date.parse("2026-09-08T00:00:00.000Z");
+    expect(alfredResults(snapshot(sessions), "browser", at).items.map((item) => item.arg))
+      .toEqual(["working", "recent", "seen", "older", "substring", "metadata"]);
+    expect(alfredResults(snapshot(sessions), "", at).items.map((item) => item.arg))
+      .toEqual(["metadata", "substring", "working", "recent", "seen", "older"]);
   });
 
-  it("uses a stable session ID order when relevance and activity timestamps tie", () => {
-    const sessions = [session({ id: "b" }), session({ id: "a", section: "history" })];
+  it("uses a stable session ID order when relevance, tier and activity timestamps tie", () => {
+    const sessions = [session({ id: "b" }), session({ id: "a" })];
     expect(alfredResults(snapshot(sessions), "browser").items.map((item) => item.arg))
       .toEqual(["a", "b"]);
   });
@@ -106,7 +108,6 @@ describe("Alfred session search", () => {
         sourceProfile: "work",
         cwd: "/Users/test/Codes/unavailable",
         canOpenOwner: false,
-        canEnterChat: true,
         section: "needs_you",
       }),
     ]), "ccx-thinking-block-sneha");
@@ -142,6 +143,46 @@ describe("Alfred session search", () => {
     expect(results.items[100]?.title).toBe("10 more matching sessions");
     expect(alfredResults(snapshot([]), "").items[0]?.title).toBe("No agent sessions yet");
     expect(alfredResults(snapshot(), "missing").items[0]?.title).toBe("No matching agent sessions");
+  });
+
+  it("omits missing project and cwd from Alfred subtitles while preserving multi-folder labels", () => {
+    const personal: SessionSummary = {
+      id: "ag:personal",
+      title: "Weekend trip ideas",
+      subtitle: "Ready to continue",
+      source: "Antigravity",
+      owner: "Antigravity",
+      section: "ready",
+      updatedAt: "2026-09-07T20:05:00.000Z",
+      canOpenOwner: true,
+    };
+    const multiFolder = session({
+      id: "ag:multi",
+      title: "Workspace sync",
+      source: "Antigravity",
+      owner: "Antigravity",
+      project: "agent-visor +1",
+      cwd: "/Users/test/agent-visor",
+      section: "working",
+    });
+
+    const results = alfredResults(snapshot([personal, multiFolder]), "antigravity");
+    expect(results.items).toEqual([
+      {
+        uid: "ag:multi",
+        title: "Workspace sync",
+        subtitle: "Working · Antigravity · agent-visor +1 · Open Antigravity · /Users/test/agent-visor",
+        arg: "ag:multi",
+        valid: true,
+      },
+      {
+        uid: "ag:personal",
+        title: "Weekend trip ideas",
+        subtitle: "Ready · Antigravity · Open Antigravity",
+        arg: "ag:personal",
+        valid: true,
+      },
+    ]);
   });
 });
 

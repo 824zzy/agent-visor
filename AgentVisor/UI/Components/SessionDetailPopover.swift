@@ -54,7 +54,7 @@ struct SessionDetailPopover: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(session.displayTitle)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(ChatTheme.primary)
+                    .foregroundColor(AppTheme.primary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -63,7 +63,7 @@ struct SessionDetailPopover: View {
             }
 
             Divider()
-                .overlay(ChatTheme.cardBorder.opacity(0.55))
+                .overlay(AppTheme.cardBorder.opacity(0.55))
 
             detailRow(
                 label: "Latest turn",
@@ -92,7 +92,7 @@ struct SessionDetailPopover: View {
 
             if let shortcutLabel = presentation.shortcutLabel {
                 Divider()
-                    .overlay(ChatTheme.cardBorder.opacity(0.55))
+                    .overlay(AppTheme.cardBorder.opacity(0.55))
                 shortcutHint(shortcutLabel)
             }
         }
@@ -108,7 +108,7 @@ struct SessionDetailPopover: View {
                 .frame(width: 6, height: 6)
             Text(presentation.statusTitle)
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
@@ -127,12 +127,12 @@ struct SessionDetailPopover: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label)
                 .font(.system(size: 9, weight: .medium))
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
                 .frame(width: 62, alignment: .leading)
 
             Text(value)
                 .font(.system(size: 10, weight: .medium, design: monospaced ? .monospaced : .default))
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
                 .lineLimit(label == "Access" ? 2 : 1)
                 .truncationMode(truncationMode)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -143,12 +143,12 @@ struct SessionDetailPopover: View {
         HStack(spacing: 8) {
             Text("Context")
                 .font(.system(size: 9, weight: .medium))
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
                 .frame(width: 62, alignment: .leading)
 
             Text("\(context.usedLabel) / \(context.windowLabel)")
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
 
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
@@ -177,15 +177,15 @@ struct SessionDetailPopover: View {
         HStack(spacing: 7) {
             Image(systemName: "keyboard")
                 .font(.system(size: 9, weight: .medium))
-                .foregroundColor(ChatTheme.tertiary)
+                .foregroundColor(AppTheme.tertiary)
 
             Text(shortcutLabel)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundColor(ChatTheme.primary)
+                .foregroundColor(AppTheme.primary)
 
             Text("Open directly")
                 .font(.system(size: 10, weight: .medium))
-                .foregroundColor(ChatTheme.secondary)
+                .foregroundColor(AppTheme.secondary)
         }
         .accessibilityElement(children: .combine)
     }

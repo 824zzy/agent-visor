@@ -66,10 +66,10 @@ struct AppToastView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(ChatTheme.secondary)
+                        .foregroundColor(AppTheme.secondary)
                     Text(text)
                         .font(.system(size: 12))
-                        .foregroundColor(ChatTheme.primary)
+                        .foregroundColor(AppTheme.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 14)

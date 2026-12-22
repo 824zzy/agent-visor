@@ -89,45 +89,6 @@ enum SystemAppearance {
 
 typealias FullScreenPolicy = FullScreenPillPolicy
 
-/// Which app the chat opens file links in. `auto` runs the detection
-/// chain (Cursor → VS Code → VS Code Insiders → Zed → Xcode → finder
-/// fallback) and picks the first installed candidate. The explicit
-/// cases force-pin a specific editor regardless of detection.
-enum EditorPreference: String, CaseIterable {
-    case auto
-    case cursor
-    case vscode
-    case vscodeInsiders = "vscode-insiders"
-    case zed
-    case xcode
-    case systemDefault = "system-default"
-
-    var displayLabel: String {
-        switch self {
-        case .auto: return "Auto-detect (Cursor, then VS Code)"
-        case .cursor: return "Cursor"
-        case .vscode: return "VS Code"
-        case .vscodeInsiders: return "VS Code Insiders"
-        case .zed: return "Zed"
-        case .xcode: return "Xcode"
-        case .systemDefault: return "System default"
-        }
-    }
-
-    /// Bundle id used to launch via `NSWorkspace.openApplication`. Nil
-    /// for `.auto` (chain handles it) and `.systemDefault` (uses
-    /// `NSWorkspace.open` to defer to LaunchServices).
-    var bundleID: String? {
-        switch self {
-        case .auto, .systemDefault: return nil
-        case .cursor: return "com.todesktop.230313mzl4w4u92"
-        case .vscode: return "com.microsoft.VSCode"
-        case .vscodeInsiders: return "com.microsoft.VSCodeInsiders"
-        case .zed: return "dev.zed.Zed"
-        case .xcode: return "com.apple.dt.Xcode"
-        }
-    }
-}
 
 /// Which modifier double-tap toggles the notch. `off` disables the
 /// global hotkey entirely. `custom` switches to a single-press chord
@@ -162,14 +123,13 @@ enum AppSettings {
         static let hotkeyTrigger = "hotkeyTrigger"
         static let customHotkeyCombo = "customHotkeyCombo"
         static let sessionShortcutModifierFamily = "sessionShortcutModifierFamily"
-        static let chatFontScale = "chatFontScale"
+        /// Original defaults key, kept so upgrades preserve the chosen scale.
+        static let contentFontScale = "chatFontScale"
         static let appearance = "appearance"
         static let fullScreenPolicy = "fullScreenPolicy"
         static let pillsEnabled = "pillsEnabled"
         static let codexUsageGlanceEnabled = "codexUsageGlanceEnabled"
         static let claudeUsageGlanceEnabled = "claudeUsageGlanceEnabled"
-        static let chatVisibility = "chatVisibility"
-        static let editorPreference = "editorPreference"
         static let connectedCodexEnabled = "connectedCodexEnabled"
         static let connectedCodexActivationDate = "connectedCodexActivationDate"
         static let connectedCodexLaunchEnvironmentOwned = "connectedCodexLaunchEnvironmentOwned"
@@ -180,36 +140,23 @@ enum AppSettings {
 
     // MARK: - Shared Content Font Scale
 
-    /// Persistent multiplier shared by Sessions browser typography and
-    /// Agent Visor Chat content. Keep the original UserDefaults key so
-    /// upgrades preserve the percentage users selected before Sessions
-    /// joined the scaling surface.
+    /// Persistent multiplier for Sessions browser typography. Keep the
+    /// original UserDefaults key so upgrades preserve the chosen percentage.
     static let contentFontScaleMin: Double = 0.8
     static let contentFontScaleMax: Double = 2.5
     static let contentFontScaleStep: Double = 0.1
 
     static var contentFontScale: Double {
         get {
-            let raw = defaults.object(forKey: Keys.chatFontScale) as? Double ?? 1.0
+            let raw = defaults.object(forKey: Keys.contentFontScale) as? Double ?? 1.0
             return min(max(raw, contentFontScaleMin), contentFontScaleMax)
         }
         set {
             let clamped = min(max(newValue, contentFontScaleMin), contentFontScaleMax)
             // Round to 1 decimal so 0.1 increments don't accumulate float drift.
             let rounded = (clamped * 10).rounded() / 10
-            defaults.set(rounded, forKey: Keys.chatFontScale)
+            defaults.set(rounded, forKey: Keys.contentFontScale)
         }
-    }
-
-    /// Compatibility API for existing Chat renderers. Both spellings own
-    /// the same persisted value; this is not a second preference.
-    static let chatFontScaleMin = contentFontScaleMin
-    static let chatFontScaleMax = contentFontScaleMax
-    static let chatFontScaleStep = contentFontScaleStep
-
-    static var chatFontScale: Double {
-        get { contentFontScale }
-        set { contentFontScale = newValue }
     }
 
     // MARK: - Notification Sound
@@ -348,8 +295,7 @@ enum AppSettings {
 
     /// Whether the menu-bar pill strip renders. When false, the
     /// `PillsStripWindow` hides itself entirely so AX surface stays
-    /// clean. The window-mode chat is the primary surface now, so
-    /// some users prefer a quieter menu bar.
+    /// clean; some users prefer a quieter menu bar.
     static var pillsEnabled: Bool {
         get {
             // `bool(forKey:)` returns false for "no value yet", which
@@ -387,25 +333,6 @@ enum AppSettings {
         }
         set {
             defaults.set(newValue, forKey: Keys.claudeUsageGlanceEnabled)
-        }
-    }
-
-    // MARK: - Editor preference
-
-    /// Which app file-link clicks (Edit/Write rows in the chat) open
-    /// the file in. Defaults to `.auto`, which probes the install chain
-    /// (Cursor → VS Code → Insiders → Zed → Xcode) and uses whichever
-    /// is installed first. Power users can pin a specific editor.
-    static var editorPreference: EditorPreference {
-        get {
-            guard let raw = defaults.string(forKey: Keys.editorPreference),
-                  let value = EditorPreference(rawValue: raw) else {
-                return .auto
-            }
-            return value
-        }
-        set {
-            defaults.set(newValue.rawValue, forKey: Keys.editorPreference)
         }
     }
 
@@ -477,24 +404,4 @@ enum AppSettings {
         TimeInterval(observedWindowHours) * 3600
     }
 
-    // MARK: - Chat Visibility
-
-    /// Per-kind visibility rules for the chat timeline. Persisted as
-    /// JSON-encoded `ChatVisibilityRules` so adding a new kind is a
-    /// backwards-compatible field addition (the decoder fills missing
-    /// keys with defaults — see `ChatVisibilityRules.init(from:)`).
-    static var chatVisibility: ChatVisibilityRules {
-        get {
-            guard let data = defaults.data(forKey: Keys.chatVisibility),
-                  let decoded = try? JSONDecoder().decode(ChatVisibilityRules.self, from: data) else {
-                return .defaults
-            }
-            return decoded
-        }
-        set {
-            if let encoded = try? JSONEncoder().encode(newValue) {
-                defaults.set(encoded, forKey: Keys.chatVisibility)
-            }
-        }
-    }
 }

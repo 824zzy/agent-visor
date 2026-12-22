@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DaemonConnection, DaemonConnectionHandlers } from "./daemon-connection.js";
-import { createSessionHistoryController } from "./use-session-history.js";
+import { createSessionHistoryController, HISTORY_REQUEST_TIMEOUT_MS } from "./use-session-history.js";
 
 const page = (ids: string[], nextCursor?: string) => ({
   type: "session_history_page" as const,
@@ -17,7 +17,6 @@ const page = (ids: string[], nextCursor?: string) => ({
     ambientEligible: false,
     updatedAt: "2026-10-21T18:00:00.000Z",
     canOpenOwner: false,
-    canEnterChat: false,
     canRemoveHistory: true,
   })),
   total: ids.length,
@@ -98,7 +97,7 @@ describe("session history controller", () => {
     controller.close();
   });
 
-  it("refreshes retained History after a successful detection retry", () => {
+  it("refreshes retained History on request", () => {
     const fake = fakeConnection();
     const controller = createSessionHistoryController(() => undefined, fake.connect);
     fake.open();
@@ -202,6 +201,80 @@ describe("session history controller", () => {
     });
     expect(JSON.parse(fake.sent[3]!)).toMatchObject({ type: "get_session_history", limit: 100 });
     expect(states.at(-1)).toEqual({ repairingSessionID: undefined, repairError: undefined });
+    controller.close();
+  });
+
+  describe("when the daemon never answers a history request", () => {
+    it("stops waiting and serves the next search", () => {
+      vi.useFakeTimers();
+      try {
+        const fake = fakeConnection();
+        const states: Array<{ status: string }> = [];
+        const controller = createSessionHistoryController((state) => states.push(state), fake.connect);
+        fake.open();
+        controller.setQuery("first");
+        controller.setQuery("second");
+        expect(fake.sent).toHaveLength(1);
+
+        vi.advanceTimersByTime(HISTORY_REQUEST_TIMEOUT_MS);
+
+        expect(fake.sent).toHaveLength(2);
+        expect(JSON.parse(fake.sent[1]!)).toMatchObject({ type: "get_session_history", query: "second" });
+        controller.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ignores the late answer to a request it stopped waiting for", () => {
+      vi.useFakeTimers();
+      try {
+        const fake = fakeConnection();
+        const pages: string[][] = [];
+        const controller = createSessionHistoryController((state) => {
+          if (state.page) pages.push(state.page.sessions.map(({ id }) => id));
+        }, fake.connect);
+        fake.open();
+        const first = JSON.parse(fake.sent[0]!).id;
+        vi.advanceTimersByTime(HISTORY_REQUEST_TIMEOUT_MS);
+        controller.refresh();
+        const second = JSON.parse(fake.sent[1]!).id;
+
+        fake.message({ ...page(["stale"]), id: first });
+        fake.message({ ...page(["fresh"]), id: second });
+
+        expect(pages.at(-1)).toEqual(["fresh"]);
+        expect(pages.flat()).not.toContain("stale");
+        controller.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("moves on at once when the daemon reports it could not serve the request", () => {
+    const fake = fakeConnection();
+    const controller = createSessionHistoryController(() => undefined, fake.connect);
+    fake.open();
+    controller.setQuery("next");
+    expect(fake.sent).toHaveLength(1);
+
+    fake.message({ type: "daemon_error", code: "invalid_response",
+      message: "Daemon produced an invalid protocol response.",
+      requestType: "get_session_history", requestId: JSON.parse(fake.sent[0]!).id });
+
+    expect(JSON.parse(fake.sent[1]!)).toMatchObject({ type: "get_session_history", query: "next" });
+    controller.close();
+  });
+
+  it("never sends a search longer than the daemon accepts", () => {
+    const fake = fakeConnection();
+    const controller = createSessionHistoryController(() => undefined, fake.connect);
+    fake.open();
+    fake.message(page([]));
+    controller.setQuery("x".repeat(600));
+
+    expect(JSON.parse(fake.sent.at(-1)!).query).toHaveLength(512);
     controller.close();
   });
 });

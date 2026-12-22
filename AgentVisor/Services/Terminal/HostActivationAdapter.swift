@@ -21,14 +21,6 @@ struct HostActivationAdapter: TerminalAdapter {
     let bundleID: String
     let displayName: String
 
-    func sendText(_ text: String, toSession session: SessionState) -> Bool {
-        // No supported send path — Zed runs the agent over ACP (stdio
-        // between Zed and a child process). agent-visor cannot inject
-        // into that pipe.
-        Self.logger.info("sendText: no-op for read-only host \(displayName, privacy: .public)")
-        return false
-    }
-
     func focusSession(_ session: SessionState) -> Bool {
         guard let app = NSRunningApplication
             .runningApplications(withBundleIdentifier: bundleID).first

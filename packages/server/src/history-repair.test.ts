@@ -52,8 +52,7 @@ describe("retained history provider repair", () => {
       conversationState: "open",
       updatedAt: "2026-10-21T18:00:00.000Z",
       canOpenOwner: true,
-      canEnterChat: false,
-      chatPath: transcriptPath,
+      transcriptPath: transcriptPath,
       controlTarget: {
         kind: "terminal",
         target: {

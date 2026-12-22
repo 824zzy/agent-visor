@@ -43,12 +43,12 @@ struct HotkeyPickerRow: View {
 
                     Text(selectedRowLabel)
                         .font(.system(size: 11))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                         .lineLimit(1)
 
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 10))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -91,7 +91,7 @@ struct HotkeyPickerRow: View {
     }
 
     private var textColor: Color {
-        isHovered ? ChatTheme.primary : ChatTheme.secondary
+        isHovered ? AppTheme.primary : AppTheme.secondary
     }
 }
 
@@ -116,7 +116,7 @@ private struct CustomHotkeyRecorderRow: View {
             } else if let combo = hotkeySelector.customCombo {
                 Text(KeyComboFormatter.display(combo))
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundColor(ChatTheme.primary)
+                    .foregroundColor(AppTheme.primary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
@@ -126,7 +126,7 @@ private struct CustomHotkeyRecorderRow: View {
             } else {
                 Text("Not set")
                     .font(.system(size: 11))
-                    .foregroundColor(ChatTheme.tertiary)
+                    .foregroundColor(AppTheme.tertiary)
                     .italic()
             }
 
@@ -212,7 +212,7 @@ private struct HotkeyOptionRow: View {
 
                 Text(option.displayLabel)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(isHovered ? ChatTheme.primary : ChatTheme.secondary)
+                    .foregroundColor(isHovered ? AppTheme.primary : AppTheme.secondary)
 
                 Spacer()
 

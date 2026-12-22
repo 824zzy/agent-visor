@@ -206,37 +206,43 @@ private func handle(
             return
         }
 
-        do {
-            for payload in try decoder.append(bytes.prefix(count)) {
-                let request: NativeHelperRequest
-                do {
-                    request = try NativeHelperRequest.decode(payload)
-                } catch {
-                    let rejected = NativeHelperResponse.error(
-                        id: requestID(in: payload), code: .invalidRequest,
-                        message: "The helper request is invalid."
-                    )
-                    try writer.write(try NativeHelperFrameCodec.frame(rejected.encoded()), to: client)
-                    continue
+        // This thread never returns to a run loop, so drain JSONSerialization's
+        // autoreleased objects per read or they stay for the connection's life.
+        let keepReading = autoreleasepool { () -> Bool in
+            do {
+                for payload in try decoder.append(bytes.prefix(count)) {
+                    let request: NativeHelperRequest
+                    do {
+                        request = try NativeHelperRequest.decode(payload)
+                    } catch {
+                        let rejected = NativeHelperResponse.error(
+                            id: requestID(in: payload), code: .invalidRequest,
+                            message: "The helper request is invalid."
+                        )
+                        try writer.write(try NativeHelperFrameCodec.frame(rejected.encoded()), to: client)
+                        continue
+                    }
+                    let queue: DispatchQueue
+                    if case .presentPills = request { queue = presentationQueue }
+                    else { queue = controlQueue }
+                    pendingResponses.enter()
+                    queue.async {
+                        defer { pendingResponses.leave() }
+                        respond(request)
+                    }
                 }
-                let queue: DispatchQueue
-                if case .presentPills = request { queue = presentationQueue }
-                else { queue = controlQueue }
-                pendingResponses.enter()
-                queue.async {
-                    defer { pendingResponses.leave() }
-                    respond(request)
-                }
+            } catch {
+                let response = NativeHelperResponse.error(
+                    id: requestID(in: Data(bytes.prefix(max(count, 0)))),
+                    code: .invalidRequest,
+                    message: "The helper request is invalid."
+                )
+                try? writer.write(try NativeHelperFrameCodec.frame(response.encoded()), to: client)
+                return false
             }
-        } catch {
-            let response = NativeHelperResponse.error(
-                id: requestID(in: Data(bytes.prefix(max(count, 0)))),
-                code: .invalidRequest,
-                message: "The helper request is invalid."
-            )
-            try? writer.write(try NativeHelperFrameCodec.frame(response.encoded()), to: client)
-            return
+            return true
         }
+        guard keepReading else { return }
     }
 }
 
@@ -427,6 +433,10 @@ private func response(
             return application.activate()
                 ? .accepted(id: id)
                 : .error(id: id, code: .failed, message: "The requested application could not be focused.")
+        case .focusCursorClaudeTab(let id, let target):
+            return NativeCursorClaudeTabController.focusResponse(id: id, target: target)
+        case .focusAntigravityConversation(let id, let target):
+            return NativeAntigravityConversationController.focusResponse(id: id, target: target)
         case .openCodexThread(let id, let target):
             let result = DispatchQueue.main.sync {
                 MainActor.assumeIsolated { NativeCodexThreadController.open(target) }

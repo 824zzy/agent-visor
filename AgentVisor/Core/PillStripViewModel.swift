@@ -3,7 +3,7 @@
 //  AgentVisor
 //
 //  Display identity, geometry, and full-screen state for the menu-bar pill
-//  strip. The model has no browser or Chat state.
+//  strip. The model has no browser state.
 //
 
 import AppKit

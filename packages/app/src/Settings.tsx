@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
-  defaultChatVisibility,
+  isToggleableAgentID,
   type AppSettings,
   type AppSettingsPatch,
-  type ChatVisibility,
   type NativeServicesState,
+  type ToggleableAgentID,
 } from "@agent-visor/protocol";
-import { browserCommand } from "./browser-shortcuts";
 import { pillScreenChoices } from "./pill-screen-choice";
 import type { Palette } from "./theme";
 
@@ -44,76 +43,19 @@ const fullScreenPolicyLabels = {
   alwaysHide: "Always hide",
   alwaysShow: "Always show",
 };
-const categories = ["general", "appearance", "chat", "pills", "notifications", "agents"] as const;
+const categories = ["general", "appearance", "pills", "notifications", "agents"] as const;
 type SettingsCategory = typeof categories[number];
 const categoryLabels: Record<SettingsCategory, string> = {
   general: "General",
   appearance: "Appearance",
-  chat: "Chat",
   pills: "Pills",
   notifications: "Notifications",
   agents: "Agents",
 };
 
-const chatVisibilitySections: Array<{
-  title: string;
-  subtitle: string;
-  items: Array<[string, keyof ChatVisibility]>;
-}> = [
-  {
-    title: "Layout",
-    subtitle: "Group each prompt, its work, and its final answer",
-    items: [
-      ["Group Claude Code turns", "collapseClaudeTurns"],
-      ["Group Codex turns", "collapseCodexTurns"],
-      ["Group Pi turns", "collapsePiTurns"],
-    ],
-  },
-  {
-    title: "Messages",
-    subtitle: "Choose which conversation content remains visible",
-    items: [
-      ["User messages", "showUserMessage"],
-      ["Assistant messages", "showAssistantMessage"],
-      ["Thinking", "showThinking"],
-    ],
-  },
-  {
-    title: "File tools",
-    subtitle: "File reads, searches, and changes",
-    items: [
-      ["Read", "showRead"], ["Edit", "showEdit"], ["Write", "showWrite"],
-      ["Grep", "showGrep"], ["Glob", "showGlob"],
-    ],
-  },
-  {
-    title: "Shell, web, and other tools",
-    subtitle: "Commands, web access, subagents, questions, and extensions",
-    items: [
-      ["Bash", "showBash"], ["Bash output", "showBashOutput"],
-      ["Kill shell", "showKillShell"], ["Web fetch", "showWebFetch"],
-      ["Web search", "showWebSearch"], ["Tasks and subagents", "showTask"],
-      ["Todo write", "showTodoWrite"], ["Ask user question", "showAskUserQuestion"],
-      ["Plan mode", "showPlanMode"], ["MCP tools", "showMCP"],
-      ["Other tools", "showOtherTools"],
-    ],
-  },
-  {
-    title: "Session metadata",
-    subtitle: "Lifecycle and context markers in the timeline",
-    items: [
-      ["Turn duration", "showTurnDuration"], ["Recap rows", "showRecap"],
-      ["Compact boundaries", "showCompactBoundary"],
-      ["Local command output", "showLocalCommandOutput"],
-      ["Interrupted", "showInterrupted"],
-    ],
-  },
-];
-
 export function Settings({
   state,
   error,
-  onBack,
   update,
   act,
   setAgentConnection,
@@ -121,25 +63,14 @@ export function Settings({
 }: {
   state?: NativeServicesState;
   error?: string;
-  onBack(): void;
   update(patch: AppSettingsPatch): void;
   palette: Palette;
   act(action: "request_accessibility" | "open_accessibility_settings"
     | "request_notifications" | "check_updates" | "open_update"): void;
-  setAgentConnection(agent: "claude" | "auggie" | "codex", enabled: boolean): void;
+  setAgentConnection(agent: ToggleableAgentID, enabled: boolean): void;
 }) {
   const styles = useMemo(() => createStyles(palette), [palette]);
   const [category, setCategory] = useState<SettingsCategory>("general");
-  useEffect(() => {
-    const keyDown = (event: KeyboardEvent) => {
-      if (browserCommand(event)?.type === "back" || event.key === "Escape") {
-        event.preventDefault();
-        onBack();
-      }
-    };
-    window.addEventListener("keydown", keyDown);
-    return () => window.removeEventListener("keydown", keyDown);
-  }, [onBack]);
   if (!state) return <View style={styles.page}><Text style={styles.muted}>{error ?? "Loading settings…"}</Text></View>;
   const settings = state.settings;
   const pillScreen = pillScreenChoices(settings.pillScreen, state.pillScreens);
@@ -154,9 +85,6 @@ export function Settings({
     <View style={styles.page}>
       <View style={styles.body}>
         <View style={styles.sidebar}>
-          <Pressable accessibilityLabel="Back to Sessions" accessibilityRole="button" onPress={onBack} style={styles.back}>
-            <Text style={styles.backText}>← Back to app</Text>
-          </Pressable>
           {categories.map((item) => (
             <Pressable
               accessibilityRole="button"
@@ -237,10 +165,6 @@ export function Settings({
           />
         </Section> : null}
 
-        {category === "chat" ? (
-          <ChatSettings settings={settings} styles={styles} update={update} />
-        ) : null}
-
         {category === "pills" ? <Section title="Pills" subtitle="Menu-bar shortcuts for active and recent sessions" styles={styles}>
           <ToggleRow label="Show session pills" value={settings.pillsEnabled} onPress={() => update({ pillsEnabled: !settings.pillsEnabled })} styles={styles} />
           <ChoiceRow
@@ -287,23 +211,31 @@ export function Settings({
         </Section> : null}
 
         {category === "agents" ? <Section title="Agents" subtitle="Connect agents for exact live status and approvals" styles={styles}>
-          {state.agents.map((agent) => agent.control === "toggle"
-            ? agent.available
-              ? <ActionRow
-                  action={agent.installed ? "Disconnect" : "Connect"}
-                  detail={agent.installed ? "Connected" : "Not connected"}
-                  key={agent.id}
-                  label={agent.name}
-                  onPress={() => setAgentConnection(agent.id as "claude" | "auggie" | "codex", !agent.installed)}
-                  styles={styles}
-                />
-              : <ValueRow key={agent.id} label={agent.name} value="Not detected" styles={styles} />
-            : <ValueRow
+          {state.agents.map((agent) => {
+            const toggleableId = agent.control === "toggle" && isToggleableAgentID(agent.id)
+              ? agent.id
+              : undefined;
+            if (toggleableId) {
+              return agent.available
+                ? <ActionRow
+                    action={agent.installed ? "Disconnect" : "Connect"}
+                    detail={agent.installed ? "Connected" : "Not connected"}
+                    key={agent.id}
+                    label={agent.name}
+                    onPress={() => setAgentConnection(toggleableId, !agent.installed)}
+                    styles={styles}
+                  />
+                : <ValueRow key={agent.id} label={agent.name} value="Not detected" styles={styles} />;
+            }
+            return (
+              <ValueRow
                 key={agent.id}
                 label={agent.name}
                 value={!agent.available ? "Not detected" : agent.installed ? "Connected automatically" : "Observed automatically"}
                 styles={styles}
-              />)}
+              />
+            );
+          })}
           <StepRow
             label="Observed session window"
             value={`${settings.observedWindowHours}h`}
@@ -338,7 +270,7 @@ function CodexHomes({ settings, statuses, update, styles }: {
   };
   return <View>
     <Text style={styles.homeHeading}>Codex Desktop homes</Text>
-    <Text style={styles.homeNote}>The default ~/.codex home is always included. Other running Codex profiles are added automatically. Their chats are read-only in Agent Visor.</Text>
+    <Text style={styles.homeNote}>The default ~/.codex home is always included. Other running Codex profiles are added automatically.</Text>
     <ValueRow label="Default Codex home" value={statuses[0]?.status ?? "Checking"} styles={styles} />
     {settings.codexHomes.map((home) => <View key={home.path} style={styles.homeRow}>
       {renaming === home.path ? <TextInput
@@ -388,46 +320,6 @@ function CodexHomes({ settings, statuses, update, styles }: {
   </View>;
 }
 
-function ChatSettings({
-  settings,
-  styles,
-  update,
-}: {
-  settings: AppSettings;
-  styles: ReturnType<typeof createStyles>;
-  update(patch: AppSettingsPatch): void;
-}) {
-  return <View>
-    {chatVisibilitySections.map((section, index) => (
-      <Section key={section.title} title={section.title} subtitle={section.subtitle} styles={styles}>
-        {index === 0 ? (
-          <ActionRow
-            action="Reset"
-            detail="Show all content and group supported provider turns"
-            label="Visibility defaults"
-            onPress={() => update({ chatVisibility: { ...defaultChatVisibility } })}
-            styles={styles}
-          />
-        ) : null}
-        {section.items.map(([label, key]) => (
-          <ToggleRow
-            key={key}
-            label={label}
-            value={settings.chatVisibility[key]}
-            onPress={() => update({
-              chatVisibility: {
-                ...settings.chatVisibility,
-                [key]: !settings.chatVisibility[key],
-              },
-            })}
-            styles={styles}
-          />
-        ))}
-      </Section>
-    ))}
-  </View>;
-}
-
 function Section({ title, subtitle, children, styles }: { title: string; subtitle: string; children: React.ReactNode; styles: ReturnType<typeof createStyles> }) {
   return <View style={styles.section}><Text accessibilityRole="header" style={styles.sectionTitle}>{title}</Text><Text style={styles.sectionSubtitle}>{subtitle}</Text><View style={styles.card}>{children}</View></View>;
 }
@@ -468,14 +360,13 @@ function StepRow({ label, value, onDecrease, onIncrease, styles }: { label: stri
 function createStyles(palette: Palette) {
   return {
     page: { backgroundColor: palette.background, flex: 1 },
-    back: { marginBottom: 4, paddingHorizontal: 4, paddingVertical: 10 }, backText: { color: palette.accent, fontSize: 13, fontWeight: "600" as const },
     body: { flex: 1, flexDirection: "row" as const },
-    sidebar: { borderRightColor: palette.border, borderRightWidth: 1, gap: 2, padding: 8, paddingTop: 32, width: 220 },
+    sidebar: { borderRightColor: palette.border, borderRightWidth: 1, gap: 2, padding: 8, paddingTop: 14, width: 168 },
     category: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
     categorySelected: { backgroundColor: palette.accentWash, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
     categoryText: { color: palette.muted, fontSize: 13, fontWeight: "600" as const },
     categoryTextSelected: { color: palette.accent, fontSize: 13, fontWeight: "700" as const },
-    content: { alignSelf: "center" as const, maxWidth: 720, paddingHorizontal: 32, paddingVertical: 24, width: "100%" as const },
+    content: { alignSelf: "center" as const, maxWidth: 720, paddingHorizontal: 24, paddingVertical: 20, width: "100%" as const },
     section: { gap: 8, marginBottom: 24 }, sectionTitle: { color: palette.foreground, fontSize: 22, fontWeight: "700" as const }, sectionSubtitle: { color: palette.muted, fontSize: 12, marginBottom: 8 },
     card: { backgroundColor: palette.settingsCard, borderColor: palette.border, borderRadius: 12, borderWidth: 1, overflow: "hidden" as const },
     row: { alignItems: "center" as const, borderBottomColor: palette.border, borderBottomWidth: 1, flexDirection: "row" as const, gap: 16, justifyContent: "space-between" as const, minHeight: 58, paddingHorizontal: 16, paddingVertical: 10 },

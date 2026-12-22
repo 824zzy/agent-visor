@@ -32,7 +32,6 @@ const snapshot: SessionSnapshot = {
       section: "working",
       updatedAt: "2026-08-22T21:00:00.000Z",
       canOpenOwner: true,
-      canEnterChat: true,
     },
     {
       id: "history",
@@ -45,10 +44,9 @@ const snapshot: SessionSnapshot = {
       section: "history",
       updatedAt: "2026-08-22T20:00:00.000Z",
       canOpenOwner: true,
-      canEnterChat: false,
     },
     {
-      id: "history-chat-only",
+      id: "history-transcript-only",
       title: "Old Pi transcript",
       subtitle: "From Pi history",
       source: "Pi",
@@ -58,7 +56,6 @@ const snapshot: SessionSnapshot = {
       section: "history",
       updatedAt: "2026-08-22T19:00:00.000Z",
       canOpenOwner: false,
-      canEnterChat: true,
     },
     {
       id: "approval",
@@ -71,7 +68,6 @@ const snapshot: SessionSnapshot = {
       section: "needs_you",
       updatedAt: "2026-08-22T21:01:00.000Z",
       canOpenOwner: true,
-      canEnterChat: true,
     },
     {
       id: "ready",
@@ -84,7 +80,6 @@ const snapshot: SessionSnapshot = {
       section: "ready",
       updatedAt: "2026-08-22T21:42:00.000Z",
       canOpenOwner: true,
-      canEnterChat: true,
     },
   ],
 };
@@ -113,7 +108,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown",
         turn: "ready",
-        route: "unavailable",
       },
     });
     const presentation = menuPresentation(snapshot, []);
@@ -137,7 +131,6 @@ describe("menu presentation", () => {
         sessionState: {
           conversation: "open",
           turn,
-          route: turn === "ready" ? "available" : "waiting",
         },
       } satisfies SessionSnapshot["sessions"][number];
       const presentation = menuPresentation({ ...snapshot, sessions: [session] }, []);
@@ -167,13 +160,10 @@ describe("menu presentation", () => {
           subtitle,
           section: "history" as const,
           canOpenOwner: false,
-          canEnterChat: true,
           ambientEligible: false,
           sessionState: {
             conversation: "open" as const,
             turn: "unknown" as const,
-            route: "unavailable" as const,
-            unavailableReason: "unknown" as const,
           },
         }, { lifecycleStatus: status })),
       ],
@@ -200,7 +190,6 @@ describe("menu presentation", () => {
         sessionState: {
           conversation: "archived" as const,
           turn: "ready" as const,
-          route: "available" as const,
         },
         ambientEligible: true,
         updatedAt: "2026-08-22T21:00:00.000Z",
@@ -220,7 +209,6 @@ describe("menu presentation", () => {
         sessionState: {
           conversation: "open" as const,
           turn: "working" as const,
-          route: "waiting" as const,
         },
         ambientEligible: true,
       },
@@ -238,7 +226,6 @@ describe("menu presentation", () => {
         sessionState: {
           conversation: "unknown" as const,
           turn: "ready" as const,
-          route: "unavailable" as const,
         },
         ambientEligible: false,
       },
@@ -280,7 +267,6 @@ describe("menu presentation", () => {
       sourceProfile: "work",
       cwd: "/Users/test/Codes/unavailable",
       canOpenOwner: false,
-      canEnterChat: true,
       section: "ready" as const,
       presence: {
         state: "unknown" as const,
@@ -290,7 +276,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
     };
     const pending = {
@@ -305,7 +290,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "needs_you" as const,
-        route: "unavailable" as const,
       },
     };
 
@@ -331,6 +315,52 @@ describe("menu presentation", () => {
     ]);
   });
 
+  it("packs a Saved catalog conversation with an Open route as a gray recent shortcut after active pills", () => {
+    // Shape of an unloaded Codex Desktop thread: catalog evidence, explicit
+    // non-ambient provider flag, and a usable original-app route.
+    const saved = {
+      ...snapshot.sessions[0]!,
+      id: "codex-saved",
+      title: "Plan document cleanup",
+      source: "Codex",
+      owner: "Codex",
+      section: "history" as const,
+      updatedAt: "2026-08-22T21:30:00.000Z",
+      presence: { state: "unknown" as const, evidence: "catalog" as const, observedAt: "2026-08-22T21:59:00.000Z" },
+      sessionState: { conversation: "open" as const, turn: "ready" as const },
+      sessionClass: "interactive" as const,
+      canOpenOwner: true,
+      ambientEligible: false,
+    } satisfies SessionSnapshot["sessions"][number];
+
+    const presentation = menuPresentation({ ...snapshot, sessions: [saved] }, []);
+    expect(presentation.pills.map(({ id }) => id)).toEqual(["codex-saved"]);
+    expect(presentation.pills[0]).toMatchObject({ phase: "history", defaultOverflowEligible: true });
+  });
+
+  it("keeps retained inventory and archived Saved rows out of the menu bar", () => {
+    const base = {
+      ...snapshot.sessions[0]!,
+      section: "history" as const,
+      updatedAt: "2026-08-22T21:30:00.000Z",
+      sessionClass: "interactive" as const,
+      canOpenOwner: true,
+      ambientEligible: false,
+    };
+    const retainedJob = {
+      ...base, id: "claude-retained-job", source: "Claude Code", owner: "Ghostty",
+      presence: { state: "unknown" as const, evidence: "authoritative_inventory" as const, observedAt: "2026-08-22T21:59:00.000Z" },
+    } satisfies SessionSnapshot["sessions"][number];
+    const archived = {
+      ...base, id: "codex-archived", source: "Codex", owner: "Codex",
+      presence: { state: "unknown" as const, evidence: "catalog" as const, observedAt: "2026-08-22T21:59:00.000Z" },
+      sessionState: { conversation: "archived" as const, turn: "ready" as const },
+    } satisfies SessionSnapshot["sessions"][number];
+
+    const pills = menuPresentation({ ...snapshot, sessions: [retainedJob, archived] }, []).pills;
+    expect(pills.map(({ id }) => id)).toEqual([]);
+  });
+
   it("presents a successful catalog row as Saved when its original-app route is usable", () => {
     const catalog = {
       ...snapshot.sessions[0]!,
@@ -346,10 +376,8 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
       canOpenOwner: true,
-      canEnterChat: true,
       ambientEligible: false,
     } satisfies SessionSnapshot["sessions"][number];
 
@@ -385,14 +413,11 @@ describe("menu presentation", () => {
       sessionState: presenceState === "closed" ? {
         conversation: "archived" as const,
         turn: "unknown" as const,
-        route: "unavailable" as const,
       } : presenceState ? {
         conversation: "unknown" as const,
         turn: "unknown" as const,
-        route: "unavailable" as const,
       } : undefined,
       canOpenOwner: true,
-      canEnterChat: true,
       ambientEligible: false,
     } satisfies SessionSnapshot["sessions"][number];
 
@@ -413,10 +438,8 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "unknown" as const,
         turn: "ready" as const,
-        route: "unavailable" as const,
       },
       canOpenOwner: false,
-      canEnterChat: false,
       ambientEligible: true,
     } satisfies SessionSnapshot["sessions"][number];
     const presented = menuPresentation({ ...snapshot, sessions: [unknown] }, []);
@@ -449,7 +472,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "open" as const,
         turn: "working" as const,
-        route: "waiting" as const,
       },
     };
     const legacy = {
@@ -573,13 +595,17 @@ describe("menu presentation", () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
-  it("keeps explicit Chat activation out of owner focus", async () => {
+  it("acknowledges a dismissed failure pill without focusing its owner", async () => {
+    const failed = { ...snapshot, sessions: [{ ...snapshot.sessions[0]!, failureAlert: true }] };
+    const acknowledgeFailure = vi.fn();
+    const focusSession = vi.fn(async () => undefined);
     const dispatched: unknown[] = [];
-    await activateMenuPill({ version: 1, type: "event", event: "activate_pill", sessionId: "work", intent: "chat" }, {
-      current: () => snapshot,
-      focusSession: async () => { throw new Error("Unexpected owner focus"); },
-    }, (message) => dispatched.push(message));
-    expect(dispatched).toEqual([{ type: "native_action", action: "open_chat", sessionId: "work" }]);
+    await activateMenuPill({
+      version: 1, type: "event", event: "activate_pill", sessionId: failed.sessions[0]!.id, intent: "dismiss",
+    }, { current: () => failed, focusSession, acknowledgeFailure }, (message) => dispatched.push(message));
+    expect(acknowledgeFailure).toHaveBeenCalledExactlyOnceWith(failed.sessions[0]!.id);
+    expect(focusSession).not.toHaveBeenCalled();
+    expect(dispatched).toEqual([]);
   });
 
   it("orders active pills by attention", () => {
@@ -788,7 +814,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "open",
         turn: "ready",
-        route: "available",
       },
     };
     const recentHistory: SessionSnapshot["sessions"][number] = {
@@ -915,7 +940,6 @@ describe("menu presentation", () => {
       sessionState: {
         conversation: "open" as const,
         turn: "ready" as const,
-        route: "available" as const,
       },
     };
     expect(menuPresentation({ ...snapshot, sessions: [ready, neutral] }, []).pills.map(({ id }) => id)).toEqual([
@@ -981,7 +1005,6 @@ describe("menu presentation", () => {
         project: "agent-visor",
         sessionClass: "automation",
         section: "ready",
-        canEnterChat: true,
         updatedAt: "2026-08-22T22:00:00.000Z",
       }],
     }, []);
@@ -1030,11 +1053,11 @@ describe("menu presentation", () => {
     ]);
   });
 
-  it("hides Chat-only history from the native navigator and menu bar", () => {
+  it("hides ownerless transcript history from the native navigator and menu bar", () => {
     const presentation = menuPresentation(snapshot, []);
 
-    expect(presentation.pills.map(({ id }) => id)).not.toContain("history-chat-only");
-    expect(presentation.navigatorPills.map(({ id }) => id)).not.toContain("history-chat-only");
+    expect(presentation.pills.map(({ id }) => id)).not.toContain("history-transcript-only");
+    expect(presentation.navigatorPills.map(({ id }) => id)).not.toContain("history-transcript-only");
   });
 
   it("builds the Swift inspector content from authoritative session fields", () => {
@@ -1049,24 +1072,136 @@ describe("menu presentation", () => {
     });
   });
 
-  it("routes owner actions first and explicit Chat actions when requested", () => {
+  it("omits project, inspector projectPath, and empty accessibility segments for workspace-less sessions while preserving multi-folder labels", () => {
+    const presentation = menuPresentation({
+      type: "session_snapshot",
+      revision: 5,
+      sessions: [
+        {
+          id: "ag-personal",
+          title: "Weekend trip ideas",
+          subtitle: "Ready to continue",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "ready",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:58:00.000Z" },
+          sessionState: { conversation: "open", turn: "ready" },
+          updatedAt: "2026-08-22T21:58:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "ag-saved",
+          title: "Saved personal chat",
+          subtitle: "Ready to continue",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "history",
+          presence: { state: "unknown", evidence: "catalog", observedAt: "2026-08-22T21:50:00.000Z" },
+          sessionState: { conversation: "unknown", turn: "ready" },
+          updatedAt: "2026-08-22T21:50:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "ag-multi",
+          title: "Cross-repo refactor",
+          subtitle: "Working",
+          source: "Antigravity",
+          project: "agent-visor +1",
+          owner: "Antigravity",
+          cwd: path.join(os.homedir(), "Codes", "agent-visor"),
+          section: "working",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:00.000Z" },
+          sessionState: { conversation: "open", turn: "working" },
+          updatedAt: "2026-08-22T21:59:00.000Z",
+          canOpenOwner: true,
+        },
+      ],
+    }, []);
+
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "workspace-less-menu",
+      method: "present_pills",
+      params: presentation,
+    }).success).toBe(true);
+
+    const personal = presentation.pills.find((pill) => pill.id === "ag-personal")!;
+    expect("project" in personal).toBe(false);
+    expect("projectPath" in personal.inspector).toBe(false);
+    expect(personal.inspector).toEqual({
+      status: "Ready",
+      runtimeItems: ["Antigravity"],
+      detailRows: [],
+      activityAt: "2026-08-22T21:58:00.000Z",
+    });
+    expect(personal.accessibilityLabel).toBe("Weekend trip ideas, Ready, Antigravity");
+
+    const saved = presentation.pills.find((pill) => pill.id === "ag-saved")!;
+    expect(saved.subtitle).toBe("");
+    expect("project" in saved).toBe(false);
+    expect("projectPath" in saved.inspector).toBe(false);
+
+    const multi = presentation.pills.find((pill) => pill.id === "ag-multi")!;
+    expect(multi.project).toBe("agent-visor +1");
+    expect(multi.inspector.projectPath).toBe("~/Codes/agent-visor");
+    expect(multi.accessibilityLabel).toBe("Cross-repo refactor, Working, Antigravity, agent-visor +1");
+  });
+
+  it("formats non-Codex and workspace-less automations without hardcoding Codex automation", () => {
+    const presentation = menuPresentation({
+      type: "session_snapshot",
+      revision: 6,
+      sessions: [
+        {
+          id: "ag-auto",
+          title: "Nightly changelog",
+          subtitle: "Ready",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "ready",
+          sessionClass: "automation",
+          updatedAt: "2026-08-22T21:59:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "codex-auto-no-project",
+          title: "secret automation prompt",
+          subtitle: "Ready",
+          source: "Codex",
+          owner: "Codex",
+          section: "ready",
+          sessionClass: "automation",
+          updatedAt: "2026-08-22T21:58:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "codex-untitled-no-project",
+          title: "Codex session",
+          subtitle: "Ready",
+          source: "Codex",
+          owner: "Codex",
+          section: "ready",
+          updatedAt: "2026-08-22T21:57:00.000Z",
+          canOpenOwner: true,
+        },
+      ],
+    }, []);
+
+    expect(presentation.pills.map(({ id }) => id)).toEqual(["codex-untitled-no-project"]);
+    expect(presentation.pills[0]?.title).toBe("Codex session");
+    expect(presentation.navigatorPills.find((pill) => pill.id === "ag-auto")?.title)
+      .toBe("Nightly changelog");
+    expect(presentation.navigatorPills.find((pill) => pill.id === "codex-auto-no-project")?.title)
+      .toBe("Codex automation");
+  });
+
+  it("routes pill and banner activation to the owner instead of a native action", () => {
     expect(nativeActionFor({
       version: 1,
       type: "event",
       event: "activate_pill",
       sessionId: "approval",
     }, snapshot)).toBeUndefined();
-    expect(nativeActionFor({
-      version: 1,
-      type: "event",
-      event: "activate_pill",
-      sessionId: "approval",
-      intent: "chat",
-    }, snapshot)).toEqual({
-      type: "native_action",
-      action: "open_chat",
-      sessionId: "approval",
-    });
     expect(nativeActionFor({
       version: 1,
       type: "event",
@@ -1074,27 +1209,16 @@ describe("menu presentation", () => {
       action: "activate",
       sessionId: "approval",
     }, snapshot)).toBeUndefined();
-    const chatOnly = {
+    const ownerless = {
       ...snapshot,
-      sessions: [{ ...snapshot.sessions[0], id: "chat-only", canOpenOwner: false }],
+      sessions: [{ ...snapshot.sessions[0], id: "ownerless", canOpenOwner: false }],
     };
     expect(nativeActionFor({
       version: 1,
       type: "event",
       event: "activate_pill",
-      sessionId: "chat-only",
-    }, chatOnly)).toBeUndefined();
-    expect(nativeActionFor({
-      version: 1,
-      type: "event",
-      event: "activate_pill",
-      sessionId: "chat-only",
-      intent: "chat",
-    }, chatOnly)).toEqual({
-      type: "native_action",
-      action: "open_chat",
-      sessionId: "chat-only",
-    });
+      sessionId: "ownerless",
+    }, ownerless)).toBeUndefined();
     expect(nativeActionFor({
       version: 1,
       type: "event",
@@ -1112,10 +1236,10 @@ describe("menu presentation", () => {
     }, snapshot)).toEqual({ type: "native_action", action: "open_settings" });
   });
 
-  it("routes ownerless Saved catalog rows to read-only Chat", () => {
+  it("leaves ownerless Saved catalog rows without a native action", () => {
     const saved = {
       ...snapshot.sessions[0]!,
-      id: "saved-catalog-chat",
+      id: "saved-catalog",
       section: "history" as const,
       presence: {
         state: "unknown" as const,
@@ -1123,7 +1247,6 @@ describe("menu presentation", () => {
         observedAt: "2026-08-22T21:59:00.000Z",
       },
       canOpenOwner: false,
-      canEnterChat: true,
       ambientEligible: false,
     } satisfies SessionSnapshot["sessions"][number];
 
@@ -1133,27 +1256,15 @@ describe("menu presentation", () => {
       event: "activate_pill",
       sessionId: saved.id,
     }, { ...snapshot, sessions: [saved] })).toBeUndefined();
-    expect(nativeActionFor({
-      version: 1,
-      type: "event",
-      event: "activate_pill",
-      sessionId: saved.id,
-      intent: "chat",
-    }, { ...snapshot, sessions: [saved] })).toEqual({
-      type: "native_action",
-      action: "open_chat",
-      sessionId: saved.id,
-    });
   });
 
   it("fails closed when a stale normal click has no owner route", async () => {
-    const chatOnly = {
+    const ownerless = {
       ...snapshot,
       sessions: [{
         ...snapshot.sessions[2]!,
-        id: "chat-only-normal-click",
+        id: "ownerless-normal-click",
         canOpenOwner: false,
-        canEnterChat: true,
       }],
     };
 
@@ -1161,19 +1272,8 @@ describe("menu presentation", () => {
       version: 1,
       type: "event",
       event: "activate_pill",
-      sessionId: "chat-only-normal-click",
-    }, chatOnly)).toBeUndefined();
-    expect(nativeActionFor({
-      version: 1,
-      type: "event",
-      event: "activate_pill",
-      sessionId: "chat-only-normal-click",
-      intent: "chat",
-    }, chatOnly)).toEqual({
-      type: "native_action",
-      action: "open_chat",
-      sessionId: "chat-only-normal-click",
-    });
+      sessionId: "ownerless-normal-click",
+    }, ownerless)).toBeUndefined();
 
     const dispatch = vi.fn();
     const error = "The original app for this session is no longer available. Search again.";
@@ -1182,12 +1282,12 @@ describe("menu presentation", () => {
       version: 1,
       type: "event",
       event: "activate_pill",
-      sessionId: "chat-only-normal-click",
+      sessionId: "ownerless-normal-click",
     }, {
-      current: () => chatOnly,
+      current: () => ownerless,
       focusSession,
     }, dispatch);
-    expect(focusSession).toHaveBeenCalledExactlyOnceWith("chat-only-normal-click");
+    expect(focusSession).toHaveBeenCalledExactlyOnceWith("ownerless-normal-click");
     expect(dispatch).toHaveBeenCalledWith({
       type: "native_effect",
       action: "session_focus_failed",
@@ -1219,5 +1319,444 @@ describe("native menu activity window", () => {
     expect(menuPresentation(catalog, [], now + 1).navigatorPills).toHaveLength(4);
     sessions[0]!.updatedAt = new Date(now).toISOString();
     expect(menuPresentation(catalog, [], now).pills.some(({ id }) => id === "needs_you-0")).toBe(true);
+  });
+});
+
+describe("mainAgentReady pill projection", () => {
+  it("emits mainAgentReady only on working subagent pills with mainReady true and keeps them ranked behind ready", () => {
+    const now = Date.parse("2026-08-22T22:00:00Z");
+    const subagentSnapshot: SessionSnapshot = {
+      type: "session_snapshot",
+      revision: 12,
+      sessions: [
+        {
+          id: "unopened-ready",
+          title: "Finished task",
+          subtitle: "Ready to continue",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "ready",
+          lifecycleStatus: "ready",
+          attentionTier: "ready",
+          completionUnseen: true,
+          updatedAt: "2026-08-22T21:58:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "working-main-ready",
+          title: "Waiting on subagents",
+          subtitle: "2 agents running · explorer",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "working",
+          lifecycleStatus: "working",
+          runningAgents: { count: 2, description: "explorer", mainReady: true },
+          updatedAt: "2026-08-22T21:59:30.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "working-main-busy",
+          title: "Both busy",
+          subtitle: "1 agent running · coder",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "working",
+          lifecycleStatus: "working",
+          runningAgents: { count: 1, description: "coder" },
+          updatedAt: "2026-08-22T21:59:00.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "stale-ready-with-agents",
+          title: "Already finished",
+          subtitle: "Ready to continue",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "ready",
+          lifecycleStatus: "ready",
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:57:00.000Z",
+          canOpenOwner: true,
+        },
+      ],
+    };
+
+    const presentation = menuPresentation(subagentSnapshot, [], now);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "menu-main-ready",
+      method: "present_pills",
+      params: presentation,
+    }).success).toBe(true);
+
+    // Unopened Ready stays ahead of Working even when mainReady is true.
+    expect(presentation.pills.map((pill) => pill.id)).toEqual([
+      "unopened-ready",
+      "stale-ready-with-agents",
+      "working-main-ready",
+      "working-main-busy",
+    ]);
+
+    const mainReadyPill = presentation.pills.find((pill) => pill.id === "working-main-ready")!;
+    expect(mainReadyPill).toMatchObject({
+      phase: "working",
+      lifecycleStatus: "working",
+      backgroundAgentCount: 2,
+      mainAgentReady: true,
+    });
+    expect(mainReadyPill.completionUnseen).toBeUndefined();
+
+    const mainBusyPill = presentation.pills.find((pill) => pill.id === "working-main-busy")!;
+    expect(mainBusyPill.backgroundAgentCount).toBe(1);
+    expect(mainBusyPill.mainAgentReady).toBeUndefined();
+
+    const readyPill = presentation.pills.find((pill) => pill.id === "stale-ready-with-agents")!;
+    expect(readyPill.backgroundAgentCount).toBeUndefined();
+    expect(readyPill.mainAgentReady).toBeUndefined();
+  });
+
+  it("emits backgroundAgentCount on needs_you without mainAgentReady and drops agents on inactive lifecycles", () => {
+    const now = Date.parse("2026-08-22T22:00:00Z");
+    const snapshot: SessionSnapshot = {
+      type: "session_snapshot",
+      revision: 13,
+      sessions: [
+        {
+          id: "needs-you-with-agents",
+          title: "Waiting for answer",
+          subtitle: "Answer required",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "needs_you",
+          lifecycleStatus: "needs_you",
+          attentionTier: "needs_you",
+          attention: { kind: "question", evidence: "current", observedAt: "2026-08-22T21:59:45.000Z" },
+          sessionState: { conversation: "open", turn: "needs_you", route: "verified" },
+          runningAgents: { count: 2, description: "explorer", mainReady: true },
+          updatedAt: "2026-08-22T21:59:45.000Z",
+          canOpenOwner: true,
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:45.000Z" },
+        },
+        {
+          id: "saved-with-stale-agents",
+          title: "Saved chat",
+          subtitle: "Saved in Antigravity",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "history",
+          lifecycleStatus: "saved",
+          runningAgents: { count: 1, description: "coder", mainReady: true },
+          updatedAt: "2026-08-22T21:59:00.000Z",
+          canOpenOwner: true,
+          presence: { state: "unknown", evidence: "catalog", observedAt: "2026-08-22T21:59:00.000Z" },
+        },
+        {
+          id: "closed-with-stale-agents",
+          title: "Closed chat",
+          subtitle: "Closed",
+          source: "Claude",
+          owner: "Ghostty",
+          section: "history",
+          lifecycleStatus: "closed",
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:58:00.000Z",
+          canOpenOwner: true,
+          presence: { state: "closed", evidence: "authoritative_inventory", observedAt: "2026-08-22T21:58:00.000Z" },
+        },
+        {
+          id: "unavailable-with-stale-agents",
+          title: "Unavailable chat",
+          subtitle: "Status unavailable",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "history",
+          lifecycleStatus: "unavailable",
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:57:00.000Z",
+          canOpenOwner: true,
+          presence: { state: "unknown", evidence: "unavailable", observedAt: "2026-08-22T21:57:00.000Z" },
+        },
+      ],
+    };
+
+    const presentation = menuPresentation(snapshot, [], now);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "menu-needs-you-agents",
+      method: "present_pills",
+      params: presentation,
+    }).success).toBe(true);
+
+    const needsYouPill = presentation.pills.find((pill) => pill.id === "needs-you-with-agents")!;
+    expect(needsYouPill).toMatchObject({
+      phase: "needs_you",
+      lifecycleStatus: "needs_you",
+      subtitle: "Answer required",
+      backgroundAgentCount: 2,
+    });
+    expect(needsYouPill.mainAgentReady).toBeUndefined();
+    expect(needsYouPill.inspector?.detailRows).toContainEqual({
+      label: "Agents",
+      value: "2 running · explorer",
+    });
+    expect(needsYouPill.accessibilityLabel).toContain("2 agents running");
+
+    for (const [id, expectedStatus] of [
+      ["saved-with-stale-agents", "saved"],
+      ["closed-with-stale-agents", "closed"],
+      ["unavailable-with-stale-agents", "unavailable"],
+    ] as const) {
+      const pill = presentation.navigatorPills.find((candidate) => candidate.id === id)!;
+      expect(pill).toMatchObject({ lifecycleStatus: expectedStatus });
+      expect(pill.backgroundAgentCount).toBeUndefined();
+      expect(pill.mainAgentReady).toBeUndefined();
+    }
+
+    const legacyHistoricalPresentation = menuPresentation({
+      type: "session_snapshot",
+      revision: 14,
+      sessions: [{
+        id: "historical-with-stale-agents",
+        title: "Historical chat",
+        subtitle: "Historical",
+        source: "Claude",
+        owner: "Cursor",
+        section: "history",
+        lifecycleStatus: "historical",
+        runningAgents: { count: 1, mainReady: true },
+        updatedAt: "2026-08-22T21:56:00.000Z",
+        canOpenOwner: true,
+      }],
+    }, [], now);
+    const historicalPill = legacyHistoricalPresentation.navigatorPills.find(
+      (candidate) => candidate.id === "historical-with-stale-agents",
+    )!;
+    expect(historicalPill).toMatchObject({ lifecycleStatus: "historical" });
+    expect(historicalPill.backgroundAgentCount).toBeUndefined();
+    expect(historicalPill.mainAgentReady).toBeUndefined();
+  });
+
+  it("formats Main ready hover rows, subtitles, and accessibility copy only for working main-ready subagent sessions", () => {
+    const now = Date.parse("2026-08-22T22:00:00Z");
+    const copySnapshot: SessionSnapshot = {
+      type: "session_snapshot",
+      revision: 13,
+      sessions: [
+        {
+          id: "ag-main-ready-named",
+          title: "Waiting on subagents",
+          subtitle: "2 agents running · explorer",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "working",
+          lifecycleStatus: "working",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:30.000Z" },
+          sessionState: { conversation: "open", turn: "working" },
+          runningAgents: { count: 2, description: "explorer", mainReady: true },
+          updatedAt: "2026-08-22T21:59:30.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "claude-main-ready-single",
+          title: "Single background worker",
+          subtitle: "1 agent running",
+          source: "Claude Code",
+          owner: "Ghostty",
+          section: "working",
+          lifecycleStatus: "working",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:20.000Z" },
+          sessionState: { conversation: "open", turn: "working" },
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:59:20.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "ag-main-busy",
+          title: "Both busy",
+          subtitle: "1 agent running · coder",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "working",
+          lifecycleStatus: "working",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:10.000Z" },
+          sessionState: { conversation: "open", turn: "working" },
+          runningAgents: { count: 1, description: "coder", mainReady: false },
+          updatedAt: "2026-08-22T21:59:10.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "needs-you-question",
+          title: "Clarify API shape",
+          subtitle: "Answer required",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "needs_you",
+          lifecycleStatus: "needs_you",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:40.000Z" },
+          sessionState: { conversation: "open", turn: "needs_you" },
+          runningAgents: { count: 2, description: "explorer" },
+          updatedAt: "2026-08-22T21:59:40.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "needs-you-approval-stale-main-ready",
+          title: "Approve migration",
+          subtitle: "Approval required",
+          source: "Claude Code",
+          owner: "Ghostty",
+          section: "needs_you",
+          lifecycleStatus: "needs_you",
+          presence: { state: "open", evidence: "runtime", observedAt: "2026-08-22T21:59:35.000Z" },
+          sessionState: { conversation: "open", turn: "needs_you" },
+          runningAgents: { count: 1, mainReady: true },
+          updatedAt: "2026-08-22T21:59:35.000Z",
+          canOpenOwner: true,
+        },
+        {
+          id: "saved-stale-agents",
+          title: "Saved thread",
+          subtitle: "Saved transcript",
+          source: "Antigravity",
+          owner: "Antigravity",
+          section: "history",
+          lifecycleStatus: "saved",
+          presence: { state: "unknown", evidence: "catalog", observedAt: "2026-08-22T21:55:00.000Z" },
+          sessionState: { conversation: "unknown", turn: "ready" },
+          runningAgents: { count: 2, description: "stale", mainReady: true },
+          updatedAt: "2026-08-22T21:55:00.000Z",
+          canOpenOwner: true,
+        },
+      ],
+    };
+
+    const presentation = menuPresentation(copySnapshot, [], now);
+    expect(nativeHelperRequestSchema.safeParse({
+      version: 1,
+      id: "menu-main-ready-copy",
+      method: "present_pills",
+      params: presentation,
+    }).success).toBe(true);
+
+    const byID = new Map(presentation.pills.map((pill) => [pill.id, pill]));
+
+    expect(byID.get("ag-main-ready-named")).toMatchObject({
+      subtitle: "Main ready · 2 agents running · explorer",
+      backgroundAgentCount: 2,
+      mainAgentReady: true,
+      inspector: {
+        status: "Working",
+        detailRows: [{ label: "Agents", value: "Main ready · 2 running · explorer" }],
+      },
+      accessibilityLabel: "Waiting on subagents, Working, Main ready, 2 agents running, Antigravity",
+    });
+
+    expect(byID.get("claude-main-ready-single")).toMatchObject({
+      subtitle: "Main ready · 1 agent running",
+      backgroundAgentCount: 1,
+      mainAgentReady: true,
+      inspector: {
+        status: "Working",
+        detailRows: [{ label: "Agents", value: "Main ready · 1 running" }],
+      },
+      accessibilityLabel: "Single background worker, Working, Main ready, 1 agent running, Claude Code",
+    });
+
+    const busyPill = byID.get("ag-main-busy")!;
+    expect(busyPill).toMatchObject({
+      subtitle: "1 agent running · coder",
+      backgroundAgentCount: 1,
+      inspector: {
+        status: "Working",
+        detailRows: [{ label: "Agents", value: "1 running · coder" }],
+      },
+      accessibilityLabel: "Both busy, Working, 1 agent running, Antigravity",
+    });
+    expect(busyPill.mainAgentReady).toBeUndefined();
+    expect(busyPill.accessibilityLabel).not.toContain("Main ready");
+
+    const questionPill = byID.get("needs-you-question")!;
+    expect(questionPill).toMatchObject({
+      subtitle: "Answer required",
+      backgroundAgentCount: 2,
+      inspector: {
+        status: "Needs you",
+        detailRows: [{ label: "Agents", value: "2 running · explorer" }],
+      },
+      accessibilityLabel: "Clarify API shape, Needs you, 2 agents running, Antigravity",
+    });
+    expect(questionPill.mainAgentReady).toBeUndefined();
+    expect(questionPill.accessibilityLabel).not.toContain("Main ready");
+
+    const approvalPill = byID.get("needs-you-approval-stale-main-ready")!;
+    expect(approvalPill).toMatchObject({
+      subtitle: "Approval required",
+      backgroundAgentCount: 1,
+      inspector: {
+        status: "Needs you",
+        detailRows: [{ label: "Agents", value: "1 running" }],
+      },
+      accessibilityLabel: "Approve migration, Needs you, 1 agent running, Claude Code",
+    });
+    expect(approvalPill.mainAgentReady).toBeUndefined();
+    expect(approvalPill.accessibilityLabel).not.toContain("Main ready");
+
+    const savedPill = byID.get("saved-stale-agents")!;
+    expect(savedPill.backgroundAgentCount).toBeUndefined();
+    expect(savedPill.mainAgentReady).toBeUndefined();
+    expect(savedPill.inspector.detailRows).toEqual([]);
+    expect(savedPill.accessibilityLabel).not.toContain("Main ready");
+    expect(savedPill.accessibilityLabel).not.toContain("running");
+  });
+
+  it("never leaks stale Main ready or agents running subtitles on Status unavailable or Saved pills", () => {
+    const now = Date.parse("2026-08-22T22:00:00Z");
+    const presentation = menuPresentation({
+      type: "session_snapshot",
+      revision: 16,
+      sessions: [
+        {
+          id: "unavailable-stale-subtitle",
+          title: "Unavailable chat",
+          subtitle: "Main ready · 2 agents running · explorer",
+          source: "Antigravity",
+          owner: "Antigravity",
+          cwd: "/Users/me/Codes/agent-visor",
+          section: "working",
+          lifecycleStatus: "unavailable",
+          runningAgents: { count: 2, description: "explorer", mainReady: true },
+          updatedAt: "2026-08-22T21:59:50.000Z",
+          canOpenOwner: true,
+          presence: { state: "unknown", evidence: "unavailable", observedAt: "2026-08-22T21:59:50.000Z" },
+        },
+        {
+          id: "saved-stale-subtitle",
+          title: "Saved chat",
+          subtitle: "Main ready · 1 agent running · coder",
+          source: "Antigravity",
+          owner: "Antigravity",
+          cwd: "/Users/me/Codes/agent-visor",
+          section: "history",
+          lifecycleStatus: "saved",
+          runningAgents: { count: 1, description: "coder", mainReady: true },
+          updatedAt: "2026-08-22T21:59:40.000Z",
+          canOpenOwner: true,
+          presence: { state: "unknown", evidence: "catalog", observedAt: "2026-08-22T21:59:40.000Z" },
+        },
+      ],
+    }, [], now);
+
+    const unavailablePill = presentation.navigatorPills.find((p) => p.id === "unavailable-stale-subtitle")!;
+    expect(unavailablePill).toMatchObject({ lifecycleStatus: "unavailable", subtitle: "" });
+    expect(unavailablePill.backgroundAgentCount).toBeUndefined();
+    expect(unavailablePill.mainAgentReady).toBeUndefined();
+    expect(unavailablePill.accessibilityLabel).not.toContain("Main ready");
+    expect(unavailablePill.accessibilityLabel).not.toContain("running");
+
+    const savedPill = presentation.navigatorPills.find((p) => p.id === "saved-stale-subtitle")!;
+    expect(savedPill).toMatchObject({ lifecycleStatus: "saved", subtitle: "/Users/me/Codes/agent-visor" });
+    expect(savedPill.backgroundAgentCount).toBeUndefined();
+    expect(savedPill.mainAgentReady).toBeUndefined();
+    expect(savedPill.accessibilityLabel).not.toContain("Main ready");
+    expect(savedPill.accessibilityLabel).not.toContain("running");
   });
 });

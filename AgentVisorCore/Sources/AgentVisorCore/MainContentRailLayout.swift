@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// Horizontal geometry for the centered primary-content rail shared by
-/// the Sessions browser and Chat.
+/// the Sessions browser.
 public struct MainContentRailGeometry: Equatable, Sendable {
     public let leading: CGFloat
     public let width: CGFloat

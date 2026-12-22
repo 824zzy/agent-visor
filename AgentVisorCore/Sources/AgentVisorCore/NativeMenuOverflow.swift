@@ -64,12 +64,17 @@ public struct NativeMenuOverflowSnapshot {
     public func pill(id: String) -> NativeHelperPill? {
         pillsByID[id]
     }
+
+    public static func metadata(for pill: NativeHelperPill) -> String {
+        [pill.source, pill.project]
+            .compactMap { value in value.flatMap { $0.isEmpty ? nil : $0 } }
+            .joined(separator: " · ")
+    }
 }
 
 public struct NativeMenuOverflowView: View {
     public let snapshot: NativeMenuOverflowSnapshot
     public let onSelect: (String) -> Void
-    public let onSelectChat: (String) -> Void
     public let onOpenSessions: () -> Void
     public let onOpenSettings: () -> Void
     public let onDismiss: () -> Void
@@ -83,14 +88,12 @@ public struct NativeMenuOverflowView: View {
     public init(
         snapshot: NativeMenuOverflowSnapshot,
         onSelect: @escaping (String) -> Void,
-        onSelectChat: @escaping (String) -> Void = { _ in },
         onOpenSessions: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
         onDismiss: @escaping () -> Void = {}
     ) {
         self.snapshot = snapshot
         self.onSelect = onSelect
-        self.onSelectChat = onSelectChat
         self.onOpenSessions = onOpenSessions
         self.onOpenSettings = onOpenSettings
         self.onDismiss = onDismiss
@@ -104,14 +107,20 @@ public struct NativeMenuOverflowView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
-                        if displayedSessionIDs.isEmpty {
+                        let currentIDs = displayedSessionIDs
+                        let reservesSatelliteWidth = currentIDs.contains { id in
+                            snapshot.pill(id: id).map {
+                                NativeMenuStatusDotPresentation.resolve(for: $0).hasSatelliteDot
+                            } ?? false
+                        }
+                        if currentIDs.isEmpty {
                             Text(selection.isSearching ? "No matching sessions" : "No recent sessions")
                                 .font(.system(size: 12))
                                 .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
                         } else if selection.isSearching {
-                            rows(displayedSessionIDs)
+                            rows(currentIDs, reservesSatelliteWidth: reservesSatelliteWidth)
                         } else {
                             ForEach([
                                 NativeHelperPillPhase.needsYou,
@@ -119,7 +128,7 @@ public struct NativeMenuOverflowView: View {
                                 .working,
                                 .history,
                             ], id: \.rawValue) { phase in
-                                let ids = displayedSessionIDs.filter {
+                                let ids = currentIDs.filter {
                                     guard let pill = snapshot.pill(id: $0) else { return false }
                                     return NativeMenuDisplayPhase.phase(for: pill) == phase
                                 }
@@ -129,7 +138,7 @@ public struct NativeMenuOverflowView: View {
                                         .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
                                         .padding(.horizontal, 4)
                                         .padding(.top, phase == .needsYou ? 0 : 6)
-                                    rows(ids)
+                                    rows(ids, reservesSatelliteWidth: reservesSatelliteWidth)
                                 }
                             }
                         }
@@ -224,25 +233,30 @@ public struct NativeMenuOverflowView: View {
         .padding(.bottom, 8)
     }
 
-    private func rows(_ ids: [String]) -> some View {
+    private func rows(_ ids: [String], reservesSatelliteWidth: Bool) -> some View {
         ForEach(ids, id: \.self) { id in
-            if let pill = snapshot.pill(id: id) { row(pill).id(id) }
+            if let pill = snapshot.pill(id: id) {
+                row(pill, reservesSatelliteWidth: reservesSatelliteWidth).id(id)
+            }
         }
     }
 
-    private func row(_ pill: NativeHelperPill) -> some View {
+    private func row(_ pill: NativeHelperPill, reservesSatelliteWidth: Bool) -> some View {
         return HStack(spacing: 9) {
-            Circle()
-                // Attention/recency controls the section, while the wire
-                // phase remains the lifecycle color. A known Ready row may
-                // live in Recent without becoming a gray historical status.
-                .fill(color(for: NativeMenuStatusPresentation.tone(for: pill)))
-                .frame(width: 7, height: 7)
+            // Attention/recency controls the section, while the shared dot
+            // presentation renders the independent primary + orange satellite pair.
+            NativeMenuStatusDotIndicator(
+                presentation: NativeMenuStatusDotPresentation.resolve(for: pill),
+                primarySize: 7,
+                satelliteSize: 4,
+                spacing: 2
+            )
+            .frame(width: reservesSatelliteWidth ? 13 : 7, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(pill.title)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
-                Text(metadata(for: pill))
+                Text(NativeMenuOverflowSnapshot.metadata(for: pill))
                     .font(.system(size: 10))
                     .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                     .lineLimit(1)
@@ -265,9 +279,7 @@ public struct NativeMenuOverflowView: View {
         .overlay(NativeMenuFirstMouseAction(
             accessibilityLabel: pill.accessibilityLabel,
             onHoverChange: { hoveredID = $0 ? pill.id : nil },
-            action: { modifiers in
-                modifiers.contains(.option) ? onSelectChat(pill.id) : onSelect(pill.id)
-            }
+            action: { _ in onSelect(pill.id) }
         ))
     }
 
@@ -320,17 +332,13 @@ public struct NativeMenuOverflowView: View {
         switch decision.action {
         case .none:
             break
-        case .open(let id, let intent):
-            intent == .standard ? onSelect(id) : onSelectChat(id)
+        case .open(let id):
+            onSelect(id)
         case .focusSearch:
             searchFocusRequest += 1
         case .dismiss:
             onDismiss()
         }
-    }
-
-    private func metadata(for pill: NativeHelperPill) -> String {
-        [pill.source, pill.project].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func sectionTitle(for phase: NativeHelperPillPhase) -> String {
@@ -339,15 +347,6 @@ public struct NativeMenuOverflowView: View {
         case .ready: SidebarStateSectionKind.ready.displayTitle
         case .working: SidebarStateSectionKind.working.displayTitle
         case .history: SidebarStateSectionKind.recent.displayTitle
-        }
-    }
-
-    private func color(for phase: NativeHelperPillPhase) -> Color {
-        switch phase {
-        case .needsYou: .yellow
-        case .ready: .green
-        case .working: .orange
-        case .history: Color(nsColor: .tertiaryLabelColor)
         }
     }
 
@@ -456,6 +455,11 @@ private final class NativeMenuFirstMouseButton: NSButton {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         onHoverChange(false)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        activate()
+        return true
     }
 
     @objc private func activate() {

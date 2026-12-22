@@ -248,32 +248,6 @@ nonisolated final class ProcessExecutor: @unchecked Sendable, ProcessExecuting {
         )
     }
 
-    /// Run a bounded child process with a finite stdin payload. This is used
-    /// for tmux image paste, where the payload must be written before the
-    /// command can exit. The same termination path as AppleScript is used on
-    /// timeout, so a lane never advances while this child can still write.
-    func runWithInput(
-        _ executable: String,
-        arguments: [String],
-        input: Data,
-        timeout: TimeInterval,
-        operationID: String? = nil
-    ) async -> Result<ProcessResult, ProcessExecutorError> {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                continuation.resume(
-                    returning: Self.execute(
-                        executable,
-                        arguments: arguments,
-                        timeout: timeout,
-                        standardInput: input,
-                        operationID: operationID
-                    )
-                )
-            }
-        }
-    }
-
     private nonisolated static func execute(
         _ executable: String,
         arguments: [String],

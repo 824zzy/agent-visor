@@ -9,26 +9,6 @@ struct GhosttyAdapter: TerminalAdapter {
 
     nonisolated init() {}
 
-    func sendText(_ text: String, toSession session: SessionState) -> Bool {
-        sendTextOutcome(
-            text,
-            toSession: session,
-            operationID: ProcessExecutor.currentOperationID
-        ).isDelivered
-    }
-
-    func sendTextOutcome(
-        _ text: String,
-        toSession session: SessionState,
-        operationID: String?
-    ) -> TerminalAttachmentDeliveryOutcome {
-        GhosttyScripting.sendInputOutcome(
-            text,
-            toSession: session,
-            operationID: operationID
-        )
-    }
-
     func focusSession(_ session: SessionState) -> Bool {
         let sid4 = String(session.sessionId.prefix(4))
         guard TerminalProcessIdentityResolver.isVerified(session),

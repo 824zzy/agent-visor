@@ -121,16 +121,16 @@ struct WindowSidebarRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(rowTitle)
-                        .chatScaledFont(size: 13, weight: .medium)
-                        .foregroundColor(ChatTheme.primary)
+                        .contentScaledFont(size: 13, weight: .medium)
+                        .foregroundColor(AppTheme.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     SourceChip(agentID: session.agentID, terminalHost: session.terminalHost)
                     if session.agentID == .codex,
                        session.codexControlCapability == .connected {
                         Text("Connected")
-                            .chatScaledFont(size: 10, weight: .medium)
-                            .foregroundColor(ChatTheme.statusSuccess)
+                            .contentScaledFont(size: 10, weight: .medium)
+                            .foregroundColor(AppTheme.statusSuccess)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(
@@ -140,8 +140,8 @@ struct WindowSidebarRow: View {
                     }
                     if let projectName, !projectName.isEmpty {
                         Text(projectName)
-                            .chatScaledFont(size: 10, weight: .medium)
-                            .foregroundColor(ChatTheme.tertiary)
+                            .contentScaledFont(size: 10, weight: .medium)
+                            .foregroundColor(AppTheme.tertiary)
                             .lineLimit(1)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
@@ -174,7 +174,7 @@ struct WindowSidebarRow: View {
                     Button(action: removeSession) {
                         Image(systemName: deletability == .deletableTranscript ? "trash" : "xmark")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(ChatTheme.secondary)
+                            .foregroundColor(AppTheme.secondary)
                             .frame(width: 18, height: 18)
                             .contentShape(Rectangle())
                     }
@@ -192,8 +192,8 @@ struct WindowSidebarRow: View {
                     // wrapping LazyVStack in animation cascades into a
                     // 99% CPU pin.
                     Text("⌘\(pos + 1)")
-                        .chatScaledFont(size: 11, weight: .medium, design: .monospaced)
-                        .foregroundColor(ChatTheme.secondary)
+                        .contentScaledFont(size: 11, weight: .medium, design: .monospaced)
+                        .foregroundColor(AppTheme.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
@@ -204,8 +204,8 @@ struct WindowSidebarRow: View {
                         .animation(.easeOut(duration: 0.10), value: isCommandHeld)
                 } else if let label = relativeTimestampLabel {
                     Text(label)
-                        .chatScaledFont(size: 11, design: .monospaced)
-                        .foregroundColor(ChatTheme.tertiary)
+                        .contentScaledFont(size: 11, design: .monospaced)
+                        .foregroundColor(AppTheme.tertiary)
                         .transition(.opacity)
                         .animation(.easeOut(duration: 0.10), value: isCommandHeld)
                 }
@@ -270,8 +270,8 @@ struct WindowSidebarRow: View {
     /// app's other floating chrome (no system-yellow tooltip look).
     private var removalTooltip: some View {
         Text(removalActionLabel)
-            .chatScaledFont(size: 11, weight: .medium)
-            .foregroundColor(ChatTheme.primary)
+            .contentScaledFont(size: 11, weight: .medium)
+            .foregroundColor(AppTheme.primary)
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -280,7 +280,7 @@ struct WindowSidebarRow: View {
                     .fill(Catppuccin.surface1)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
-                            .stroke(ChatTheme.cardBorder, lineWidth: 0.5)
+                            .stroke(AppTheme.cardBorder, lineWidth: 0.5)
                     )
                     .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
             )
@@ -292,18 +292,18 @@ struct WindowSidebarRow: View {
             HStack(spacing: 4) {
                 if let toolName = PendingActionPresentation.contextualToolName(session.pendingToolName) {
                     Text(MCPToolFormatter.formatToolName(toolName))
-                        .chatScaledFont(size: 11, weight: .medium, design: .monospaced)
+                        .contentScaledFont(size: 11, weight: .medium, design: .monospaced)
                         .foregroundColor(TerminalColors.amber.opacity(0.9))
                 }
                 if isInteractiveTool || PendingActionPresentation.contextualToolName(session.pendingToolName) == nil {
                     Text("Needs your input")
-                        .chatScaledFont(size: 11)
-                        .foregroundColor(ChatTheme.tertiary)
+                        .contentScaledFont(size: 11)
+                        .foregroundColor(AppTheme.tertiary)
                         .lineLimit(1)
                 } else if let input = session.pendingToolInput {
                     Text(input)
-                        .chatScaledFont(size: 11)
-                        .foregroundColor(ChatTheme.tertiary)
+                        .contentScaledFont(size: 11)
+                        .foregroundColor(AppTheme.tertiary)
                         .lineLimit(1)
                 }
             }
@@ -313,40 +313,40 @@ struct WindowSidebarRow: View {
                 HStack(spacing: 4) {
                     if let toolName = session.lastToolName {
                         Text(MCPToolFormatter.formatToolName(toolName))
-                            .chatScaledFont(size: 11, weight: .medium, design: .monospaced)
-                            .foregroundColor(ChatTheme.tertiary)
+                            .contentScaledFont(size: 11, weight: .medium, design: .monospaced)
+                            .foregroundColor(AppTheme.tertiary)
                     }
                     if let input = session.lastMessage {
                         Text(input)
-                            .chatScaledFont(size: 11)
-                            .foregroundColor(ChatTheme.tertiary)
+                            .contentScaledFont(size: 11)
+                            .foregroundColor(AppTheme.tertiary)
                             .lineLimit(1)
                     }
                 }
             case "user":
                 HStack(spacing: 4) {
                     Text("You:")
-                        .chatScaledFont(size: 11, weight: .medium)
-                        .foregroundColor(ChatTheme.tertiary)
+                        .contentScaledFont(size: 11, weight: .medium)
+                        .foregroundColor(AppTheme.tertiary)
                     if let msg = session.lastMessage {
                         Text(SessionActivityExcerptFormatter.singleLine(msg))
-                            .chatScaledFont(size: 11)
-                            .foregroundColor(ChatTheme.tertiary)
+                            .contentScaledFont(size: 11)
+                            .foregroundColor(AppTheme.tertiary)
                             .lineLimit(1)
                     }
                 }
             default:
                 if let msg = session.lastMessage {
                     Text(SessionActivityExcerptFormatter.singleLine(msg))
-                        .chatScaledFont(size: 11)
-                        .foregroundColor(ChatTheme.tertiary)
+                        .contentScaledFont(size: 11)
+                        .foregroundColor(AppTheme.tertiary)
                         .lineLimit(1)
                 }
             }
         } else if let lastMsg = session.lastMessage {
             Text(SessionActivityExcerptFormatter.singleLine(lastMsg))
-                .chatScaledFont(size: 11)
-                .foregroundColor(ChatTheme.tertiary)
+                .contentScaledFont(size: 11)
+                .foregroundColor(AppTheme.tertiary)
                 .lineLimit(1)
         }
     }

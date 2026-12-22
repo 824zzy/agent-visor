@@ -211,7 +211,6 @@ describe("Paseo session pills", () => {
       { title: "Copilot work", owner: "Paseo", phase: "working" },
     ]);
     expect(await provider.resolveForFocus(snapshot.sessions[0]!.id)).toMatchObject({
-      canEnterChat: false,
       controlTarget: { kind: "url", url: "paseo://h/srv_local/agent/28a801ab-3b50-46ca-829c-783c202b79c4" },
     });
   });
@@ -238,11 +237,15 @@ describe("Paseo session pills", () => {
         ambientEligible: false,
       }),
     ]));
-    expect(menuPresentation(snapshot, [], now.valueOf()).pills.map(({ id }) => id))
-      .toEqual([`paseo:srv_local:${agentId}`]);
+    // Active candidates first, then the Saved record as a gray recent shortcut.
+    expect(menuPresentation(snapshot, [], now.valueOf()).pills.map(({ id, phase }) => ({ id, phase })))
+      .toEqual([
+        { id: `paseo:srv_local:${agentId}`, phase: "working" },
+        { id: "paseo:srv_local:saved-id", phase: "history" },
+      ]);
   });
 
-  it("keeps Saved Paseo catalog rows out of ambient pills through repeated uncertainty", async () => {
+  it("keeps Saved Paseo catalog rows as gray shortcuts, never active pills, through repeated uncertainty", async () => {
     let phase: "running" | "idle" = "running";
     const provenID = "proven-runtime";
     const catalogID = "catalog-only";
@@ -283,16 +286,15 @@ describe("Paseo session pills", () => {
       }),
     ]));
     const unknown = await repository.refresh();
-    expect(menuPresentation(unknown, [], now.valueOf()).pills.map(({ id }) => id))
-      .toEqual([]);
+    expect(menuPresentation(unknown, [], now.valueOf()).pills.map(({ lifecycleStatus }) => lifecycleStatus))
+      .toEqual(["saved", "saved"]);
     expect(unknown.sessions.find(({ id }) => id === `paseo:srv_local:${provenID}`))
       .toMatchObject({ presence: { state: "unknown", evidence: "catalog" }, ambientEligible: false });
 
     const repeatedUnknown = await repository.refresh();
-    expect(menuPresentation(repeatedUnknown, [], now.valueOf()).pills.map(({ id }) => id))
-      .toEqual([]);
-    expect(menuPresentation(repeatedUnknown, [], now.valueOf()).pills)
-      .not.toEqual(expect.arrayContaining([{ id: `paseo:srv_local:${catalogID}` }]));
+    // Repeated uncertainty never promotes them past gray Saved shortcuts.
+    expect(menuPresentation(repeatedUnknown, [], now.valueOf()).pills.map(({ lifecycleStatus }) => lifecycleStatus))
+      .toEqual(["saved", "saved"]);
 
     phase = "running";
     const recovered = await repository.refresh();
@@ -443,7 +445,7 @@ describe("Paseo session pills", () => {
     const source = new SessionRepository([new PaseoProvider({ read: async () => ({
       serverId: "srv_local", providers: { "claude-copilot": "claude" }, agents: [row],
     }) })], { now: () => now });
-    source.setControls(new NativeSessionControls(helper, undefined, undefined, async url => { opened.push(url); }));
+    source.setControls(new NativeSessionControls(helper, async url => { opened.push(url); }));
     const id = (await source.refresh()).sessions[0]!.id;
     expect(await source.focusSession(id)).toBeUndefined();
     expect(opened).toEqual(["paseo://h/srv_local/agent/28a801ab-3b50-46ca-829c-783c202b79c4"]);

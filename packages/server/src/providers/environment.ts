@@ -2,9 +2,9 @@ import { createReadStream, watch as watchFile } from "node:fs";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { NativeHelperGhosttyTerminalView } from "@agent-visor/protocol";
 import { machineWork, runProcess, summaryWork } from "../machine.js";
-import { readCodexSettingsCatalog, type CodexSettingsCatalog } from "../codex-turn.js";
 import { readCodexCliObservation, type CodexCliObservation } from "./codex-cli-observer.js";
 import { readCodexDesktopRollouts } from "./codex-desktop.js";
 import { processInstanceToken } from "./shared.js";
@@ -56,6 +56,8 @@ export interface ProviderEnvironment {
   processProvenance?(pid: number, expected: "claude_code" | "codex_cli", processStartToken?: string): ReturnType<ProcessProvenanceReader["read"]>;
   cwd(pid: number): Promise<string | undefined>;
   processStartedAt(pid: number): Promise<Date | undefined>;
+  /** Read-only proof of the Desktop process's active Electron data profile. */
+  claudeDesktopProfile?(pid: number): Promise<"Claude" | "Claude-3p" | undefined>;
   codexDesktopCommand?(pid: number): Promise<string | undefined>;
   /** Exact writable rollouts owned by this Desktop runtime, observed without navigation. */
   codexDesktopRollouts?(pid: number, home: string, processes: ProcessRecord[]): Promise<string[]>;
@@ -82,8 +84,6 @@ export interface ProviderEnvironment {
   /** Read-only observation of an already verified provider lifecycle file. */
   watchLifecycleFile?(file: string, onChange: () => void, onUnavailable?: () => void): () => void;
   sqlite(database: string, sql: string): Promise<unknown[]>;
-  /** Optional provider-owned settings catalog used by interactive Codex chat. */
-  codexSettingsCatalog?(cwd: string): Promise<CodexSettingsCatalog | undefined>;
   /** Optional Claude inventory seam; fixture environments leave this unset. */
   claudeAgentInventory?(): Promise<ClaudeAgentInventoryResult>;
   /** Bounded fresh inventory used only to revalidate an explicit click. */
@@ -439,6 +439,18 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
     return result.status === "success" ? result.stdout : undefined;
   }
 
+  async claudeDesktopProfile(pid: number): Promise<"Claude" | "Claude-3p" | undefined> {
+    const result = await machineWork.run(() => runProcess("/usr/sbin/lsof", ["-a", "-p", String(pid), "-Fn"],
+      { deadlineMs: 1_000, maxOutputBytes: 256 * 1_024 }));
+    if (result.status !== "success") return undefined;
+    const matches = (["Claude", "Claude-3p"] as const).filter(profile => {
+      const root = path.join(this.home, "Library", "Application Support", profile) + path.sep;
+      return result.stdout.split("\n").some(line => line.startsWith(`n${root}`)
+        && /^(?:Local Storage|Session Storage|IndexedDB|WebStorage)\//.test(line.slice(root.length + 1)));
+    });
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
   codexDesktopRollouts(pid: number, home: string, processes: ProcessRecord[]): Promise<string[]> {
     return readCodexDesktopRollouts(pid, home, processes);
   }
@@ -542,11 +554,20 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
 
   async sqlite(database: string, sql: string): Promise<unknown[]> {
     return machineWork.run(async () => {
-      const result = await runProcess(
+      const options = { deadlineMs: 1_500, maxOutputBytes: 5 * 1_048_576 };
+      let result = await runProcess(
         "/usr/bin/sqlite3",
         ["-readonly", "-cmd", ".timeout 500", "-json", database, sql],
-        { deadlineMs: 1_500, maxOutputBytes: 5 * 1_048_576 },
+        options,
       );
+      if (result.status !== "success" && await isEmptyOrAbsentWal(`${database}-wal`)) {
+        const immutableURI = `${pathToFileURL(path.resolve(database)).href}?mode=ro&immutable=1`;
+        result = await runProcess(
+          "/usr/bin/sqlite3",
+          ["-readonly", "-cmd", ".timeout 500", "-json", immutableURI, sql],
+          options,
+        );
+      }
       if (result.status !== "success") throw new Error("Provider database read failed");
       if (!result.stdout.trim()) return [];
       try {
@@ -557,13 +578,6 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
       }
       throw new Error("Invalid provider database response");
     });
-  }
-
-  codexSettingsCatalog(cwd: string): Promise<CodexSettingsCatalog | undefined> {
-    // CodexProvider owns the per-CWD TTL and in-flight deduplication. Keep
-    // this environment seam as one uncached live read so two layers cannot
-    // accidentally keep stale model/permission choices beyond that TTL.
-    return readCodexSettingsCatalog(this.home, cwd).catch(() => undefined);
   }
 
   claudeAgentInventory(): Promise<ClaudeAgentInventoryResult> {
@@ -601,6 +615,15 @@ export class LiveProviderEnvironment implements ProviderEnvironment {
       if (!value && this.claudeExecutablePath === pending) this.claudeExecutablePath = undefined;
       return value;
     });
+  }
+}
+
+async function isEmptyOrAbsentWal(walPath: string): Promise<boolean> {
+  try {
+    const info = await stat(walPath);
+    return info.isFile() && info.size === 0;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "ENOENT";
   }
 }
 

@@ -41,12 +41,12 @@ struct ScreenPickerRow: View {
 
                     Text(currentSelectionLabel)
                         .font(.system(size: 11))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                         .lineLimit(1)
 
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 10))
-                        .foregroundColor(ChatTheme.tertiary)
+                        .foregroundColor(AppTheme.tertiary)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -105,7 +105,7 @@ struct ScreenPickerRow: View {
     }
 
     private var textColor: Color {
-        isHovered ? ChatTheme.primary : ChatTheme.secondary
+        isHovered ? AppTheme.primary : AppTheme.secondary
     }
 
     private func screenSublabel(for screen: NSScreen) -> String? {
@@ -156,12 +156,12 @@ private struct ScreenOptionRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(label)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(isHovered ? ChatTheme.primary : ChatTheme.secondary)
+                        .foregroundColor(isHovered ? AppTheme.primary : AppTheme.secondary)
 
                     if let sublabel = sublabel {
                         Text(sublabel)
                             .font(.system(size: 10))
-                            .foregroundColor(ChatTheme.tertiary)
+                            .foregroundColor(AppTheme.tertiary)
                     }
                 }
 

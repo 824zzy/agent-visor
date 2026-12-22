@@ -35,18 +35,9 @@ final class ModelDisplayNameWiringAuditTests: XCTestCase {
 
     func testEveryUserFacingSurfaceConsumesTheResolvedSessionLabel() throws {
         let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
-        let status = try source(root, "AgentVisor/UI/Components/ChatStatusBar.swift")
-        let windowChat = try source(root, "AgentVisor/UI/Window/WindowChatView.swift")
         let hover = try source(root, "AgentVisor/UI/Components/SessionDetailPopover.swift")
-        let details = try source(root, "AgentVisor/UI/Window/SessionWorkspaceDetail.swift")
 
-        XCTAssertTrue(status.contains("let modelDisplayName: String?"))
-        XCTAssertTrue(status.contains("if let display = modelDisplayName"))
-        XCTAssertFalse(status.contains("private var displayModel"))
-        XCTAssertTrue(windowChat.contains("modelDisplayName: session.displayModelName"))
         XCTAssertTrue(hover.contains("modelDisplayName: session.displayModelName"))
-        XCTAssertTrue(details.contains("Text(\"Model: \\(displayModelName)\")"))
-        XCTAssertTrue(details.contains("Text(\"Model ID: \\(modelID)\")"))
     }
 
     private func source(_ root: URL, _ path: String) throws -> String {

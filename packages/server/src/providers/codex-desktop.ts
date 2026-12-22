@@ -22,12 +22,20 @@ export async function readCodexDesktopRollouts(
   const bundle = path.dirname(path.dirname(desktop.command));
   const executables = [path.join(bundle, "Resources/codex"),
     path.join(bundle, "Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")];
-  // Only a packaged backend directly owned by the bound GUI can grant Desktop
-  // presence. Shells, tool children, TUI clients and shared daemons cannot.
-  const backends = processes.filter(value => value.parentPID === pid && !value.tty
+  // Only a packaged backend owned by the bound GUI can grant Desktop presence:
+  // either its direct child, or the child of a helper app shipped inside the
+  // same bundle's Codex framework (ChatGPT runs the app-server there). Shells,
+  // tool children, TUI clients and shared daemons cannot.
+  // The app also runs many renderer/utility helpers; only those that own a
+  // backend are verified with it.
+  const owners = new Set([pid, ...processes.filter(value => value.parentPID === pid && !value.tty
+    && isBundledFrameworkHelper(bundle, value.command)).map(value => value.pid)]);
+  const backends = processes.filter(value => owners.has(value.parentPID) && !value.tty
     && executables.includes(value.command));
   if (!backends.length || backends.length > 16) return [];
-  const expected = [desktop, ...backends];
+  const helpers = processes.filter(value => value.pid !== pid && owners.has(value.pid)
+    && backends.some(backend => backend.parentPID === value.pid));
+  const expected = [desktop, ...helpers, ...backends];
   const ids = expected.map(value => value.pid).join(",");
   const metadata = async () => {
     const result = await io.run("/bin/ps", ["-p", ids, "-o", "pid=,ppid=,uid=,tty=,lstart=,comm="],
@@ -68,6 +76,13 @@ export async function readCodexDesktopRollouts(
   } catch {
     return [];
   }
+}
+
+function isBundledFrameworkHelper(bundle: string, command: string): boolean {
+  const prefix = path.join(bundle, "Frameworks/Codex Framework.framework/Versions") + path.sep;
+  if (!command.startsWith(prefix) || path.normalize(command) !== command) return false;
+  const match = /^[^/]+\/Helpers\/([^/]+)\.app\/Contents\/MacOS\/([^/]+)$/.exec(command.slice(prefix.length));
+  return match !== null && match[1] === match[2];
 }
 
 function writableFiles(output: string, allowed: Set<number>): string[] | undefined {

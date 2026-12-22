@@ -3,13 +3,11 @@ import { TRANSCRIPT_STALE_CEILING_MS } from "./transcript-phase.js";
 
 export const PROTOCOL_VERSION = 1 as const;
 
-// Native helper wire limits are shared with AgentVisorCore's
-// NativeHelperWireLimits. Terminal input is measured in UTF-8 bytes (the
-// helper ultimately writes bytes to a PTY), while the frame limit is the
-// length-prefixed JSON payload, excluding its four-byte length prefix.
-// ponytail: changing either bound requires updating the Swift constants and
+// The native helper frame limit is shared with AgentVisorCore's
+// NativeHelperWireLimits: the length-prefixed JSON payload, excluding its
+// four-byte length prefix.
+// ponytail: changing the bound requires updating the Swift constant and
 // the preflight serializer before changing any helper transport allocation.
-export const NATIVE_HELPER_MAX_TEXT_BYTES = 65_536;
 export const NATIVE_HELPER_MAX_FRAME_BYTES = 1_048_576;
 
 export const sessionSectionSchema = z.enum([
@@ -61,13 +59,6 @@ export const sessionTurnStateSchema = z.enum([
   "unknown",
 ]);
 
-/** Route-level availability is independent from conversation lifetime. */
-export const sessionRouteStateSchema = z.enum([
-  "available",
-  "waiting",
-  "unavailable",
-]);
-
 /**
  * Evidence-backed conversation presence, independent from provider record
  * lifetime, turn state, attention, and route capability.
@@ -101,36 +92,9 @@ export const sessionAttentionSchema = z.object({
   observedAt: z.iso.datetime(),
 }).strict();
 
-/**
- * Route availability says whether a send may be attempted. It does not by
- * itself prove that Agent Visor owns the provider's exclusive writer.
- */
-export const sessionRouteOwnershipSchema = z.enum([
-  "owned",
-  "unverified",
-  "external",
-]);
-
-/** Stable machine-readable reason for a route that cannot accept text. */
-export const sessionUnavailableReasonSchema = z.enum([
-  "automation",
-  "archived",
-  "conversation_unavailable",
-  "native_helper_unavailable",
-  "owner_only",
-  "provider_unavailable",
-  "turn_in_progress",
-  "turn_not_active",
-  "unsupported",
-  "unknown",
-]);
-
 export const sessionStateSchema = z.object({
   conversation: sessionConversationStateSchema,
   turn: sessionTurnStateSchema,
-  route: sessionRouteStateSchema,
-  routeOwnership: sessionRouteOwnershipSchema.optional(),
-  unavailableReason: sessionUnavailableReasonSchema.optional(),
 }).strict();
 
 // A provider's interaction class is separate from its current lifecycle
@@ -189,9 +153,9 @@ export const sessionSummarySchema = z.object({
   source: z.string().min(1),
   /** Display name of a provider-confirmed source profile, separate from session status. */
   sourceProfile: z.string().min(1).max(128).optional(),
-  project: z.string().min(1),
+  project: z.string().min(1).optional(),
   owner: z.string().min(1),
-  cwd: z.string().min(1),
+  cwd: z.string().min(1).optional(),
   section: sessionSectionSchema,
   /** Explicit provider evidence resolved before section/normalization. */
   lifecycleStatus: sessionLifecycleStatusSchema.optional(),
@@ -202,6 +166,10 @@ export const sessionSummarySchema = z.object({
   sessionClass: sessionClassSchema.optional(),
   /** Provider-confirmed ambient presence; false keeps resumable rows searchable only. */
   ambientEligible: z.boolean().optional(),
+  /** Previously verified original-app shortcut; never proof of live presence. */
+  retainedShortcut: z.boolean().optional(),
+  /** An exact Claude extension tab in Cursor's current restore layout, without a worker. */
+  restoredCursorTab: z.literal(true).optional(),
   /** Claude terminal presence, independent of worker activity and resumability. */
   claudePresence: z.enum([
     "interactive", "conversation", "overview", "not_displayed", "unrecognized_title",
@@ -209,20 +177,25 @@ export const sessionSummarySchema = z.object({
   ]).optional(),
   /** Recorded managing client; independent of the provider used for navigation. */
   managedBy: z.literal("Agent Room").optional(),
+  codexAttachedParentId: z.string().optional(),
   attentionTier: sessionAttentionTierSchema.optional(),
   completionUnseen: z.boolean().optional(),
   /** True for a newly observed Claude failure; false keeps old failures searchable without an ambient pill. */
   failureAlert: z.boolean().optional(),
+  /** Subagents the live provider process is still running; the latest one's description. */
+  runningAgents: z.object({
+    count: z.number().int().min(1).max(99),
+    description: z.string().min(1).max(256).optional(),
+    /** True when the provider verified the main agent is idle while subagents still run. */
+    mainReady: z.boolean().optional(),
+  }).strict().optional(),
   /** State used for actions; section remains a list/attention presentation. */
   sessionState: sessionStateSchema.optional(),
-  /** Changes when provider state or action availability changes. */
-  stateRevision: z.number().int().nonnegative().optional(),
   updatedAt: z.iso.datetime(),
   canOpenOwner: z.boolean(),
-  canEnterChat: z.boolean(),
   /** True only for a closed retained row removable from Agent Visor History. */
   canRemoveHistory: z.boolean().optional(),
-  /** Resume is a separate action from opening the read-only transcript. */
+  /** Resume is a separate action from opening the session in its owner. */
   resumeState: sessionResumeStateSchema.optional(),
   resumeReason: z.string().min(1).max(256).optional(),
   /** Explicit user-driven repair is available for provider references or a working directory. */
@@ -240,6 +213,8 @@ export const sessionSnapshotSchema = z.object({
 /** A bounded page of identity-only retained records from Sessions History. */
 export const sessionHistoryPageSchema = z.object({
   type: z.literal("session_history_page"),
+  /** Echoes the get_session_history request this page answers. */
+  id: z.string().min(1).max(128).optional(),
   sessions: z.array(sessionSummarySchema),
   total: z.number().int().nonnegative(),
   nextCursor: z.string().min(1).max(64).optional(),
@@ -247,242 +222,10 @@ export const sessionHistoryPageSchema = z.object({
   historyWarning: z.string().min(1).max(256).optional(),
 }).strict();
 
-export const CHAT_IMAGE_MAX_BYTES = 10_000_000;
-// ponytail: if the image transport limit changes, update this policy and the
-// renderer's visible validation copy together; do not expose arbitrary files.
-export const CHAT_IMAGE_MAX_BASE64_CHARS = 4 * Math.ceil(CHAT_IMAGE_MAX_BYTES / 3);
-// ponytail: if the decoded image cap changes, keep this derived bound coupled
-// to it so callers reject oversized base64 before decoding.
-export const CHAT_IMAGE_SUPPORTED_MIME_TYPES = [
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-  "image/tiff",
-  "image/heic",
-] as const;
-
-export const chatImageSchema = z.object({
-  name: z.string().min(1).max(512),
-  mimeType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp", "image/tiff", "image/heic"]),
-  data: z.string().max(CHAT_IMAGE_MAX_BASE64_CHARS).optional(),
-  byteLength: z.number().finite().int().nonnegative().max(CHAT_IMAGE_MAX_BYTES).optional(),
-}).strict();
-
-export function chatImageBytesMatchMime(mimeType: string, bytes: Uint8Array): boolean {
-  const at = (offset: number) => bytes[offset];
-  const ascii = (offset: number, value: string) => value.split("").every((character, index) => (
-    at(offset + index) === character.charCodeAt(0)
-  ));
-  if (mimeType === "image/png") {
-    return bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => at(index) === value);
-  }
-  if (mimeType === "image/jpeg") return bytes.length >= 3 && at(0) === 255 && at(1) === 216 && at(2) === 255;
-  if (mimeType === "image/gif") return bytes.length >= 6 && (ascii(0, "GIF87a") || ascii(0, "GIF89a"));
-  if (mimeType === "image/webp") return bytes.length >= 12 && ascii(0, "RIFF") && ascii(8, "WEBP");
-  if (mimeType === "image/tiff") {
-    return bytes.length >= 4
-      && ((at(0) === 73 && at(1) === 73 && at(2) === 42 && at(3) === 0)
-        || (at(0) === 77 && at(1) === 77 && at(2) === 0 && at(3) === 42));
-  }
-  if (mimeType === "image/heic") {
-    return bytes.length >= 12 && ascii(4, "ftyp")
-      && ["heic", "heix", "hevc", "hevx", "mif1", "msf1"].some((brand) => ascii(8, brand));
-  }
-  return false;
-}
-
-export type ChatImageMimeType = (typeof CHAT_IMAGE_SUPPORTED_MIME_TYPES)[number];
-
-/** Decode one canonical, bounded image payload before any consumer stores it. */
-export function chatImageBase64Bytes(value: unknown): Uint8Array | undefined {
-  if (typeof value !== "string"
-    || !value
-    || value.length > CHAT_IMAGE_MAX_BASE64_CHARS
-    || value.length % 4 !== 0
-    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
-    return undefined;
-  }
-  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
-  const decodedLength = value.length / 4 * 3 - padding;
-  if (decodedLength <= 0 || decodedLength > CHAT_IMAGE_MAX_BYTES) return undefined;
-  try {
-    const binary = globalThis.atob(value);
-    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-  } catch {
-    return undefined;
-  }
-}
-
-export function chatImageMimeForBytes(bytes: Uint8Array): ChatImageMimeType | undefined {
-  return CHAT_IMAGE_SUPPORTED_MIME_TYPES.find((mimeType) => chatImageBytesMatchMime(mimeType, bytes));
-}
-
-export const CHAT_IMAGE_ATTACHMENTS_PER_MESSAGE = 10;
-// ponytail: if the provider transport changes its attachment count, update
-// this shared schema and the renderer validation policy together.
-export const CHAT_IMAGE_MAX_TOTAL_BYTES = CHAT_IMAGE_MAX_BYTES * CHAT_IMAGE_ATTACHMENTS_PER_MESSAGE;
-export const CHAT_IMAGE_MAX_TOTAL_BASE64_CHARS = CHAT_IMAGE_MAX_BASE64_CHARS * CHAT_IMAGE_ATTACHMENTS_PER_MESSAGE;
-export const CHAT_SEND_MAX_TEXT_UTF16_UNITS = 1_000_000;
-export const CHAT_SEND_MAX_JSON_BYTES_PER_UTF16_UNIT = 6;
-// ponytail: if the send text ceiling changes, re-check JSON escaping and UTF-8
-// expansion before changing this derived wire budget.
-export const CHAT_SEND_MAX_TEXT_WIRE_BYTES = CHAT_SEND_MAX_TEXT_UTF16_UNITS
-  * CHAT_SEND_MAX_JSON_BYTES_PER_UTF16_UNIT + 2;
-const CHAT_SEND_MAX_ID_UTF16_UNITS = 128;
-const CHAT_SEND_MAX_SESSION_ID_UTF16_UNITS = 512;
-const CHAT_IMAGE_NAME_MAX_UTF16_UNITS = 512;
-// This fixed allowance covers send JSON keys, punctuation, image MIME values,
-// byteLength numbers, and their quotes. The variable strings are derived below.
-const CHAT_SEND_FIXED_ENVELOPE_BYTES = 2_048;
-// ponytail: if send envelope fields grow, replace this allowance with a new
-// field-by-field bound before increasing the WebSocket parser limit.
-export const CHAT_SEND_MAX_ENVELOPE_BYTES = CHAT_SEND_FIXED_ENVELOPE_BYTES
-  + CHAT_SEND_MAX_JSON_BYTES_PER_UTF16_UNIT * (
-    CHAT_SEND_MAX_ID_UTF16_UNITS
-    + CHAT_SEND_MAX_SESSION_ID_UTF16_UNITS
-    + CHAT_IMAGE_ATTACHMENTS_PER_MESSAGE * CHAT_IMAGE_NAME_MAX_UTF16_UNITS
-  );
-// ponytail: if aggregate attachment volume or text reaches this derived bound,
-// add a streamed/paged request protocol before raising the parser limit.
-export const CHAT_SEND_MAX_WIRE_BYTES = CHAT_IMAGE_MAX_TOTAL_BASE64_CHARS
-  + CHAT_SEND_MAX_TEXT_WIRE_BYTES
-  + CHAT_SEND_MAX_ENVELOPE_BYTES;
-
-export const CHAT_RESPONSE_MAX_ANSWER_KEYS = 100;
-// Keep answer identifiers aligned with the question-id ceiling in the
-// provider-neutral pending-action contract.
-export const CHAT_RESPONSE_MAX_ANSWER_KEY_CHARS = 16_384;
-export const CHAT_RESPONSE_MAX_ANSWER_SCALAR_CHARS = 16_384;
-export const CHAT_RESPONSE_MAX_ANSWER_ARRAY_ITEMS = 100;
-export const CHAT_RESPONSE_MAX_ANSWER_ITEM_CHARS = 4_096;
-// ponytail: if answer payloads need more retained text, add a paged response
-// protocol before increasing these parser and renderer memory bounds.
-export const CHAT_RESPONSE_MAX_ANSWER_CHARS = 1_000_000;
-// This is a worst-case JSON/UTF-8 retention bound: every UTF-16 unit can be
-// represented by a six-byte escaped sequence (for example, a NUL).
-export const CHAT_RESPONSE_MAX_ANSWER_BYTES = CHAT_RESPONSE_MAX_ANSWER_CHARS
-  * CHAT_SEND_MAX_JSON_BYTES_PER_UTF16_UNIT;
-// JSON punctuation and quotes are retained in addition to the escaped answer
-// characters. This is derived from the maximum key and array-item counts.
-const CHAT_RESPONSE_MAX_ANSWER_JSON_OVERHEAD_BYTES = 2
-  + CHAT_RESPONSE_MAX_ANSWER_KEYS * (8 + CHAT_RESPONSE_MAX_ANSWER_ARRAY_ITEMS * 3);
-const CHAT_RESPONSE_MAX_ID_UTF16_UNITS = 128;
-const CHAT_RESPONSE_MAX_SESSION_ID_UTF16_UNITS = 512;
-const CHAT_RESPONSE_MAX_TOOL_USE_ID_UTF16_UNITS = 512;
-const CHAT_RESPONSE_MAX_REASON_UTF16_UNITS = 16_384;
-const CHAT_RESPONSE_FIXED_ENVELOPE_BYTES = 2_048;
-// ponytail: if response envelope fields grow, derive their bound here before
-// increasing the global WebSocket parser limit.
-export const CHAT_RESPONSE_MAX_ENVELOPE_BYTES = CHAT_RESPONSE_FIXED_ENVELOPE_BYTES
-  + CHAT_SEND_MAX_JSON_BYTES_PER_UTF16_UNIT * (
-    CHAT_RESPONSE_MAX_ID_UTF16_UNITS
-    + CHAT_RESPONSE_MAX_SESSION_ID_UTF16_UNITS
-    + CHAT_RESPONSE_MAX_TOOL_USE_ID_UTF16_UNITS
-    + CHAT_RESPONSE_MAX_REASON_UTF16_UNITS
-  );
-// Keep the parser bound large enough for either direction of the protocol.
-// ponytail: if either direction changes its hard caps, update both derived
-// wire bounds and retain this max relationship.
-export const CHAT_RESPONSE_MAX_WIRE_BYTES = CHAT_RESPONSE_MAX_ANSWER_BYTES
-  + CHAT_RESPONSE_MAX_ANSWER_JSON_OVERHEAD_BYTES
-  + CHAT_RESPONSE_MAX_ENVELOPE_BYTES;
-export const CHAT_MAX_WIRE_BYTES = Math.max(CHAT_SEND_MAX_WIRE_BYTES, CHAT_RESPONSE_MAX_WIRE_BYTES);
-
-export const CHAT_SLASH_COMMAND_MAX_RESULTS = 1_000;
-// ponytail: if real installations exceed this catalog size, add a query/page
-// protocol before raising this bound so the renderer stays responsive.
-
-export const CHAT_SLASH_SOURCE_LABEL_MAX_CHARS = 512;
-// ponytail: if source labels need more context, add structured source metadata
-// before increasing this renderer-facing string bound.
-
-// This is the provider-neutral projection of Swift's SlashCommand. File paths
-// stay in the daemon; the renderer only receives data needed for completion.
-export const chatSlashCommandSchema = z.object({
-  name: z.string().min(1).max(512),
-  aliases: z.array(z.string().min(1).max(512)).max(32),
-  description: z.string().max(16_384),
-  argumentHint: z.string().min(1).max(512).optional(),
-  argNames: z.array(z.string().min(1).max(512)).max(32),
-  source: z.enum(["builtin", "user", "project", "plugin"]),
-  sourceLabel: z.string().min(1).max(CHAT_SLASH_SOURCE_LABEL_MAX_CHARS).optional(),
-  isHidden: z.boolean(),
-  opensInTerminalDialog: z.boolean(),
-}).strict();
-
-export const chatCommandsSchema = z.object({
-  type: z.literal("chat_commands"),
-  sessionId: z.string().min(1).max(512),
-  commands: z.array(chatSlashCommandSchema).max(CHAT_SLASH_COMMAND_MAX_RESULTS),
-  truncated: z.boolean(),
-}).strict();
-
-const chatTimestamp = z.iso.datetime().optional();
-export const chatItemSchema = z.discriminatedUnion("kind", [
-  z.object({
-    id: z.string().min(1).max(512),
-    kind: z.literal("user"),
-    text: z.string().max(20_000_000),
-    images: z.array(chatImageSchema).max(20),
-    // Provider transcripts may carry the original request identity. These
-    // fields stay absent when the provider does not persist them.
-    requestId: z.string().min(1).max(128).optional(),
-    deliveryId: z.string().min(1).max(128).optional(),
-    providerMessageId: z.string().min(1).max(512).optional(),
-    timestamp: chatTimestamp,
-  }).strict(),
-  z.object({
-    id: z.string().min(1).max(512),
-    kind: z.literal("assistant"),
-    text: z.string().min(1).max(20_000_000),
-    timestamp: chatTimestamp,
-  }).strict(),
-  z.object({
-    id: z.string().min(1).max(512),
-    kind: z.literal("thinking"),
-    text: z.string().min(1).max(20_000_000),
-    timestamp: chatTimestamp,
-  }).strict(),
-  z.object({
-    id: z.string().min(1).max(512),
-    kind: z.literal("tool"),
-    name: z.string().min(1).max(512),
-    family: z.enum([
-      "bash", "read", "write", "edit", "grep", "glob", "web_fetch", "web_search",
-      "todo_write", "task", "ask_user_question", "bash_output", "kill_shell",
-      "plan_mode", "mcp", "other",
-    ]).optional(),
-    input: z.record(z.string(), z.unknown()),
-    status: z.enum(["running", "waiting", "success", "error", "interrupted"]),
-    result: z.string().max(20_000_000).optional(),
-    timestamp: chatTimestamp,
-  }).strict(),
-  z.object({
-    id: z.string().min(1).max(512),
-    kind: z.literal("system"),
-    text: z.string().min(1).max(20_000_000),
-    tone: z.enum(["neutral", "error", "compact"]),
-    category: z.enum([
-      "interrupted", "turn_duration", "recap", "compact_boundary",
-      "local_command_output", "other",
-    ]).optional(),
-    timestamp: chatTimestamp,
-  }).strict(),
-  // Agent activity is provider work disclosure, not a conversational role.
-  // Keep its label and details within the existing ChatItem identity/text
-  // bounds so it cannot become an unbounded transport dump.
-  // ponytail: if activity details need more than the existing ChatItem text
-  // ceiling, add a paged activity protocol before raising this bound.
-  z.object({
-    id: z.string().min(1).max(512),
-    kind: z.literal("activity"),
-    activity: z.enum(["subagent", "delegation", "background_task"]),
-    title: z.string().min(1).max(512),
-    text: z.string().min(1).max(20_000_000),
-    timestamp: chatTimestamp,
-  }).strict(),
-]);
+// ponytail: the daemon WebSocket ceiling bounds both inbound client messages and
+// outbound snapshots/history pages. Raise it only together with the snapshot
+// and history page bounds.
+export const DAEMON_MAX_WIRE_BYTES = 128 * 1024 * 1024;
 
 const macFunctionKeyCodes = new Set([
   122, 120, 99, 118, 96, 97, 98, 100, 101, 109,
@@ -515,43 +258,6 @@ export const pillScreenSchema = z.discriminatedUnion("mode", [
   }).strict(),
 ]);
 
-export const defaultChatVisibility = {
-  showUserMessage: true,
-  showAssistantMessage: true,
-  showThinking: true,
-  showInterrupted: true,
-  showTurnDuration: true,
-  showRecap: true,
-  showCompactBoundary: true,
-  showLocalCommandOutput: true,
-  showBash: true,
-  showRead: true,
-  showWrite: true,
-  showEdit: true,
-  showGrep: true,
-  showGlob: true,
-  showWebFetch: true,
-  showWebSearch: true,
-  showTodoWrite: true,
-  showTask: true,
-  showAskUserQuestion: true,
-  showBashOutput: true,
-  showKillShell: true,
-  showPlanMode: true,
-  showMCP: true,
-  showOtherTools: true,
-  collapseClaudeTurns: true,
-  collapseCodexTurns: true,
-  collapsePiTurns: true,
-} as const;
-
-export const chatVisibilitySchema = z.object(
-  Object.fromEntries(Object.entries(defaultChatVisibility).map(([key, value]) => [
-    key,
-    z.boolean().default(value),
-  ])) as { [K in keyof typeof defaultChatVisibility]: z.ZodDefault<z.ZodBoolean> },
-).strict();
-
 export const appSettingsSchema = z.object({
   appearance: z.enum(["system", "dark", "light"]),
   contentScale: z.number().min(0.8).max(2.5),
@@ -581,7 +287,6 @@ export const appSettingsSchema = z.object({
   ]),
   observedWindowHours: z.number().int().min(1).max(168),
   launchAtLogin: z.boolean(),
-  chatVisibility: chatVisibilitySchema.default(defaultChatVisibility),
 }).strict();
 
 export const appSettingsPatchSchema = appSettingsSchema.partial().strict();
@@ -594,8 +299,10 @@ export const pillScreenOptionSchema = z.object({
   isMain: z.boolean(),
 }).strict();
 
+export const toggleableAgentIDSchema = z.enum(["claude", "auggie", "codex", "antigravity"]);
+
 export const agentConnectionSchema = z.object({
-  id: z.enum(["claude", "auggie", "codex", "cursor", "pi"]),
+  id: z.enum(["claude", "auggie", "codex", "cursor", "pi", "antigravity"]),
   name: z.string().min(1).max(64),
   available: z.boolean(),
   installed: z.boolean(),
@@ -610,7 +317,7 @@ export const nativeServicesStateSchema = z.object({
     accessibility: z.enum(["granted", "needed"]),
     notifications: z.enum(["not_determined", "denied", "authorized"]),
   }).strict(),
-  agents: z.array(agentConnectionSchema).max(5),
+  agents: z.array(agentConnectionSchema).max(6),
   codexHomes: z.array(z.object({
     path: z.string().min(1).max(1_024),
     status: z.enum(["running", "saved", "missing", "unreadable"]),
@@ -635,81 +342,7 @@ export const daemonErrorSchema = z.object({
   sessionId: z.string().min(1).max(512).optional(),
 }).strict();
 
-export const chatCapabilitiesSchema = z.object({
-  canSendText: z.boolean(),
-  canSendImages: z.boolean(),
-  /** True only when the daemon has verified a live provider control route. */
-  canCancel: z.boolean(),
-  /** The exact active delivery that the verified cancel route controls. */
-  cancelDeliveryId: z.string().min(1).max(128).optional(),
-  canApprove: z.boolean(),
-  canAnswer: z.boolean(),
-  /** True only when a verified Claude terminal can receive Shift+Tab. */
-  canCyclePermissionMode: z.boolean().optional(),
-  /** Provider-native terminal text ceiling, in UTF-8 bytes. */
-  maxTextBytes: z.number().int().positive().max(NATIVE_HELPER_MAX_TEXT_BYTES).optional(),
-  /** Stable reason for an unavailable text route. */
-  unavailableReason: sessionUnavailableReasonSchema.optional(),
-  readOnlyReason: z.string().min(1).max(1_024).optional(),
-}).strict();
-
-const chatReasoningOptionSchema = z.object({
-  value: z.string().min(1).max(64),
-  description: z.string().max(512),
-}).strict();
-
-const chatModelOptionSchema = z.object({
-  id: z.string().min(1).max(256),
-  displayName: z.string().min(1).max(256),
-  description: z.string().max(2_048),
-  reasoningEfforts: z.array(chatReasoningOptionSchema).max(16),
-  defaultReasoningEffort: z.string().min(1).max(64),
-  supportsImages: z.boolean(),
-  isDefault: z.boolean(),
-}).strict();
-
-const chatPermissionProfileSchema = z.object({
-  id: z.string().min(1).max(256),
-  displayName: z.string().min(1).max(256),
-  description: z.string().max(512).optional(),
-  allowed: z.boolean(),
-}).strict();
-
-export const chatSettingsValuesSchema = z.object({
-  modelId: z.string().min(1).max(256).optional(),
-  reasoningEffort: z.string().min(1).max(64).optional(),
-  permissionProfile: z.string().min(1).max(256).optional(),
-}).strict();
-
-export const chatSettingsSchema = z.object({
-  /** Settings are provider-authoritative for the catalog and current values. */
-  provider: z.literal("codex"),
-  current: chatSettingsValuesSchema,
-  models: z.array(chatModelOptionSchema).max(100),
-  permissionProfiles: z.array(chatPermissionProfileSchema).max(100),
-  appliesTo: z.literal("next_turn"),
-  canChange: z.boolean(),
-}).strict();
-
-/**
- * Sent after an opened Codex chat's settings catalog finishes loading.  This
- * is deliberately narrower than a transcript page refresh so a slow
- * app-server handshake cannot delay or replace the prompt history already on
- * screen.
- */
-export const chatSettingsUpdateSchema = z.object({
-  type: z.literal("chat_settings_update"),
-  sessionId: z.string().min(1).max(512),
-  generation: z.number().int().positive().max(2_147_483_647),
-  settings: chatSettingsSchema,
-}).strict();
-
-export const chatSettingsPatchSchema = chatSettingsValuesSchema
-  .refine((value) => Object.keys(value).length > 0, {
-    message: "At least one chat setting must be selected.",
-  });
-
-export const chatPendingActionSchema = z.discriminatedUnion("type", [
+export const pendingActionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("approval"),
     toolUseId: z.string().min(1).max(512),
@@ -742,17 +375,12 @@ export const chatPendingActionSchema = z.discriminatedUnion("type", [
   }).strict(),
 ]);
 
-const chatAnswerValueSchema = z.union([
-  z.string().max(CHAT_RESPONSE_MAX_ANSWER_SCALAR_CHARS),
-  z.array(z.string().max(CHAT_RESPONSE_MAX_ANSWER_ITEM_CHARS)).max(CHAT_RESPONSE_MAX_ANSWER_ARRAY_ITEMS),
-]);
-
-export type ChatResponseAnswers = Record<string, string | string[]>;
+export type PendingActionAnswers = Record<string, string | string[]>;
 
 /** Validate the complete answer map before it crosses the daemon seam. */
 export function validateQuestionAnswers(
-  action: Extract<ChatPendingAction, { type: "question" }>,
-  answers: ChatResponseAnswers,
+  action: Extract<PendingAction, { type: "question" }>,
+  answers: PendingActionAnswers,
 ): string[] {
   const errors: string[] = [];
   for (const question of action.questions) {
@@ -776,105 +404,6 @@ export function validateQuestionAnswers(
   return errors;
 }
 
-export function chatResponseAnswerSizes(answers: ChatResponseAnswers): {
-  chars: number;
-  bytes: number;
-} {
-  let chars = 0;
-  for (const [key, answer] of Object.entries(answers)) {
-    chars += key.length;
-    chars += Array.isArray(answer)
-      ? answer.reduce((total, item) => total + item.length, 0)
-      : answer.length;
-  }
-  return {
-    chars,
-    bytes: chars * CHAT_SEND_MAX_JSON_BYTES_PER_UTF16_UNIT,
-  };
-}
-
-const chatResponseAnswersSchema = z.record(
-  z.string().max(CHAT_RESPONSE_MAX_ANSWER_KEY_CHARS),
-  chatAnswerValueSchema,
-).superRefine((answers, context) => {
-  if (Object.keys(answers).length > CHAT_RESPONSE_MAX_ANSWER_KEYS) {
-    context.addIssue({
-      code: "custom",
-      message: `answers must contain at most ${CHAT_RESPONSE_MAX_ANSWER_KEYS} keys`,
-    });
-    return;
-  }
-  const sizes = chatResponseAnswerSizes(answers);
-  if (sizes.chars > CHAT_RESPONSE_MAX_ANSWER_CHARS || sizes.bytes > CHAT_RESPONSE_MAX_ANSWER_BYTES) {
-    context.addIssue({
-      code: "custom",
-      message: "answers exceed the retained response budget",
-    });
-  }
-});
-
-// ponytail: if the usage label cap increases, update the native-helper usage
-// label contract and the status-bar layout tests together.
-export const CHAT_USAGE_GLANCE_LABEL_MAX_CHARS = 128;
-// ponytail: if the usage detail cap increases, update the native-helper usage
-// detail contract and the accessible status announcement budget together.
-export const CHAT_USAGE_GLANCE_DETAIL_MAX_CHARS = 512;
-// ponytail: if the expected-mode cap increases, update the renderer/server
-// action envelope budget and the native-helper action tests together.
-export const CHAT_PERMISSION_MODE_EXPECTED_MAX_CHARS = 256;
-
-export const chatUsageGlanceSchema = z.object({
-  /** Provider identity prevents one provider's quota from being shown as another's. */
-  provider: z.enum(["codex", "claude"]),
-  percentUsed: z.number().finite().min(0).max(100),
-  label: z.string().min(1).max(CHAT_USAGE_GLANCE_LABEL_MAX_CHARS),
-  detail: z.string().min(1).max(CHAT_USAGE_GLANCE_DETAIL_MAX_CHARS),
-  observedAt: z.iso.datetime(),
-}).strict();
-
-export const chatMetadataSchema = z.object({
-  model: z.string().min(1).max(256).optional(),
-  modelId: z.string().min(1).max(256).optional(),
-  modelProvider: z.string().min(1).max(256).optional(),
-  reasoningEffort: z.string().min(1).max(256).optional(),
-  permissionMode: z.string().min(1).max(256).optional(),
-  sandbox: z.string().min(1).max(256).optional(),
-  approvalPolicy: z.string().min(1).max(256).optional(),
-  permissionProfile: z.string().min(1).max(256).optional(),
-  contextTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-  contextWindow: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-  /** Optional provider-authoritative usage. Omit when the provider cannot report it. */
-  usageGlance: chatUsageGlanceSchema.optional(),
-}).strict();
-
-/** Authority carried with a transcript page used for delivery reconciliation. */
-export const chatTranscriptEvidenceSchema = z.object({
-  authoritative: z.boolean(),
-  complete: z.boolean(),
-  /** The newest provider timestamp observed in this page, when present. */
-  sourceTimestamp: chatTimestamp,
-}).strict();
-
-export const chatPageSchema = z.object({
-  type: z.literal("chat_page"),
-  sessionId: z.string().min(1).max(512),
-  /** Request identity/mode are attached by the daemon for out-of-order pages. */
-  requestId: z.string().min(1).max(128).optional(),
-  mode: z.enum(["latest", "earlier"]).optional(),
-  items: z.array(chatItemSchema).max(1_000),
-  hasMoreBefore: z.boolean(),
-  nextBefore: z.number().int().nonnegative().optional(),
-  metadata: chatMetadataSchema.optional(),
-  chatSettings: chatSettingsSchema.optional(),
-  transcriptEvidence: chatTranscriptEvidenceSchema.optional(),
-  sessionState: sessionStateSchema.optional(),
-  stateRevision: z.number().int().nonnegative().optional(),
-  capabilities: chatCapabilitiesSchema,
-  pendingAction: chatPendingActionSchema.nullable(),
-  /** Multiple provider approvals may be pending in one session. */
-  pendingActions: z.array(chatPendingActionSchema).max(32).optional(),
-}).strict();
-
 const requestEnvelope = { id: z.string().min(1).max(128) };
 export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("health") }).strict(),
@@ -895,11 +424,6 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     ...requestEnvelope,
     type: z.literal("focus_session"),
-    sessionId: z.string().min(1).max(512),
-  }).strict(),
-  z.object({
-    ...requestEnvelope,
-    type: z.literal("retry_detection"),
     sessionId: z.string().min(1).max(512),
   }).strict(),
   z.object({
@@ -929,72 +453,14 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     ...requestEnvelope,
     type: z.literal("set_agent_connection"),
-    agent: z.enum(["claude", "auggie", "codex"]),
+    agent: toggleableAgentIDSchema,
     enabled: z.boolean(),
-  }).strict(),
-  z.object({
-    // Kept optional for existing native clients; Electron always supplies it
-    // so concurrent latest/earlier responses can be matched exactly.
-    id: z.string().min(1).max(128).optional(),
-    type: z.literal("open_chat"),
-    sessionId: z.string().min(1).max(512),
-    // The active renderer generation is carried on the authoritative latest
-    // open so the daemon can reject arbitrary future send generations.
-    generation: z.number().int().positive().max(2_147_483_647).optional(),
-    // Only an explicit availability retry may reacquire a route released for
-    // owner focus. Ordinary latest-page refreshes must not contend for it.
-    retryAvailability: z.boolean().optional(),
-    before: z.number().int().nonnegative().optional(),
-    limit: z.number().int().min(1).max(1_000).optional(),
-  }).strict(),
-  z.object({
-    ...requestEnvelope,
-    type: z.literal("get_chat_commands"),
-    sessionId: z.string().min(1).max(512),
-  }).strict(),
-  z.object({
-    ...requestEnvelope,
-    type: z.literal("send_chat"),
-    sessionId: z.string().min(1).max(512),
-    generation: z.number().int().positive().max(2_147_483_647),
-    deliveryId: z.string().min(1).max(128),
-    text: z.string().max(1_000_000),
-    images: z.array(chatImageSchema.required({ data: true, byteLength: true })).max(CHAT_IMAGE_ATTACHMENTS_PER_MESSAGE),
-    /** Provider-validated overrides for the next Codex turn. */
-    settings: chatSettingsPatchSchema.optional(),
-  }).strict(),
-  z.object({
-    ...requestEnvelope,
-    type: z.literal("cancel_chat"),
-    sessionId: z.string().min(1).max(512),
-    generation: z.number().int().positive().max(2_147_483_647),
-    deliveryId: z.string().min(1).max(128).optional(),
-  }).strict(),
-  z.object({
-    ...requestEnvelope,
-    type: z.literal("respond_chat"),
-    sessionId: z.string().min(1).max(512),
-    toolUseId: z.string().min(1).max(512),
-    /** Exact pending approval identity rendered in the action card. */
-    approvalId: z.string().min(1).max(512).optional(),
-    generation: z.number().int().positive().max(2_147_483_647).optional(),
-    decision: z.enum(["allow", "allow_always", "deny", "answer"]),
-    reason: z.string().max(16_384).optional(),
-    answers: chatResponseAnswersSchema.optional(),
-  }).strict(),
-  z.object({
-    ...requestEnvelope,
-    type: z.literal("cycle_permission_mode"),
-    sessionId: z.string().min(1).max(512),
-    generation: z.number().int().positive().max(2_147_483_647),
-    /** Raw mode observed by the renderer; the daemon rejects stale modes. */
-    expectedMode: z.string().min(1).max(CHAT_PERMISSION_MODE_EXPECTED_MAX_CHARS),
   }).strict(),
 ]);
 
 export const hookEventSchema = z.object({
   session_id: z.string().min(1).max(256),
-  cwd: z.string().min(1).max(4_096),
+  cwd: z.string().min(1).max(4_096).optional(),
   event: z.string().min(1).max(128),
   status: z.string().max(128),
   pid: z.number().int().positive().optional(),
@@ -1005,7 +471,7 @@ export const hookEventSchema = z.object({
   tool_use_id: z.string().max(256).optional(),
   notification_type: z.string().max(256).optional(),
   message: z.string().max(16_384).optional(),
-  agent: z.enum(["claude", "auggie", "codex", "cursor", "pi"]).optional(),
+  agent: z.enum(["claude", "auggie", "codex", "cursor", "pi", "antigravity"]).optional(),
   permission_suggestions: z.array(z.unknown()).optional(),
   is_idle: z.boolean().optional(),
 });
@@ -1019,9 +485,6 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("health"), status: z.literal("ok") }),
   sessionSnapshotSchema,
   sessionHistoryPageSchema,
-  chatPageSchema,
-  chatSettingsUpdateSchema,
-  chatCommandsSchema,
   nativeServicesStateSchema,
   z.object({
     type: z.literal("native_action_result"),
@@ -1047,16 +510,6 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     ok: z.boolean(),
     error: z.string().min(1).max(1_024).optional(),
   }).strict(),
-  z.object({
-    type: z.literal("chat_action_result"),
-    id: z.string().min(1).max(128),
-    action: z.enum(["send", "cancel", "respond", "cycle_permission_mode"]).optional(),
-    sessionId: z.string().min(1).max(512).optional(),
-    generation: z.number().int().positive().max(2_147_483_647).optional(),
-    deliveryId: z.string().min(1).max(128).optional(),
-    ok: z.boolean(),
-    error: z.string().min(1).max(1_024).optional(),
-  }).strict(),
 ]);
 
 const helperEnvelope = {
@@ -1078,7 +531,7 @@ const nativeHelperSessionInspectorSchema = z.object({
     label: z.string().min(1).max(64),
     value: z.string().min(1).max(512),
   }).strict()).max(8),
-  projectPath: z.string().min(1).max(4_096),
+  projectPath: z.string().min(1).max(4_096).optional(),
   activityAt: z.iso.datetime(),
   context: z.object({
     usedLabel: z.string().min(1).max(64),
@@ -1104,13 +557,20 @@ export const nativeHelperPillSchema = z.object({
   completionUnseen: z.boolean().optional(),
   /** Marks a needs-you pill that can be explicitly dismissed as a failure. */
   failureAlert: z.boolean().optional(),
+  /** Subagents still running in this session; the pill shows a marker. */
+  backgroundAgentCount: z.number().int().min(1).max(99).optional(),
+  /** True when the main agent is idle/ready while background subagents still run. */
+  mainAgentReady: z.boolean().optional(),
   // Omitted on older wire messages to preserve the helper's legacy overflow
   // behavior. New presentations set this explicitly so the helper does not
   // infer eligibility (or automation status) from catalog membership.
   defaultOverflowEligible: z.boolean().optional(),
   priority: z.number().int(),
   accessibilityLabel: z.string().min(1).max(512),
-}).strict();
+}).strict().refine(
+  (pill) => pill.mainAgentReady !== true || pill.backgroundAgentCount !== undefined,
+  { message: "mainAgentReady requires backgroundAgentCount" },
+);
 
 export const nativeHelperUsageGlanceSchema = z.object({
   id: z.enum(["codex", "claude", "copilot"]),
@@ -1140,10 +600,36 @@ export const nativeHelperFocusTargetSchema = z.object({
   windowId: z.number().int().nonnegative().max(4_294_967_295).optional(),
 }).strict();
 
+export const nativeHelperCursorClaudeTabTargetSchema = z.object({
+  pid: z.number().int().positive().max(2_147_483_647),
+  workerPID: z.number().int().positive().max(2_147_483_647).optional(),
+  restored: z.literal(true).optional(),
+  processStartToken: z.string().min(1).max(128),
+  sessionId: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i),
+  cwd: z.string().startsWith("/").max(4_096),
+  workspace: z.string().startsWith("/").max(4_096),
+  group: z.number().int().min(1).max(32),
+  index: z.number().int().min(0).max(127),
+  count: z.number().int().min(1).max(128),
+  title: z.string().min(1).max(512),
+  windowFrame: rectangleSchema.optional(),
+}).strict().refine(target => target.restored
+  ? target.workerPID === undefined && target.cwd === target.workspace
+  : target.workerPID !== undefined && target.workerPID !== target.pid);
+
 export const nativeHelperCodexThreadTargetSchema = z.object({
   pid: z.number().int().positive().max(2_147_483_647),
   home: z.string().startsWith("/").max(1_024),
   threadId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+}).strict();
+
+export const nativeHelperAntigravityConversationTargetSchema = z.object({
+  pid: z.number().int().positive().max(2_147_483_647),
+  bundleIdentifier: z.literal("com.google.antigravity"),
+  conversationId: z.string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/)
+    .refine(value => !value.includes("..")),
+  projectName: z.string().min(1).max(256).regex(/^[^\0]+$/).optional(),
 }).strict();
 
 export const nativeHelperClaudeAttachTargetSchema = z.object({
@@ -1298,17 +784,6 @@ export const nativeHelperPiRestorationUpdateSchema = z.object({
   cleanTermination: z.boolean(),
 }).strict();
 
-const nativeHelperTerminalTextSchema = z.string()
-  .max(NATIVE_HELPER_MAX_TEXT_BYTES)
-  .superRefine((text, context) => {
-    if (new TextEncoder().encode(text).byteLength > NATIVE_HELPER_MAX_TEXT_BYTES) {
-      context.addIssue({
-        code: "custom",
-        message: `terminal text must be at most ${NATIVE_HELPER_MAX_TEXT_BYTES} UTF-8 bytes`,
-      });
-    }
-  });
-
 export const nativeHelperRequestSchema = z.discriminatedUnion("method", [
   z.object({ ...helperEnvelope, method: z.literal("ghostty_terminal_views"),
     params: z.object({ conversationTitles: z.array(z.string().min(1).max(512)).max(64) }).strict().optional(),
@@ -1383,8 +858,18 @@ export const nativeHelperRequestSchema = z.discriminatedUnion("method", [
   }).strict(),
   z.object({
     ...helperEnvelope,
+    method: z.literal("focus_cursor_claude_tab"),
+    params: z.object({ target: nativeHelperCursorClaudeTabTargetSchema }).strict(),
+  }).strict(),
+  z.object({
+    ...helperEnvelope,
     method: z.literal("open_codex_thread"),
     params: z.object({ target: nativeHelperCodexThreadTargetSchema }).strict(),
+  }).strict(),
+  z.object({
+    ...helperEnvelope,
+    method: z.literal("focus_antigravity_conversation"),
+    params: z.object({ target: nativeHelperAntigravityConversationTargetSchema }).strict(),
   }).strict(),
   z.object({
     ...helperEnvelope,
@@ -1416,25 +901,6 @@ export const nativeHelperRequestSchema = z.discriminatedUnion("method", [
       processStartToken: z.string().min(1).max(256).regex(/^[^\0]+$/),
     }), conversationOnly: z.boolean().optional() }).strict(),
   }).strict(),
-  z.object({
-    ...helperEnvelope,
-    method: z.literal("send_terminal"),
-    params: z.object({
-      target: nativeHelperTerminalTargetSchema,
-      text: nativeHelperTerminalTextSchema,
-      submit: z.boolean(),
-    }).strict(),
-  }).strict(),
-  z.object({
-    ...helperEnvelope,
-    method: z.literal("cancel_terminal"),
-    params: z.object({ target: nativeHelperTerminalTargetSchema }).strict(),
-  }).strict(),
-  z.object({
-    ...helperEnvelope,
-    method: z.literal("cycle_permission_mode"),
-    params: z.object({ target: nativeHelperTerminalTargetSchema }).strict(),
-  }).strict(),
 ]);
 
 export const nativeHelperScreenSchema = z.object({
@@ -1450,6 +916,23 @@ export const nativeHelperScreenSchema = z.object({
 
 // The process-provenance result has two states under one result type. A plain
 // union keeps both state variants valid without duplicating a discriminant.
+export const nativeHelperFocusFailureReasonSchema = z.enum([
+  "invalid_target", "process_missing", "process_terminated", "bundle_mismatch",
+  "profile_unavailable", "executable_mismatch", "profile_ambiguous", "profile_mismatch",
+  "deep_link_rejected", "activation_failed", "pre_creation_failed", "native_creation_uncertain", "surface_unavailable",
+  "cursor_accessibility_unavailable", "cursor_tab_binding_unavailable", "cursor_target_changed",
+  "cursor_worker_changed", "cursor_window_binding_changed", "cursor_window_focus_lost",
+  "cursor_tab_handle_changed", "cursor_selected_session_changed",
+  "cursor_tab_hit_unavailable", "cursor_selection_unconfirmed", "cursor_input_focus_unconfirmed",
+  "cursor_window_missing", "cursor_window_unreadable", "cursor_workspace_title_mismatch", "cursor_workspace_document_mismatch", "cursor_window_ambiguous",
+  "cursor_tab_scan_deadline", "cursor_tab_scan_budget", "cursor_tab_group_missing", "cursor_tab_group_ambiguous",
+  "cursor_tab_children_invalid", "cursor_tab_title_missing", "cursor_tab_title_ambiguous",
+  "cursor_tab_count_mismatch", "cursor_tab_index_mismatch",
+]);
+
+/** Reason codes of earlier attempts of one helper request, oldest first. */
+export const nativeHelperRetriedAfterSchema = z.array(nativeHelperFocusFailureReasonSchema).min(1).max(4);
+
 const nativeHelperResultSchema = z.union([
   z.object({
     type: z.literal("ghostty_terminal_views"),
@@ -1477,6 +960,7 @@ const nativeHelperResultSchema = z.union([
   }).strict(),
   z.object({
     type: z.literal("accepted"),
+    retriedAfter: nativeHelperRetriedAfterSchema.optional(),
   }).strict(),
   z.object({
     type: z.literal("ghostty_resume_dispatched"),
@@ -1494,11 +978,83 @@ const nativeHelperResultSchema = z.union([
   }).strict(),
 ]);
 
-export const nativeHelperFocusFailureReasonSchema = z.enum([
-  "invalid_target", "process_missing", "process_terminated", "bundle_mismatch",
-  "profile_unavailable", "executable_mismatch", "profile_ambiguous", "profile_mismatch",
-  "deep_link_rejected", "activation_failed", "pre_creation_failed", "native_creation_uncertain", "surface_unavailable",
+
+const axErrorSchema = z.number().int().min(-2_147_483_648).max(2_147_483_647);
+const cursorWindowBindingReasons = new Set([
+  "cursor_window_missing", "cursor_window_unreadable", "cursor_workspace_title_mismatch",
+  "cursor_workspace_document_mismatch", "cursor_window_ambiguous",
 ]);
+/** What a failed Cursor window binding read. Counts, lengths, flags and AXError codes only: no titles or paths. */
+export const nativeHelperCursorWindowEvidenceSchema = z.object({
+  verificationStage: z.enum(["initial_binding", "revalidation"]),
+  windowReads: z.number().int().min(0).max(10_000),
+  waitedMs: z.number().int().min(0).max(60_000),
+  slowestReadMs: z.number().int().min(0).max(60_000),
+  windowListError: axErrorSchema.optional(),
+  windows: z.array(z.object({
+    titleError: axErrorSchema.optional(),
+    titleLength: z.number().int().min(0).max(4_096),
+    hasWorkspaceName: z.boolean(),
+    titleMatches: z.boolean(),
+  }).strict()).max(32),
+}).strict();
+
+const cursorTabHitReasons = new Set(["cursor_tab_hit_unavailable", "cursor_selection_unconfirmed"]);
+const axRoleSchema = z.string().regex(/^(AX[A-Za-z]{0,60}|other)$/);
+const boundedMsSchema = z.number().int().min(0).max(60_000);
+/** What the last Cursor tab click attempt saw. Roles, AXError codes, geometry and timing only: no titles or paths. */
+export const nativeHelperCursorTabHitEvidenceSchema = z.object({
+  step: z.enum([
+    "tab_not_current", "frame_unreadable", "frame_too_small", "hit_missed", "reveal_failed",
+    "window_not_focused", "focus_rejected", "keyboard_focus_unconfirmed", "key_event_unavailable", "click_posted",
+  ]),
+  tabFrame: z.object({
+    x: z.number().int().min(-100_000).max(100_000),
+    y: z.number().int().min(-100_000).max(100_000),
+    width: z.number().int().min(-100_000).max(100_000),
+    height: z.number().int().min(-100_000).max(100_000),
+  }).strict().optional(),
+  hitChecks: z.number().int().min(0).max(10_000),
+  lastHit: z.object({
+    error: axErrorSchema.optional(),
+    owner: z.enum(["cursor", "agent_visor", "other_app", "none"]),
+    ownerBundleId: z.string().regex(/^[A-Za-z0-9.-]{1,128}$/).optional(),
+    role: axRoleSchema.optional(),
+    stoppedRole: axRoleSchema.optional(),
+    depth: z.number().int().min(0).max(16),
+    durationMs: boundedMsSchema,
+  }).strict().optional(),
+  slowestHitMs: boundedMsSchema,
+  revealError: axErrorSchema.optional(),
+  focusError: axErrorSchema.optional(),
+  elapsedMs: boundedMsSchema,
+}).strict();
+
+const cursorTabStripReasons = new Set([
+  "cursor_tab_scan_deadline", "cursor_tab_scan_budget", "cursor_tab_group_missing", "cursor_tab_group_ambiguous",
+  "cursor_tab_children_invalid", "cursor_tab_title_missing", "cursor_tab_title_ambiguous",
+]);
+const boundedCountSchema = z.number().int().min(0).max(10_000);
+/** What Cursor's editor tab-strip reads saw when a tab binding failed. Counts and AXError codes only: no titles or labels. */
+export const nativeHelperCursorTabStripEvidenceSchema = z.object({
+  stage: z.enum(["initial_binding", "revalidation", "current_tab", "selection"]),
+  reads: boundedCountSchema,
+  reusedBinding: z.boolean(),
+  groupCount: boundedCountSchema,
+  groups: z.array(z.object({
+    children: boundedCountSchema,
+    nonTabs: boundedCountSchema,
+    unlabeled: boundedCountSchema,
+    withoutGroup: boundedCountSchema,
+    otherGroup: boundedCountSchema,
+    titleMatches: boundedCountSchema,
+  }).strict()).max(8),
+  readErrors: z.array(z.object({
+    code: axErrorSchema,
+    count: z.number().int().min(0).max(100_000),
+  }).strict()).max(8),
+  elapsedMs: boundedMsSchema,
+}).strict();
 
 const nativeHelperResponseEnvelopeSchema = z.discriminatedUnion("ok", [
   z.object({
@@ -1514,7 +1070,14 @@ const nativeHelperResponseEnvelopeSchema = z.discriminatedUnion("ok", [
       message: z.string().min(1).max(512),
       reason: nativeHelperFocusFailureReasonSchema.optional(),
       systemCode: z.number().int().min(-2_147_483_648).max(2_147_483_647).optional(),
-    }).strict(),
+      windowEvidence: nativeHelperCursorWindowEvidenceSchema.optional(),
+      tabHitEvidence: nativeHelperCursorTabHitEvidenceSchema.optional(),
+      tabStripEvidence: nativeHelperCursorTabStripEvidenceSchema.optional(),
+      retriedAfter: nativeHelperRetriedAfterSchema.optional(),
+    }).strict()
+      .refine(error => !error.windowEvidence || cursorWindowBindingReasons.has(error.reason ?? ""))
+      .refine(error => !error.tabHitEvidence || cursorTabHitReasons.has(error.reason ?? ""))
+      .refine(error => !error.tabStripEvidence || cursorTabStripReasons.has(error.reason ?? "")),
   }).strict(),
 ]);
 
@@ -1527,7 +1090,7 @@ export const nativeHelperResponseSchema = z.union([
       event: z.literal("activate_pill"),
       sessionId: z.string().min(1).max(128),
       activatedAt: z.number().nonnegative().max(8_640_000_000_000_000).optional(),
-      intent: z.enum(["standard", "chat", "dismiss"]).optional(),
+      intent: z.enum(["standard", "dismiss"]).optional(),
     }).strict(),
     z.object({
       version: z.literal(PROTOCOL_VERSION),
@@ -1558,28 +1121,24 @@ export const nativeHelperResponseSchema = z.union([
   ]),
 ]);
 
+export type ToggleableAgentID = z.infer<typeof toggleableAgentIDSchema>;
 export type AgentConnection = z.infer<typeof agentConnectionSchema>;
+
+export function isToggleableAgentID(id: AgentConnection["id"]): id is ToggleableAgentID {
+  return toggleableAgentIDSchema.safeParse(id).success;
+}
 export type AppSettings = z.infer<typeof appSettingsSchema>;
 export type AppSettingsPatch = z.infer<typeof appSettingsPatchSchema>;
-export type ChatCapabilities = z.infer<typeof chatCapabilitiesSchema>;
-export type ChatSettingsValues = z.infer<typeof chatSettingsValuesSchema>;
-export type ChatSettings = z.infer<typeof chatSettingsSchema>;
-export type ChatSettingsPatch = z.infer<typeof chatSettingsPatchSchema>;
-export type ChatSettingsUpdate = z.infer<typeof chatSettingsUpdateSchema>;
-export type ChatUsageGlance = z.infer<typeof chatUsageGlanceSchema>;
-export type ChatSlashCommand = z.infer<typeof chatSlashCommandSchema>;
-export type ChatCommands = z.infer<typeof chatCommandsSchema>;
-export type ChatImage = z.infer<typeof chatImageSchema>;
-export type ChatItem = z.infer<typeof chatItemSchema>;
-export type ChatMetadata = z.infer<typeof chatMetadataSchema>;
-export type ChatPage = z.infer<typeof chatPageSchema>;
-export type ChatPendingAction = z.infer<typeof chatPendingActionSchema>;
-export type ChatVisibility = z.infer<typeof chatVisibilitySchema>;
+export type PendingAction = z.infer<typeof pendingActionSchema>;
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 export type DaemonError = z.infer<typeof daemonErrorSchema>;
 export type HookEvent = z.infer<typeof hookEventSchema>;
+export type NativeHelperCursorClaudeTabTarget = z.infer<typeof nativeHelperCursorClaudeTabTargetSchema>;
 export type NativeHelperFocusTarget = z.infer<typeof nativeHelperFocusTargetSchema>;
 export type NativeHelperCodexThreadTarget = z.infer<typeof nativeHelperCodexThreadTargetSchema>;
+export type NativeHelperAntigravityConversationTarget = z.infer<
+  typeof nativeHelperAntigravityConversationTargetSchema
+>;
 export type NativeHelperClaudeAttachTarget = z.infer<typeof nativeHelperClaudeAttachTargetSchema>;
 export type NativeHelperGhosttyResumeTarget = z.infer<typeof nativeHelperGhosttyResumeTargetSchema>;
 export type NativeHelperGhosttyResumeDispatch = z.infer<typeof nativeHelperGhosttyResumeDispatchSchema>;
@@ -1617,9 +1176,6 @@ export type SessionClass = z.infer<typeof sessionClassSchema>;
 export type SessionResumeState = z.infer<typeof sessionResumeStateSchema>;
 export type SessionConversationState = z.infer<typeof sessionConversationStateSchema>;
 export type SessionTurnState = z.infer<typeof sessionTurnStateSchema>;
-export type SessionRouteState = z.infer<typeof sessionRouteStateSchema>;
-export type SessionRouteOwnership = z.infer<typeof sessionRouteOwnershipSchema>;
-export type SessionUnavailableReason = z.infer<typeof sessionUnavailableReasonSchema>;
 export type SessionState = z.infer<typeof sessionStateSchema>;
 export type SessionLifecycleStatus = z.infer<typeof sessionLifecycleStatusSchema>;
 export type SessionLifecycleTone = z.infer<typeof sessionLifecycleToneSchema>;
@@ -1642,7 +1198,7 @@ export function sessionHasUsableOriginalAppOpen(
  * Sessions rows need a user-invokable path. A supported explicit Resume is
  * valid even without a live Open route; a verified current request remains
  * visible in Needs you so its safe existing response actions are reachable.
- * Chat readability, lifecycle, and retained metadata do not grant visibility.
+ * Lifecycle and retained metadata do not grant visibility.
  */
 export function sessionHasUsableSessionResult(
   session: Pick<SessionSummary, "canOpenOwner" | "resumeState" | "attention">,
@@ -1652,6 +1208,149 @@ export function sessionHasUsableSessionResult(
     || session.resumeState === "reopening"
     || session.resumeState === "uncertain"
     || session.attention?.evidence === "current";
+}
+
+const navigatorAttentionOrder = {
+  needs_you: 0,
+  ready: 1,
+  working: 2,
+  acknowledged_ready: 3,
+  history: 4,
+} as const;
+
+/** A session as the navigator surfaces (pills, switcher, Alfred) present it. */
+export type NavigatorSession<T extends SessionSummary = SessionSummary> = T & { inactive?: boolean };
+
+/**
+ * Inactivity changes navigator presentation, never source lifecycle or
+ * routing. Unopened completions retain attention regardless of age; a
+ * reviewed Ready that has gone inactive is ordered as history.
+ */
+export function navigatorSession<T extends SessionSummary>(session: T, now: number): NavigatorSession<T> {
+  // A restored editor is a navigation shortcut. Keep prior worker attention
+  // in the repository until a verified open acknowledges it.
+  if (session.restoredCursorTab) {
+    return { ...session, section: "history", attentionTier: "history", completionUnseen: false };
+  }
+  const lifecycle = sessionLifecyclePresentation(session);
+  const currentAttention = session.attention?.evidence === "current"
+    && lifecycle.status !== "closed";
+  const retainedReady = session.presence?.state === "closed"
+    && session.sessionState?.turn === "ready";
+  if (currentAttention && session.attentionTier !== "needs_you") {
+    return { ...session, attentionTier: "needs_you" };
+  }
+  if (sessionHasUnopenedCompletion(session)) return { ...session, attentionTier: "ready" };
+  if (session.completionUnseen || (lifecycle.status !== "ready" && !retainedReady)) return session;
+  if (!sessionIsInactive(session, now)) return session;
+  return { ...session, attentionTier: "history", inactive: true };
+}
+
+/** An explicit completion the user has not opened yet, outside a current request. */
+export function sessionHasUnopenedCompletion(session: SessionSummary): boolean {
+  return session.completionUnseen === true
+    && (session.sessionState?.turn ?? session.section) === "ready"
+    && session.attention?.evidence !== "current";
+}
+
+/**
+ * The one navigator order, shared by menu-bar pills, the quick switcher
+ * and Alfred: attention tier (Needs you, unopened Ready, Working, reviewed
+ * Ready, history), then live Ready before other history, then newest
+ * activity, then ID. Both arguments come from navigatorSession.
+ */
+export function compareNavigatorSessions(left: NavigatorSession, right: NavigatorSession): number {
+  // Reviewed Saved rows remain recent shortcuts. Explicit unopened
+  // completions retain their shared attention priority without changing
+  // Saved presence into a live-runtime claim.
+  const leftTier = isSavedNavigatorSession(left) ? "history" : left.attentionTier ?? left.section;
+  const rightTier = isSavedNavigatorSession(right) ? "history" : right.attentionTier ?? right.section;
+  return navigatorAttentionOrder[leftTier] - navigatorAttentionOrder[rightTier]
+    || historyLifecycleOrder(left, leftTier) - historyLifecycleOrder(right, rightTier)
+    || right.updatedAt.localeCompare(left.updatedAt)
+    || left.id.localeCompare(right.id);
+}
+
+function historyLifecycleOrder(
+  session: NavigatorSession,
+  attentionTier: keyof typeof navigatorAttentionOrder,
+): number {
+  if (attentionTier !== "history") return 0;
+  if (isSavedNavigatorSession(session)) return session.completionUnseen === true ? 0 : 1;
+  return sessionLifecyclePresentation(session).tone === "ready" && !session.inactive ? 0 : 1;
+}
+
+function isSavedNavigatorSession(session: NavigatorSession): boolean {
+  if (sessionHasUnopenedCompletion(session)) return false;
+  const presence = sessionPresencePresentation(session);
+  if (presence.group !== "history") return false;
+  const status = sessionLifecyclePresentation(session).status;
+  return status === "saved" || status === "closed" || status === "historical";
+}
+
+/**
+ * Filter and order session results for one search query. Callers apply
+ * their own eligibility first (Open-only launchers, or every usable
+ * Sessions result); this never grants a session visibility.
+ *
+ * An empty query keeps every session in navigator order (the pills' order).
+ * Otherwise each whitespace-separated word must match the title, project,
+ * source, owner, folder or source profile. An exact ID comes first; then
+ * results whose every word starts a title word, then whose every word
+ * appears in the title, then metadata matches; ties use navigator order.
+ */
+export function rankSessionResults<T extends SessionSummary>(
+  sessions: readonly T[],
+  query: string,
+  now: number = Date.now(),
+): T[] {
+  const needle = query.trim().toLocaleLowerCase();
+  const words = needle.split(/\s+/).filter(Boolean);
+  const projected = sessionPresenceProjection([...sessions]).sessions;
+  return sessions
+    .map((session, index) => ({
+      session,
+      relevance: words.length ? sessionQueryRelevance(session, needle, words) : 0,
+      navigator: navigatorSession(projected[index] ?? session, now),
+    }))
+    .filter((result): result is typeof result & { relevance: number } => result.relevance !== undefined)
+    .sort((left, right) => left.relevance - right.relevance
+      || compareNavigatorSessions(left.navigator, right.navigator))
+    .map(({ session }) => session);
+}
+
+function sessionQueryRelevance(
+  session: SessionSummary,
+  needle: string,
+  words: readonly string[],
+): number | undefined {
+  if (session.id.toLocaleLowerCase() === needle) return -1;
+  const title = session.title.toLocaleLowerCase();
+  const fields = [session.project, session.source, session.owner, session.cwd, session.sourceProfile]
+    .filter((value): value is string => Boolean(value))
+    .map((value) => value.toLocaleLowerCase());
+  let relevance = 0;
+  for (const word of words) {
+    const match = startsTitleWord(title, word) ? 0
+      : title.includes(word) ? 1
+      : fields.some((field) => field.includes(word)) ? 2
+      : undefined;
+    if (match === undefined) return undefined;
+    relevance = Math.max(relevance, match);
+  }
+  return relevance;
+}
+
+function startsTitleWord(title: string, word: string): boolean {
+  for (let index = title.indexOf(word); index >= 0; index = title.indexOf(word, index + 1)) {
+    if (index === 0 || !/[\p{L}\p{N}]/u.test(title[index - 1] ?? "")) return true;
+  }
+  return false;
+}
+
+function activityTime(value: string): number {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
 }
 
 export type SessionAttentionPresentation = {
@@ -1665,6 +1364,16 @@ export type SessionLifecyclePresentation = {
   label: string;
   tone: SessionLifecycleTone;
   attention?: SessionAttentionPresentation;
+};
+
+export type SessionRunningAgentsPresentation = {
+  agents?: NonNullable<SessionSummary["runningAgents"]>;
+  mainReady: boolean;
+  primaryDotTone: SessionLifecycleTone;
+  /** Concise running-subagent label ("Main ready · N running" or "N running") when active. */
+  label?: string;
+  /** Accessible running-subagent phrase ("Main ready, N agent(s) running" or "N agent(s) running") when active. */
+  accessibilityLabel?: string;
 };
 
 export type SessionPresenceProjection = {
@@ -1813,6 +1522,38 @@ export function sessionLifecyclePresentation(
   }
 }
 
+/**
+ * Project active background subagent state and copy once for every presentation
+ * surface (menu bar pill, hover card, and Quick Switcher). Running subagents
+ * stay visible during Working and Needs you lifecycles only, and Main ready
+ * applies exclusively while the overall lifecycle is Working.
+ */
+export function sessionRunningAgentsPresentation(
+  session: Pick<SessionSummary, "runningAgents"> & { inactive?: boolean },
+  lifecycle: Pick<SessionLifecyclePresentation, "status" | "tone">,
+): SessionRunningAgentsPresentation {
+  const agents = session.inactive !== true
+    && (lifecycle.status === "working" || lifecycle.status === "needs_you")
+    && session.runningAgents
+    && session.runningAgents.count > 0
+    ? session.runningAgents
+    : undefined;
+  const mainReady = lifecycle.status === "working" && agents?.mainReady === true;
+  const primaryDotTone: SessionLifecycleTone = mainReady ? "ready" : lifecycle.tone;
+  if (!agents) {
+    return { mainReady: false, primaryDotTone };
+  }
+  const countRunning = `${agents.count} running`;
+  const agentsRunning = `${agents.count} agent${agents.count === 1 ? "" : "s"} running`;
+  return {
+    agents,
+    mainReady,
+    primaryDotTone,
+    label: mainReady ? `Main ready · ${countRunning}` : countRunning,
+    accessibilityLabel: mainReady ? `Main ready, ${agentsRunning}` : agentsRunning,
+  };
+}
+
 export type SessionPresenceGroup = "current" | "unavailable" | "history";
 export type SessionPresenceSubgroup = Extract<SessionSection, "needs_you" | "working" | "ready">;
 export type SessionPresencePresentation = {
@@ -1917,6 +1658,15 @@ const savedSubtitleBoilerplate = new Set([
   "pi session hosted by zed",
 ]);
 
+const runningAgentsSubtitlePattern = /^(?:main ready · )?\d+ agents? running(?: · [\s\S]+)?$/i;
+
+/** Returns true when a session subtitle is generated running-subagents copy. */
+export function isRunningAgentsSubtitle(subtitle: string | undefined): boolean {
+  if (!subtitle) return false;
+  const turnCopy = subtitle.trim().replace(/^Managed by [^·]+ · /i, "").trim();
+  return runningAgentsSubtitlePattern.test(turnCopy);
+}
+
 /**
  * Return context that remains truthful for a Saved row. Provider turn labels
  * describe the last observed turn, not current activity, once live presence
@@ -1929,11 +1679,12 @@ export function sessionSavedSubtitle(
   const subtitle = session.subtitle.trim();
   const turnCopy = subtitle.replace(/^Managed by [^·]+ · /i, "").trim();
   const isUnqualifiedTurnCopy = /^(?:ready(?: to continue)?(?: in [^·]+)?|working(?: in [^·]+)?|in progress(?: in [^·]+)?|(?:agent|claude code) is working(?: in [^·]+)?)$/i.test(turnCopy)
+    || runningAgentsSubtitlePattern.test(turnCopy)
     || savedSubtitleBoilerplate.has(turnCopy.toLowerCase());
   if (subtitle && !isUnqualifiedTurnCopy) {
     return subtitle;
   }
-  return session.cwd;
+  return session.cwd ?? "";
 }
 
 function sessionAttentionPresentation(

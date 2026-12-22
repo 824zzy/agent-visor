@@ -186,6 +186,8 @@ final class NativeHelperWireProtocolTests: XCTestCase {
             #"{"version":1,"id":"focus","method":"focus","params":{"target":{"pid":42,"bundleIdentifier":"com.mitchellh.ghostty","windowId":7}}}"#,
             #"{"version":1,"id":"focus-terminal","method":"focus_terminal","params":{"target":{"application":"Ghostty","pid":42,"processStartToken":"2026-08-22T08:00:00Z","tty":"ttys012","cwd":"/tmp/project"}}}"#,
             #"{"version":1,"id":"open-codex-thread","method":"open_codex_thread","params":{"target":{"pid":70220,"home":"/Users/me/.codex-copilot","threadId":"019f3931-ec11-7f31-8400-1c8624aa9e4d"}}}"#,
+            #"{"version":1,"id":"focus-antigravity-conversation","method":"focus_antigravity_conversation","params":{"target":{"pid":36326,"bundleIdentifier":"com.google.antigravity","conversationId":"432b0318-5040-4a02-aec5-fcefb5ca21c2","projectName":"agent-visor"}}}"#,
+            #"{"version":1,"id":"focus-antigravity-personal","method":"focus_antigravity_conversation","params":{"target":{"pid":36326,"bundleIdentifier":"com.google.antigravity","conversationId":"e9b69f28-987d-48ab-acd3-ac62bea28fd8"}}}"#,
             #"{"version":1,"id":"send-terminal","method":"send_terminal","params":{"target":{"application":"Ghostty","pid":42,"processStartToken":"2026-08-22T08:00:00Z","tty":"/dev/ttys012","cwd":"/tmp/project"},"text":"Continue","submit":true}}"#,
             #"{"version":1,"id":"cancel-terminal","method":"cancel_terminal","params":{"target":{"application":"Ghostty","pid":42,"processStartToken":"2026-08-22T08:00:00Z","tty":"/dev/ttys012","cwd":"/tmp/project"}}}"#,
             #"{"version":1,"id":"cycle-permission","method":"cycle_permission_mode","params":{"target":{"application":"Ghostty","pid":42,"processStartToken":"2026-08-22T08:00:00Z","tty":"/dev/ttys012","cwd":"/tmp/project"}}}"#,
@@ -196,7 +198,7 @@ final class NativeHelperWireProtocolTests: XCTestCase {
             [
                 "screens", "access", "notifications", "request-notifications",
                 "request-access", "open-access", "pi-restoration",
-                "pills", "legacy-pills", "focus", "focus-terminal", "open-codex-thread", "send-terminal", "cancel-terminal", "cycle-permission",
+                "pills", "legacy-pills", "focus", "focus-terminal", "open-codex-thread", "focus-antigravity-conversation", "focus-antigravity-personal", "send-terminal", "cancel-terminal", "cycle-permission",
             ]
         )
     }
@@ -251,6 +253,46 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         }
         XCTAssertEqual(pills.first?.failureAlert, true)
         XCTAssertNil(pills.last?.failureAlert)
+    }
+
+    func testDecodesTheRunningAgentCountOnAWorkingPill() throws {
+        let json = #"{"version":1,"id":"pills","method":"present_pills","params":{"pills":[{"id":"agents","title":"knowledge-phase-3","phase":"working","lifecycleStatus":"working","backgroundAgentCount":2,"priority":0,"accessibilityLabel":"knowledge-phase-3, Working, 2 agents running"},{"id":"plain","title":"Plain","phase":"working","priority":1,"accessibilityLabel":"Plain, Working"}]}}"#
+
+        let request = try NativeHelperRequest.decode(Data(json.utf8))
+        guard case .presentPills(_, let pills, _, _, _, _, _, _, _, _) = request else {
+            return XCTFail("Expected pills")
+        }
+        XCTAssertEqual(pills.first?.backgroundAgentCount, 2)
+        XCTAssertNil(pills.last?.backgroundAgentCount)
+    }
+
+    func testDecodesMainAgentReadyAndRejectsMalformedCombinations() throws {
+        let validJSON = #"{"version":1,"id":"pills","method":"present_pills","params":{"pills":[{"id":"main-ready","title":"Waiting","phase":"working","lifecycleStatus":"working","backgroundAgentCount":2,"mainAgentReady":true,"priority":0,"accessibilityLabel":"Waiting, Working, 2 agents running"},{"id":"main-busy","title":"Busy","phase":"working","lifecycleStatus":"working","backgroundAgentCount":1,"mainAgentReady":false,"priority":1,"accessibilityLabel":"Busy, Working, 1 agent running"},{"id":"legacy","title":"Legacy","phase":"working","backgroundAgentCount":1,"priority":2,"accessibilityLabel":"Legacy, Working, 1 agent running"},{"id":"explicit-false","title":"Plain","phase":"working","mainAgentReady":false,"priority":3,"accessibilityLabel":"Plain, Working"}]}}"#
+
+        let request = try NativeHelperRequest.decode(Data(validJSON.utf8))
+        guard case .presentPills(_, let pills, _, _, _, _, _, _, _, _) = request else {
+            return XCTFail("Expected pills")
+        }
+        XCTAssertEqual(pills.count, 4)
+        XCTAssertEqual(pills[0].backgroundAgentCount, 2)
+        XCTAssertEqual(pills[0].mainAgentReady, true)
+        XCTAssertEqual(pills[1].backgroundAgentCount, 1)
+        XCTAssertEqual(pills[1].mainAgentReady, false)
+        XCTAssertEqual(pills[2].backgroundAgentCount, 1)
+        XCTAssertNil(pills[2].mainAgentReady)
+        XCTAssertNil(pills[3].backgroundAgentCount)
+        XCTAssertEqual(pills[3].mainAgentReady, false)
+
+        // mainAgentReady: true without backgroundAgentCount must be rejected
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","mainAgentReady":true,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        // backgroundAgentCount out of bounds must be rejected
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":0,"mainAgentReady":true,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        // Non-boolean mainAgentReady values (null, integer, string) must be rejected
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":2,"mainAgentReady":null,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":2,"mainAgentReady":1,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":2,"mainAgentReady":"true","priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
+        // Extra unknown keys alongside mainAgentReady must be rejected
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"Bad","phase":"working","backgroundAgentCount":2,"mainAgentReady":true,"unexpected":true,"priority":0,"accessibilityLabel":"Bad, Working"}]}}"#)
     }
 
     func testDecodesDisplayAndFullScreenPreferences() throws {
@@ -331,6 +373,28 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertEqual(combo, KeyCombo(keyCode: 49, modifiers: .command))
     }
 
+    func testDecodesOptionalInspectorProjectPathAndRejectsEmptyOrNullPaths() throws {
+        let json = #"{"version":1,"id":"pills","method":"present_pills","params":{"pills":[{"id":"personal-1","title":"Weekend trip ideas","source":"Antigravity","owner":"Antigravity","phase":"ready","priority":0,"accessibilityLabel":"Weekend trip ideas, Ready, Antigravity","inspector":{"status":"Ready","runtimeItems":["Antigravity"],"detailRows":[],"activityAt":"2026-08-22T21:02:18.000Z"}},{"id":"multi-1","title":"Cross-repo refactor","source":"Antigravity","project":"agent-visor +1","owner":"Antigravity","phase":"working","backgroundAgentCount":2,"priority":1,"accessibilityLabel":"Cross-repo refactor, Working, 2 agents running, Antigravity, agent-visor +1","inspector":{"status":"Working","runtimeItems":["Antigravity"],"detailRows":[{"label":"Agents","value":"2 running · explorer"}],"projectPath":"~/Codes/agent-visor","activityAt":"2026-08-22T21:03:00.000Z"}}]}}"#
+
+        let request = try NativeHelperRequest.decode(Data(json.utf8))
+        guard case .presentPills(_, let pills, _, _, _, _, _, _, _, _) = request else {
+            return XCTFail("Expected pills")
+        }
+        let personal = try XCTUnwrap(pills.first)
+        XCTAssertNil(personal.project)
+        XCTAssertNil(personal.inspector?.projectPath)
+        XCTAssertEqual(personal.inspector?.runtimeItems, ["Antigravity"])
+
+        let multi = try XCTUnwrap(pills.last)
+        XCTAssertEqual(multi.project, "agent-visor +1")
+        XCTAssertEqual(multi.backgroundAgentCount, 2)
+        XCTAssertEqual(multi.inspector?.projectPath, "~/Codes/agent-visor")
+
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"A","phase":"ready","priority":0,"accessibilityLabel":"A","inspector":{"status":"Ready","runtimeItems":["Antigravity"],"detailRows":[],"projectPath":"","activityAt":"2026-08-22T21:02:18.000Z"}}]}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"A","phase":"ready","priority":0,"accessibilityLabel":"A","inspector":{"status":"Ready","runtimeItems":["Antigravity"],"detailRows":[],"projectPath":null,"activityAt":"2026-08-22T21:02:18.000Z"}}]}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"A","project":"","phase":"ready","priority":0,"accessibilityLabel":"A","inspector":{"status":"Ready","runtimeItems":["Antigravity"],"detailRows":[],"activityAt":"2026-08-22T21:02:18.000Z"}}]}}"#)
+    }
+
     func testRejectsUnknownMethodsExtraFieldsAndInexactFocus() {
         assertInvalid(#"{"version":1,"id":"bad","method":"parse_provider"}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"screen_topology","extra":true}"#)
@@ -338,6 +402,12 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         assertInvalid(#"{"version":1,"id":"bad","method":"focus","params":{"target":{"pid":42,"bundleIdentifier":"app","provider":"Pi"}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"open_codex_thread","params":{"target":{"pid":42,"home":"relative","threadId":"019f3931-ec11-7f31-8400-1c8624aa9e4d"}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"open_codex_thread","params":{"target":{"pid":42,"home":"/tmp","threadId":"019f3931-ec11-7f31-8400-1c8624aa9e4d","url":"file:///tmp"}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.example.other","conversationId":"432b0318-5040-4a02-aec5-fcefb5ca21c2"}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"abc..def"}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"a/b"}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"abc-123","projectName":""}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"abc-123","projectName":null}}}"#)
+        assertInvalid(#"{"version":1,"id":"bad","method":"focus_antigravity_conversation","params":{"target":{"pid":42,"bundleIdentifier":"com.google.antigravity","conversationId":"abc-123","title":"Extra"}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"focus_terminal","params":{"target":{"application":"Ghostty","tty":"/dev/null","cwd":"/"}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"cancel_terminal","params":{"target":{"application":"Ghostty","pid":42,"tty":"ttys012","cwd":"/","extra":true}}}"#)
         assertInvalid(#"{"version":1,"id":"bad","method":"present_pills","params":{"pills":[{"id":"1","title":"A","subtitle":"Ready","source":"Pi","project":"agent-visor","owner":"Ghostty","phase":"ready","priority":1,"accessibilityLabel":"A","provider":"Pi"}],"usageGlances":[]}}"#)
@@ -379,10 +449,71 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertEqual(notificationResult["status"] as? String, "authorized")
     }
 
+    func testEncodesTabHitEvidenceWithoutNamesOrUnboundedText() throws {
+        let evidence = NativeHelperCursorTabHitEvidence(
+            step: .hitMissed, tabFrame: .init(CGRect(x: 619.4, y: -1375, width: 135, height: .infinity)), hitChecks: 3,
+            lastHit: .init(error: -25204, owner: .cursor, ownerBundleId: "com.todesktop.230313mzl4w4u92",
+                           role: "AXGroup swapnil-pr-review", stoppedRole: "AXWebArea", depth: 40, durationMs: 121),
+            slowestHitMs: 121, revealError: nil, focusError: nil, elapsedMs: 1_017)
+        let data = try NativeHelperResponse.error(id: "focus", code: .failed, message: "Failed",
+                                                  reason: "cursor_tab_hit_unavailable", tabHitEvidence: evidence).encoded()
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let error = try XCTUnwrap(object["error"] as? [String: Any])
+        let encoded = try XCTUnwrap(error["tabHitEvidence"] as? [String: Any])
+        XCTAssertEqual(encoded["step"] as? String, "hit_missed")
+        XCTAssertEqual(encoded["tabFrame"] as? [String: Int], ["x": 619, "y": -1375, "width": 135, "height": 0])
+        let hit = try XCTUnwrap(encoded["lastHit"] as? [String: Any])
+        // Cursor needs no bundle id, and a role that is not a bare AX name is reduced to "other".
+        XCTAssertNil(hit["ownerBundleId"])
+        XCTAssertEqual(hit["role"] as? String, "other")
+        XCTAssertEqual(hit["stoppedRole"] as? String, "AXWebArea")
+        XCTAssertEqual(hit["depth"] as? Int, 16)
+        XCTAssertEqual(hit["error"] as? Int, -25204)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("swapnil"))
+    }
+
+    func testEncodesTabStripEvidenceAsBoundedCounts() throws {
+        let group = NativeHelperCursorTabStripEvidence.Group(children: 14, nonTabs: -2, unlabeled: 1, withoutGroup: 0,
+                                                              otherGroup: 0, titleMatches: 1)
+        let evidence = NativeHelperCursorTabStripEvidence(
+            stage: .currentTab, reads: 3, reusedBinding: true, groupCount: 12, groups: Array(repeating: group, count: 12),
+            readErrors: (1...10).map { .init(code: -25200 - $0, count: $0) }, elapsedMs: 90_000)
+        let data = try NativeHelperResponse.error(id: "focus", code: .failed, message: "Failed",
+                                                  reason: "cursor_tab_group_missing", tabStripEvidence: evidence).encoded()
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let error = try XCTUnwrap(object["error"] as? [String: Any])
+        let encoded = try XCTUnwrap(error["tabStripEvidence"] as? [String: Any])
+        XCTAssertEqual(encoded["stage"] as? String, "current_tab")
+        XCTAssertEqual(encoded["groupCount"] as? Int, 12)
+        XCTAssertEqual((encoded["groups"] as? [[String: Int]])?.count, 8)
+        XCTAssertEqual((encoded["groups"] as? [[String: Int]])?.first?["nonTabs"], 0)
+        let errors = try XCTUnwrap(encoded["readErrors"] as? [[String: Int]])
+        XCTAssertEqual(errors.count, 8)
+        XCTAssertEqual(errors.first, ["code": -25210, "count": 10])
+        XCTAssertEqual(encoded["elapsedMs"] as? Int, 60_000)
+    }
+
+    func testEncodesRetryReasonsAsBoundedCodesOnlyWhenThereAreAny() throws {
+        let plain = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: NativeHelperResponse.accepted(id: "focus").encoded()) as? [String: Any])
+        XCTAssertEqual(plain["result"] as? [String: String], ["type": "accepted"])
+
+        let accepted = try XCTUnwrap(JSONSerialization.jsonObject(with: NativeHelperResponse.accepted(
+            id: "focus", retriedAfter: ["cursor_selection_unconfirmed"]).encoded()) as? [String: Any])
+        XCTAssertEqual((accepted["result"] as? [String: Any])?["retriedAfter"] as? [String],
+                       ["cursor_selection_unconfirmed"])
+
+        let failed = try XCTUnwrap(JSONSerialization.jsonObject(with: NativeHelperResponse.error(
+            id: "focus", code: .failed, message: "Failed", reason: "cursor_selection_unconfirmed",
+            retriedAfter: ["activation_failed", "A title — /a/path", "cursor_tab_hit_unavailable", "x", "y", "z"]
+        ).encoded()) as? [String: Any])
+        XCTAssertEqual((failed["error"] as? [String: Any])?["retriedAfter"] as? [String],
+                       ["activation_failed", "cursor_tab_hit_unavailable", "x"])
+    }
+
     func testEncodesActivationEvents() throws {
         let activation = try NativeHelperEvent.activatePill(
-            sessionId: "session-1",
-            intent: .chat
+            sessionId: "session-1"
         ).encoded()
         let dismiss = try NativeHelperEvent.activatePill(
             sessionId: "failed-session",
@@ -410,7 +541,7 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertEqual(first["type"] as? String, "event")
         XCTAssertEqual(first["event"] as? String, "activate_pill")
         XCTAssertEqual(first["sessionId"] as? String, "session-1")
-        XCTAssertEqual(first["intent"] as? String, "chat")
+        XCTAssertNil(first["intent"], "A standard activation omits intent")
         XCTAssertEqual(dismissed["event"] as? String, "activate_pill")
         XCTAssertEqual(dismissed["sessionId"] as? String, "failed-session")
         XCTAssertEqual(dismissed["intent"] as? String, "dismiss")
@@ -435,6 +566,27 @@ final class NativeHelperWireProtocolTests: XCTestCase {
         XCTAssertEqual(try decoder.append(framed.prefix(3)), [])
         XCTAssertEqual(try decoder.append(framed.dropFirst(3).prefix(5)), [])
         XCTAssertEqual(try decoder.append(framed.dropFirst(8)), [first, second])
+    }
+
+    /// The helper keeps one decoder for a connection's whole life. Consumed
+    /// frames must leave its storage, or every byte the server ever sent stays
+    /// resident (Nov 19: three decoders held 2.2 GB after 19 hours).
+    func testDecodedFramesDoNotStayInTheDecodersStorage() throws {
+        let payload = Data(repeating: 0x7b, count: 13_000)
+        let framed = try NativeHelperFrameCodec.frame(payload)
+        var decoder = NativeHelperFrameDecoder()
+        for _ in 0..<500 {
+            XCTAssertEqual(try decoder.append(framed.prefix(10)), [])
+            XCTAssertEqual(try decoder.append(framed.dropFirst(10)), [payload])
+        }
+        XCTAssertEqual(decoder.storageOffset, 0)
+        XCTAssertEqual(decoder.bufferedByteCount, 0)
+
+        // A partial frame is kept, and only it.
+        XCTAssertEqual(try decoder.append(framed + framed.prefix(6)), [payload])
+        XCTAssertEqual(decoder.storageOffset, 0)
+        XCTAssertEqual(decoder.bufferedByteCount, 6)
+        XCTAssertEqual(try decoder.append(framed.dropFirst(6)), [payload])
     }
 
     func testRejectsOversizedFramesBeforeReadingTheirBody() {

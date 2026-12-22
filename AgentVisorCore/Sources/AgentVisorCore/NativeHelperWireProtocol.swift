@@ -39,7 +39,7 @@ public enum NativeHelperWireError: Error, Equatable {
     case frameTooLarge
 }
 
-public enum NativeHelperPillPhase: String, Codable, Equatable {
+public enum NativeHelperPillPhase: String, Codable, Equatable, Sendable {
     case needsYou = "needs_you"
     case ready
     case working
@@ -81,9 +81,25 @@ public struct NativeHelperSessionInspector: Codable, Equatable, Sendable {
     public let status: String
     public let runtimeItems: [String]
     public let detailRows: [NativeHelperSessionInspectorRow]
-    public let projectPath: String
+    public let projectPath: String?
     public let activityAt: String
     public let context: NativeHelperSessionInspectorContext?
+
+    public init(
+        status: String,
+        runtimeItems: [String],
+        detailRows: [NativeHelperSessionInspectorRow],
+        projectPath: String? = nil,
+        activityAt: String,
+        context: NativeHelperSessionInspectorContext? = nil
+    ) {
+        self.status = status
+        self.runtimeItems = runtimeItems
+        self.detailRows = detailRows
+        self.projectPath = projectPath
+        self.activityAt = activityAt
+        self.context = context
+    }
 }
 
 public struct NativeHelperPill: Codable, Equatable {
@@ -104,6 +120,10 @@ public struct NativeHelperPill: Codable, Equatable {
     /// Only `true` enables the native dismiss action; omitted and `false`
     /// preserve the normal pill behavior.
     public let failureAlert: Bool?
+    /// Subagents still running in this session; drawn as a marker beside the status dot.
+    public let backgroundAgentCount: Int?
+    /// Whether the main agent is idle/ready while background subagents are still running.
+    public let mainAgentReady: Bool?
     /// Whether this navigator row should contribute to the default +N
     /// overflow count. Omitted values preserve the legacy wire behavior.
     public let defaultOverflowEligible: Bool?
@@ -124,6 +144,8 @@ public struct NativeHelperPill: Codable, Equatable {
         attentionTier: NativeHelperSessionAttentionTier? = nil,
         completionUnseen: Bool? = nil,
         failureAlert: Bool? = nil,
+        backgroundAgentCount: Int? = nil,
+        mainAgentReady: Bool? = nil,
         defaultOverflowEligible: Bool? = nil,
         priority: Int,
         accessibilityLabel: String
@@ -141,6 +163,8 @@ public struct NativeHelperPill: Codable, Equatable {
         self.attentionTier = attentionTier
         self.completionUnseen = completionUnseen
         self.failureAlert = failureAlert
+        self.backgroundAgentCount = backgroundAgentCount
+        self.mainAgentReady = mainAgentReady
         self.defaultOverflowEligible = defaultOverflowEligible
         self.priority = priority
         self.accessibilityLabel = accessibilityLabel
@@ -349,6 +373,37 @@ public struct NativeHelperFocusTarget: Codable, Equatable {
     }
 }
 
+public struct NativeHelperCursorClaudeTabTarget: Codable, Equatable {
+    public let pid: Int32
+    public let workerPID: Int32?
+    public let restored: Bool?
+    public let processStartToken: String
+    public let sessionId: String
+    public let cwd: String
+    public let workspace: String
+    public let group: Int
+    public let index: Int
+    public let count: Int
+    public let title: String
+    public let windowFrame: NativeHelperRectangle?
+
+    public var isValid: Bool {
+        let validBinding = restored == true
+            ? workerPID == nil && cwd == workspace
+            : restored == nil && (workerPID.map { $0 > 0 && $0 != pid } ?? false)
+        return pid > 0 && validBinding
+            && !processStartToken.isEmpty && processStartToken.count <= 128
+            && UUID(uuidString: sessionId) != nil
+            && cwd.hasPrefix("/") && cwd.utf16.count <= 4_096 && !cwd.contains("\0")
+            && workspace.hasPrefix("/") && workspace != "/" && workspace.utf16.count <= 4_096
+            && !workspace.contains("\0") && (cwd == workspace || cwd.hasPrefix(workspace + "/"))
+            && (1...32).contains(group) && (1...128).contains(count) && index >= 0 && index < count
+            && (windowFrame.map { $0.x.isFinite && $0.y.isFinite && $0.width.isFinite && $0.height.isFinite
+                && $0.width > 0 && $0.height > 0 } ?? true)
+            && !title.isEmpty && title.utf16.count <= 512 && !title.contains("\0")
+    }
+}
+
 public struct NativeHelperCodexThreadTarget: Codable, Equatable {
     public let pid: Int32
     public let home: String
@@ -363,6 +418,40 @@ public struct NativeHelperCodexThreadTarget: Codable, Equatable {
     public var isValid: Bool {
         pid > 0 && home.hasPrefix("/") && home.utf8.count <= 1_024
             && UUID(uuidString: threadId) != nil
+    }
+}
+
+public struct NativeHelperAntigravityConversationTarget: Codable, Equatable {
+    public let pid: Int32
+    public let bundleIdentifier: String
+    public let conversationId: String
+    public let projectName: String?
+
+    public init(
+        pid: Int32,
+        bundleIdentifier: String = "com.google.antigravity",
+        conversationId: String,
+        projectName: String? = nil
+    ) {
+        self.pid = pid
+        self.bundleIdentifier = bundleIdentifier
+        self.conversationId = conversationId
+        self.projectName = projectName
+    }
+
+    public var isValid: Bool {
+        guard pid > 0,
+              bundleIdentifier == "com.google.antigravity",
+              conversationId.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", options: .regularExpression) != nil,
+              !conversationId.contains("..") else {
+            return false
+        }
+        if let projectName {
+            guard !projectName.isEmpty, projectName.utf16.count <= 256, !projectName.contains("\0") else {
+                return false
+            }
+        }
+        return true
     }
 }
 
@@ -650,7 +739,9 @@ public enum NativeHelperRequest: Equatable {
         menuBarIconEnabled: Bool? = nil
     )
     case focus(id: String, target: NativeHelperFocusTarget)
+    case focusCursorClaudeTab(id: String, target: NativeHelperCursorClaudeTabTarget)
     case openCodexThread(id: String, target: NativeHelperCodexThreadTarget)
+    case focusAntigravityConversation(id: String, target: NativeHelperAntigravityConversationTarget)
     case openClaudeAttach(id: String, target: NativeHelperClaudeAttachTarget)
     case openGhosttyResume(id: String, target: NativeHelperGhosttyResumeTarget)
     case readProcessProvenance(id: String, target: NativeHelperProcessProvenanceTarget)
@@ -677,7 +768,8 @@ public enum NativeHelperRequest: Equatable {
              .reconcilePiRestoration(let id, _), .requestAccessibility(let id),
              .openAccessibilitySettings(let id),
              .presentPills(let id, _, _, _, _, _, _, _, _, _), .focus(let id, _),
-             .openCodexThread(let id, _), .openClaudeAttach(let id, _),
+             .focusCursorClaudeTab(let id, _), .openCodexThread(let id, _),
+             .focusAntigravityConversation(let id, _), .openClaudeAttach(let id, _),
              .openGhosttyResume(let id, _),
              .readProcessProvenance(let id, _),
              .focusTerminal(let id, _, _), .sendTerminal(let id, _, _, _),
@@ -695,7 +787,7 @@ public enum NativeHelperRequest: Equatable {
 
         let requiredKeys: Set<String> = [
             "present_pills", "reconcile_notifications", "reconcile_pi_restoration",
-                "focus", "open_codex_thread", "open_claude_attach", "open_ghostty_resume", "read_process_provenance", "focus_terminal", "send_terminal",
+                "focus", "focus_cursor_claude_tab", "open_codex_thread", "focus_antigravity_conversation", "open_claude_attach", "open_ghostty_resume", "read_process_provenance", "focus_terminal", "send_terminal",
                 "cancel_terminal", "cycle_permission_mode", "focus_ghostty_terminal",
                 "resolve_ghostty_binding", "focus_ghostty_binding", "prepare_terminal", "prepare_ghostty_binding",
         ].contains(method) || (method == "ghostty_terminal_views" && object["params"] != nil)
@@ -860,12 +952,23 @@ public enum NativeHelperRequest: Equatable {
                 throw NativeHelperWireError.invalidRequest
             }
             return .focus(id: wire.id, target: target)
+        case "focus_cursor_claude_tab":
+            guard let target = wire.params?.cursorClaudeTabTarget, target.isValid else {
+                throw NativeHelperWireError.invalidRequest
+            }
+            return .focusCursorClaudeTab(id: wire.id, target: target)
         case "open_codex_thread":
             guard let params = wire.params,
                   Set(params.keys) == ["target"],
                   let target = params.codexThreadTarget,
                   target.isValid else { throw NativeHelperWireError.invalidRequest }
             return .openCodexThread(id: wire.id, target: target)
+        case "focus_antigravity_conversation":
+            guard let params = wire.params,
+                  Set(params.keys) == ["target"],
+                  let target = params.antigravityConversationTarget,
+                  target.isValid else { throw NativeHelperWireError.invalidRequest }
+            return .focusAntigravityConversation(id: wire.id, target: target)
         case "open_claude_attach":
             guard let params = wire.params,
                   Set(params.keys) == ["target"],
@@ -976,6 +1079,216 @@ public enum NativeHelperErrorCode: String, Codable {
     case failed
 }
 
+/// What a Cursor window binding saw when it failed. Bounded and title-free: it
+/// separates an unread title (Accessibility error) from a readable different title.
+public struct NativeHelperCursorWindowEvidence: Encodable, Equatable {
+    public enum Stage: String, Encodable {
+        case initialBinding = "initial_binding"
+        case revalidation
+    }
+
+    public struct Window: Encodable, Equatable {
+        /// AXError raw value when the title read failed; absent when it was read.
+        public let titleError: Int?
+        public let titleLength: Int
+        public let hasWorkspaceName: Bool
+        public let titleMatches: Bool
+
+        public init(titleError: Int?, titleLength: Int, hasWorkspaceName: Bool, titleMatches: Bool) {
+            self.titleError = titleError
+            self.titleLength = min(max(titleLength, 0), 4_096)
+            self.hasWorkspaceName = hasWorkspaceName
+            self.titleMatches = titleMatches
+        }
+    }
+
+    public let verificationStage: Stage
+    public let windowReads: Int
+    public let waitedMs: Int
+    public let slowestReadMs: Int
+    /// AXError raw value when the window list itself could not be read.
+    public let windowListError: Int?
+    /// The last observation, at most 32 windows.
+    public let windows: [Window]
+
+    public init(verificationStage: Stage, windowReads: Int, waitedMs: Int, slowestReadMs: Int,
+                windowListError: Int?, windows: [Window]) {
+        self.verificationStage = verificationStage
+        self.windowReads = min(max(windowReads, 0), 10_000)
+        self.waitedMs = min(max(waitedMs, 0), 60_000)
+        self.slowestReadMs = min(max(slowestReadMs, 0), 60_000)
+        self.windowListError = windowListError
+        self.windows = Array(windows.prefix(32))
+    }
+}
+
+/// What the last Cursor tab click attempt saw before it refused or posted the
+/// click. Bounded and title-free: AX roles, AXError values, geometry and timing.
+public struct NativeHelperCursorTabHitEvidence: Encodable, Equatable {
+    /// The check that ended the attempt, or `clickPosted` when the click was sent.
+    public enum Step: String, Encodable {
+        case tabNotCurrent = "tab_not_current"
+        case frameUnreadable = "frame_unreadable"
+        case frameTooSmall = "frame_too_small"
+        case hitMissed = "hit_missed"
+        case revealFailed = "reveal_failed"
+        case windowNotFocused = "window_not_focused"
+        case focusRejected = "focus_rejected"
+        case keyboardFocusUnconfirmed = "keyboard_focus_unconfirmed"
+        case keyEventUnavailable = "key_event_unavailable"
+        case clickPosted = "click_posted"
+    }
+
+    public enum HitOwner: String, Encodable {
+        case cursor
+        case agentVisor = "agent_visor"
+        case otherApp = "other_app"
+        case none
+    }
+
+    public struct Hit: Encodable, Equatable {
+        /// AXError raw value when the hit test failed; absent when it answered.
+        public let error: Int?
+        public let owner: HitOwner
+        /// Only for another app, so a covering window can be named.
+        public let ownerBundleId: String?
+        public let role: String?
+        /// The role where the walk to the tab stopped, and how many parents it read.
+        public let stoppedRole: String?
+        public let depth: Int
+        public let durationMs: Int
+
+        public init(error: Int?, owner: HitOwner, ownerBundleId: String?, role: String?,
+                    stoppedRole: String?, depth: Int, durationMs: Int) {
+            self.error = error
+            self.owner = owner
+            self.ownerBundleId = owner == .otherApp ? ownerBundleId.flatMap(Self.bundleId) : nil
+            self.role = role.flatMap(Self.role)
+            self.stoppedRole = stoppedRole.flatMap(Self.role)
+            self.depth = min(max(depth, 0), 16)
+            self.durationMs = min(max(durationMs, 0), 60_000)
+        }
+
+        private static func role(_ value: String) -> String? {
+            value.range(of: "^AX[A-Za-z]{0,60}$", options: .regularExpression) == nil ? "other" : value
+        }
+
+        private static func bundleId(_ value: String) -> String? {
+            value.range(of: "^[A-Za-z0-9.-]{1,128}$", options: .regularExpression) == nil ? nil : value
+        }
+    }
+
+    public struct Frame: Encodable, Equatable {
+        public let x: Int
+        public let y: Int
+        public let width: Int
+        public let height: Int
+
+        public init(_ rect: CGRect) {
+            func bounded(_ value: CGFloat) -> Int {
+                value.isFinite ? Int(min(max(value, -100_000), 100_000).rounded()) : 0
+            }
+            x = bounded(rect.minX)
+            y = bounded(rect.minY)
+            width = bounded(rect.width)
+            height = bounded(rect.height)
+        }
+    }
+
+    public let step: Step
+    public let tabFrame: Frame?
+    public let hitChecks: Int
+    public let lastHit: Hit?
+    public let slowestHitMs: Int
+    /// AXError raw values for AXScrollToVisible and for setting AXFocused.
+    public let revealError: Int?
+    public let focusError: Int?
+    public let elapsedMs: Int
+
+    public init(step: Step, tabFrame: Frame?, hitChecks: Int, lastHit: Hit?, slowestHitMs: Int,
+                revealError: Int?, focusError: Int?, elapsedMs: Int) {
+        self.step = step
+        self.tabFrame = tabFrame
+        self.hitChecks = min(max(hitChecks, 0), 10_000)
+        self.lastHit = lastHit
+        self.slowestHitMs = min(max(slowestHitMs, 0), 60_000)
+        self.revealError = revealError
+        self.focusError = focusError
+        self.elapsedMs = min(max(elapsedMs, 0), 60_000)
+    }
+}
+
+/// What the Cursor editor tab-strip reads saw when a tab binding failed.
+/// Counts and AXError codes only: no titles, labels or paths.
+public struct NativeHelperCursorTabStripEvidence: Encodable, Equatable {
+    public enum Stage: String, Encodable {
+        case initialBinding = "initial_binding"
+        case revalidation
+        case currentTab = "current_tab"
+        case selection
+    }
+
+    /// One AXTabGroup. Label counts say why it did or did not match the target group.
+    public struct Group: Encodable, Equatable {
+        public let children: Int
+        /// Children that are not AXTabButton tabs.
+        public let nonTabs: Int
+        /// Tabs whose AXDescription was empty or unanswered.
+        public let unlabeled: Int
+        /// Tabs whose label names no editor group.
+        public let withoutGroup: Int
+        /// Tabs whose label names a different editor group.
+        public let otherGroup: Int
+        /// Tabs whose label is the target title.
+        public let titleMatches: Int
+
+        public init(children: Int, nonTabs: Int, unlabeled: Int, withoutGroup: Int, otherGroup: Int, titleMatches: Int) {
+            func bounded(_ value: Int) -> Int { min(max(value, 0), 10_000) }
+            self.children = bounded(children)
+            self.nonTabs = bounded(nonTabs)
+            self.unlabeled = bounded(unlabeled)
+            self.withoutGroup = bounded(withoutGroup)
+            self.otherGroup = bounded(otherGroup)
+            self.titleMatches = bounded(titleMatches)
+        }
+    }
+
+    public struct ReadError: Encodable, Equatable {
+        /// AXError raw value of a read Cursor did not answer.
+        public let code: Int
+        public let count: Int
+
+        public init(code: Int, count: Int) {
+            self.code = code
+            self.count = min(max(count, 0), 100_000)
+        }
+    }
+
+    public let stage: Stage
+    /// Tab-strip reads made during this request.
+    public let reads: Int
+    /// Whether the last read reused the tab groups bound by an earlier read.
+    public let reusedBinding: Bool
+    public let groupCount: Int
+    /// The last read, at most 8 groups.
+    public let groups: [Group]
+    /// AXError codes from the last read, at most 8, most frequent first.
+    public let readErrors: [ReadError]
+    public let elapsedMs: Int
+
+    public init(stage: Stage, reads: Int, reusedBinding: Bool, groupCount: Int, groups: [Group],
+                readErrors: [ReadError], elapsedMs: Int) {
+        self.stage = stage
+        self.reads = min(max(reads, 0), 10_000)
+        self.reusedBinding = reusedBinding
+        self.groupCount = min(max(groupCount, 0), 10_000)
+        self.groups = Array(groups.prefix(8))
+        self.readErrors = Array(readErrors.sorted { $0.count > $1.count || ($0.count == $1.count && $0.code < $1.code) }
+            .prefix(8))
+        self.elapsedMs = min(max(elapsedMs, 0), 60_000)
+    }
+}
+
 public enum NativeHelperResponse {
     case ghosttyTerminalViews(id: String, views: [NativeHelperGhosttyTerminalView])
     case ghosttyResumeDispatched(id: String, dispatch: NativeHelperGhosttyResumeDispatch)
@@ -985,8 +1298,17 @@ public enum NativeHelperResponse {
     case screenTopology(id: String, screens: [NativeHelperScreen])
     case accessibilityStatus(id: String, trusted: Bool)
     case notificationStatus(id: String, status: NativeHelperNotificationPermission)
-    case accepted(id: String)
-    case error(id: String, code: NativeHelperErrorCode, message: String, reason: String? = nil, systemCode: Int? = nil)
+    /// `retriedAfter` names, oldest first, the transient failures that earlier attempts of this request saw.
+    case accepted(id: String, retriedAfter: [String] = [])
+    case error(id: String, code: NativeHelperErrorCode, message: String, reason: String? = nil, systemCode: Int? = nil, windowEvidence: NativeHelperCursorWindowEvidence? = nil, tabHitEvidence: NativeHelperCursorTabHitEvidence? = nil, tabStripEvidence: NativeHelperCursorTabStripEvidence? = nil, retriedAfter: [String] = [])
+
+    /// Reason codes only, bounded, so a retry list can never carry free-form text.
+    static func boundedRetryReasons(_ reasons: [String]) -> [String]? {
+        let bounded = reasons.prefix(4).filter { reason in
+            (1...64).contains(reason.count) && reason.allSatisfy { $0 == "_" || ("a"..."z").contains($0) }
+        }
+        return bounded.isEmpty ? nil : Array(bounded)
+    }
 
     public func encoded() throws -> Data {
         let encoder = JSONEncoder()
@@ -1045,19 +1367,23 @@ public enum NativeHelperResponse {
                 ok: true,
                 result: .notificationStatus(status)
             ))
-        case .accepted(let id):
+        case .accepted(let id, let retriedAfter):
             return try encoder.encode(SuccessEnvelope(
                 version: nativeHelperProtocolVersion,
                 id: id,
                 ok: true,
-                result: .accepted
+                result: .accepted(retriedAfter: Self.boundedRetryReasons(retriedAfter))
             ))
-        case .error(let id, let code, let message, let reason, let systemCode):
+        case .error(let id, let code, let message, let reason, let systemCode, let windowEvidence, let tabHitEvidence,
+                    let tabStripEvidence, let retriedAfter):
             return try encoder.encode(ErrorEnvelope(
                 version: nativeHelperProtocolVersion,
                 id: id,
                 ok: false,
-                error: .init(code: code, message: String(message.prefix(512)), reason: reason, systemCode: systemCode)
+                error: .init(code: code, message: String(message.prefix(512)), reason: reason, systemCode: systemCode,
+                             windowEvidence: windowEvidence, tabHitEvidence: tabHitEvidence,
+                             tabStripEvidence: tabStripEvidence,
+                             retriedAfter: Self.boundedRetryReasons(retriedAfter))
             ))
         }
     }
@@ -1065,7 +1391,6 @@ public enum NativeHelperResponse {
 
 public enum NativeHelperPillActivationIntent: String, Encodable, Equatable {
     case standard
-    case chat
     case dismiss
 }
 
@@ -1182,22 +1507,31 @@ public struct NativeHelperFrameDecoder {
         self.maxPayloadBytes = maxPayloadBytes
     }
 
+    /// Bytes waiting for the rest of their frame.
+    var bufferedByteCount: Int { buffer.count }
+    /// How far into its storage the buffer starts; consumed bytes before it are still resident.
+    var storageOffset: Int { buffer.startIndex }
+
     public mutating func append<D: DataProtocol>(_ bytes: D) throws -> [Data] {
         buffer.append(contentsOf: bytes)
         var payloads: [Data] = []
+        var frameStart = buffer.startIndex
 
-        while buffer.count >= 4 {
-            let size = buffer.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        while buffer.endIndex - frameStart >= 4 {
+            let size = buffer[frameStart..<frameStart + 4].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
             guard size <= maxPayloadBytes else {
-                buffer.removeAll(keepingCapacity: false)
+                buffer = Data()
                 throw NativeHelperWireError.frameTooLarge
             }
-            let frameSize = 4 + Int(size)
-            guard buffer.count >= frameSize else { break }
-            let payloadStart = buffer.index(buffer.startIndex, offsetBy: 4)
-            let payloadEnd = buffer.index(buffer.startIndex, offsetBy: frameSize)
-            payloads.append(Data(buffer[payloadStart..<payloadEnd]))
-            buffer.removeFirst(frameSize)
+            let frameEnd = frameStart + 4 + Int(size)
+            guard buffer.endIndex >= frameEnd else { break }
+            payloads.append(Data(buffer[frameStart + 4..<frameEnd]))
+            frameStart = frameEnd
+        }
+        // Data.removeFirst only re-slices, keeping every consumed byte in the
+        // connection's storage. Copy out the unfinished frame instead.
+        if frameStart != buffer.startIndex {
+            buffer = frameStart == buffer.endIndex ? Data() : Data(buffer[frameStart...])
         }
 
         return payloads
@@ -1254,12 +1588,14 @@ private func hasStrictNestedFields(method: String, object: [String: Any]) -> Boo
             "subtitle", "source", "project", "owner", "inspector", "lifecycleStatus",
             "attentionTier", "inactive",
             "failureAlert", "defaultOverflowEligible", "completionUnseen",
+            "backgroundAgentCount", "mainAgentReady",
         ])
         return (pills + navigatorPills).allSatisfy {
             let keys = Set($0.keys)
             return keys.isSuperset(of: legacyPillKeys)
                 && keys.isSubset(of: detailedPillKeys)
                 && ($0["inspector"].map(hasStrictInspectorFields) ?? true)
+                && ($0["mainAgentReady"].map(isStrictJSONBool) ?? true)
         }
             && usageGlances.allSatisfy(hasStrictUsageFields)
             && (params["pillScreen"].map(hasStrictPillScreenFields) ?? true)
@@ -1293,11 +1629,33 @@ private func hasStrictNestedFields(method: String, object: [String: Any]) -> Boo
         let keys = Set(target.keys)
         return keys == ["pid", "bundleIdentifier"]
             || keys == ["pid", "bundleIdentifier", "windowId"]
+    case "focus_cursor_claude_tab":
+        guard let params = object["params"] as? [String: Any],
+              Set(params.keys) == ["target"],
+              let target = params["target"] as? [String: Any] else { return false }
+        let binding = target["restored"] == nil ? "workerPID" : "restored"
+        let required: Set<String> = [
+            "pid", binding, "processStartToken", "sessionId", "cwd", "workspace", "group", "index", "count", "title",
+        ]
+        let keys = Set(target.keys)
+        if keys == required { return true }
+        guard keys == required.union(["windowFrame"]), let frame = target["windowFrame"] as? [String: Any] else {
+            return false
+        }
+        return Set(frame.keys) == ["x", "y", "width", "height"]
     case "open_codex_thread":
         guard let params = object["params"] as? [String: Any],
               Set(params.keys) == ["target"],
               let target = params["target"] as? [String: Any] else { return false }
         return Set(target.keys) == ["pid", "home", "threadId"]
+    case "focus_antigravity_conversation":
+        guard let params = object["params"] as? [String: Any],
+              Set(params.keys) == ["target"],
+              let target = params["target"] as? [String: Any] else { return false }
+        let keys = Set(target.keys)
+        return keys == ["pid", "bundleIdentifier", "conversationId"]
+            || (keys == ["pid", "bundleIdentifier", "conversationId", "projectName"]
+                && target["projectName"] is String)
     case "open_claude_attach":
         guard let params = object["params"] as? [String: Any],
               Set(params.keys) == ["target"],
@@ -1389,7 +1747,9 @@ private struct WireParameters: Decodable {
     let menuBarIconEnabled: Bool?
     let customHotkeyCombo: String?
     let target: NativeHelperFocusTarget?
+    let cursorClaudeTabTarget: NativeHelperCursorClaudeTabTarget?
     let codexThreadTarget: NativeHelperCodexThreadTarget?
+    let antigravityConversationTarget: NativeHelperAntigravityConversationTarget?
     let claudeAttachTarget: NativeHelperClaudeAttachTarget?
     let ghosttyResumeTarget: NativeHelperGhosttyResumeTarget?
     let processProvenanceTarget: NativeHelperProcessProvenanceTarget?
@@ -1460,8 +1820,14 @@ private struct WireParameters: Decodable {
         menuBarIconEnabled = container.contains(.init("menuBarIconEnabled"))
             ? try container.decode(Bool.self, forKey: .init("menuBarIconEnabled")) : nil
         target = try? container.decodeIfPresent(NativeHelperFocusTarget.self, forKey: .init("target"))
+        cursorClaudeTabTarget = try? container.decodeIfPresent(
+            NativeHelperCursorClaudeTabTarget.self, forKey: .init("target")
+        )
         codexThreadTarget = try? container.decodeIfPresent(
             NativeHelperCodexThreadTarget.self, forKey: .init("target")
+        )
+        antigravityConversationTarget = try? container.decodeIfPresent(
+            NativeHelperAntigravityConversationTarget.self, forKey: .init("target")
         )
         claudeAttachTarget = try? container.decodeIfPresent(
             NativeHelperClaudeAttachTarget.self, forKey: .init("target")
@@ -1579,12 +1945,13 @@ private func hasStrictUsageFields(_ object: [String: Any]) -> Bool {
 private func hasStrictInspectorFields(_ value: Any) -> Bool {
     guard let inspector = value as? [String: Any] else { return false }
     let required: Set<String> = [
-        "status", "runtimeItems", "detailRows", "projectPath", "activityAt",
+        "status", "runtimeItems", "detailRows", "activityAt",
     ]
     let keys = Set(inspector.keys)
-    guard keys.isSuperset(of: required), keys.isSubset(of: required.union(["context"])),
+    guard keys.isSuperset(of: required), keys.isSubset(of: required.union(["projectPath", "context"])),
           let rows = inspector["detailRows"] as? [[String: Any]] else { return false }
     return rows.allSatisfy { Set($0.keys) == ["label", "value"] }
+        && (inspector["projectPath"].map { $0 is String } ?? true)
         && (inspector["context"].map {
             guard let context = $0 as? [String: Any] else { return false }
             return Set(context.keys) == ["usedLabel", "windowLabel", "percentage"]
@@ -1602,6 +1969,11 @@ private extension NativeHelperNotification {
     }
 }
 
+private func isStrictJSONBool(_ value: Any) -> Bool {
+    guard let number = value as? NSNumber else { return false }
+    return CFGetTypeID(number) == CFBooleanGetTypeID()
+}
+
 private extension NativeHelperPill {
     var isValid: Bool {
         !id.isEmpty && id.count <= 128
@@ -1611,6 +1983,8 @@ private extension NativeHelperPill {
             && (project == nil || !(project?.isEmpty ?? true)) && (project?.count ?? 0) <= 256
             && (owner == nil || !(owner?.isEmpty ?? true)) && (owner?.count ?? 0) <= 128
             && (inspector?.isValid ?? true)
+            && (backgroundAgentCount.map { (1...99).contains($0) } ?? true)
+            && (mainAgentReady != true || backgroundAgentCount != nil)
             && !accessibilityLabel.isEmpty && accessibilityLabel.count <= 512
     }
 }
@@ -1625,7 +1999,7 @@ private extension NativeHelperSessionInspector {
                 !$0.label.isEmpty && $0.label.count <= 64
                     && !$0.value.isEmpty && $0.value.count <= 512
             }
-            && !projectPath.isEmpty && projectPath.count <= 4_096
+            && (projectPath.map { !$0.isEmpty && $0.count <= 4_096 } ?? true)
             && activityAt.count <= 64
             && NativeHelperTimestamp.parse(activityAt) != nil
             && (context?.isValid ?? true)
@@ -1685,7 +2059,7 @@ private enum ResultBody: Encodable {
     case screenTopology([NativeHelperScreen])
     case accessibilityStatus(Bool)
     case notificationStatus(NativeHelperNotificationPermission)
-    case accepted
+    case accepted(retriedAfter: [String]?)
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: DynamicKey.self)
@@ -1721,8 +2095,9 @@ private enum ResultBody: Encodable {
         case .notificationStatus(let status):
             try container.encode("notification_status", forKey: .init("type"))
             try container.encode(status, forKey: .init("status"))
-        case .accepted:
+        case .accepted(let retriedAfter):
             try container.encode("accepted", forKey: .init("type"))
+            try container.encodeIfPresent(retriedAfter, forKey: .init("retriedAfter"))
         }
     }
 }
@@ -1733,6 +2108,10 @@ private struct ErrorEnvelope: Encodable {
         let message: String
         let reason: String?
         let systemCode: Int?
+        let windowEvidence: NativeHelperCursorWindowEvidence?
+        let tabHitEvidence: NativeHelperCursorTabHitEvidence?
+        let tabStripEvidence: NativeHelperCursorTabStripEvidence?
+        let retriedAfter: [String]?
     }
 
     let version: Int

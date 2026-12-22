@@ -90,3 +90,31 @@ public enum NativeMenuStatusPresentation {
         }
     }
 }
+
+/// Independent primary and optional satellite dot tones for a session pill.
+/// Shared across the menu bar pill, overflow popover, and hover detail card
+/// without altering lifecycle status or ready-attention eligibility.
+public struct NativeMenuStatusDotPresentation: Equatable, Sendable {
+    public let primaryTone: NativeHelperPillPhase
+    public let satelliteTone: NativeHelperPillPhase?
+
+    public var hasSatelliteDot: Bool { satelliteTone != nil }
+
+    public init(primaryTone: NativeHelperPillPhase, satelliteTone: NativeHelperPillPhase?) {
+        self.primaryTone = primaryTone
+        self.satelliteTone = satelliteTone
+    }
+
+    public static func resolve(for pill: NativeHelperPill) -> Self {
+        let hasRunningSubagents = (pill.backgroundAgentCount ?? 0) > 0
+        let lifecycleTone = NativeMenuStatusPresentation.tone(for: pill)
+        let isWorking = pill.lifecycleStatus == .working
+            || (pill.lifecycleStatus == nil && lifecycleTone == .working)
+        let primaryTone: NativeHelperPillPhase =
+            isWorking && hasRunningSubagents && pill.mainAgentReady == true
+            ? .ready
+            : lifecycleTone
+        let satelliteTone: NativeHelperPillPhase? = hasRunningSubagents ? .working : nil
+        return Self(primaryTone: primaryTone, satelliteTone: satelliteTone)
+    }
+}

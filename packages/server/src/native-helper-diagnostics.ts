@@ -11,7 +11,7 @@ const fields = new Set([
 ]);
 const tags = new Set([
   "event", "activate_pill", "open_sessions", "toggle_sessions", "open_settings",
-  "refresh_usage", "notification_permission", "notification_action", "standard", "chat",
+  "refresh_usage", "notification_permission", "notification_action", "standard",
   "activate", "approve", "deny", "not_determined", "denied", "authorized",
   "accepted", "screen_topology", "accessibility_status", "notification_status",
   "invalid_request", "unsupported", "failed",

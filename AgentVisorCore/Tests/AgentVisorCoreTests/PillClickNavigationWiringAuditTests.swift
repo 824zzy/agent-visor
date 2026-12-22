@@ -19,12 +19,12 @@ final class PillClickNavigationWiringAuditTests: XCTestCase {
             "Pill clicks must go through the tested navigation policy instead of directly focusing the original host."
         )
         XCTAssertTrue(
-            view.contains("SessionOpenRouter.smartOpen(session, modifierIntent: modifierIntent)"),
+            view.contains("SessionOpenRouter.smartOpen(session)"),
             "The pill dispatch must reach the router rather than calling a surface itself."
         )
-        XCTAssertTrue(
-            view.contains("event.modifierFlags.contains(.option) ? .forceAgentVisor : .standard"),
-            "Option-click should remain the low-risk way to open the Agent Visor mirror."
+        XCTAssertFalse(
+            view.contains("modifierFlags.contains(.option)"),
+            "Option-click opens like a normal click; there is no alternate destination."
         )
     }
 
@@ -68,7 +68,7 @@ final class PillClickNavigationWiringAuditTests: XCTestCase {
 
         XCTAssertTrue(appDelegate.contains("openSessionInMainWindow"))
         XCTAssertTrue(controller.contains("showSession(_ sessionId: String)"))
-        XCTAssertTrue(controller.contains("viewModel.selectSession(sessionId)"))
+        XCTAssertTrue(controller.contains("viewModel.revealSession(sessionId)"))
     }
 
     func testPillSettingsDoNotOfferClickRoutingOverrides() throws {

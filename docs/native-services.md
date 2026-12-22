@@ -47,9 +47,9 @@ Launch-at-login changes use Electron’s packaged application API. Development b
 
 ## Agent connections
 
-Settings reports Claude Code, Auggie, Codex, Cursor, and Pi connections.
+Settings reports Claude Code, Auggie, Codex, Cursor, Pi, and Antigravity connections.
 
-Claude Code, Auggie, and Codex use explicit Connect and Disconnect actions. The daemon changes only Agent Visor hook entries and preserves other JSON settings.
+Claude Code, Auggie, Codex, and Antigravity use explicit Connect and Disconnect actions. The daemon changes only Agent Visor hook entries and preserves other JSON settings.
 
 Pi installs its bundled extension automatically when Pi is detected. Identical refreshes do not rewrite the extension.
 
@@ -59,7 +59,7 @@ The daemon detects standard application, Homebrew, local-bin, and nvm installati
 
 Agent configuration and integration files use temporary files and atomic renames. Malformed configuration stops the requested change without replacing user data.
 
-The release package stores the four integration files under `Contents/Resources/AgentIntegrations`. Provider code remains outside the Swift helper.
+The release package stores the five integration files under `Contents/Resources/AgentIntegrations`. Provider code remains outside the Swift helper.
 
 ## Permissions
 
@@ -146,7 +146,7 @@ The daemon opens the Pi hook socket before starting the helper. Native session r
 
 Electron owns only the daemon it starts. The daemon owns only its helper, hook socket, timers, and temporary Codex usage process.
 
-Shutdown does not scan for or terminate provider processes. Independently started Pi, Claude Code, Codex, Cursor, Ghostty, Zed, and Auggie processes remain running.
+Shutdown does not scan for or terminate provider processes. Independently started Pi, Claude Code, Codex, Cursor, Ghostty, Zed, Auggie, and Antigravity processes remain running.
 
 ## Checks
 

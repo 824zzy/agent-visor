@@ -62,7 +62,6 @@ describe("Codex CLI closed-terminal resume", () => {
       section: "ready",
       updatedAt: now,
       canOpenOwner: true,
-      canEnterChat: true,
       conversationState: "open",
       controlTarget: {
         kind: "terminal",
@@ -74,7 +73,7 @@ describe("Codex CLI closed-terminal resume", () => {
           cwd: canonicalCwd,
         },
       },
-      chatPath: realpathSync(transcriptPath),
+      transcriptPath: realpathSync(transcriptPath),
       historyIdentity: {
         verified: true,
         current: true,
@@ -423,7 +422,6 @@ describe("Codex CLI closed-terminal resume", () => {
       section: "ready",
       updatedAt: observedAt,
       canOpenOwner: true,
-      canEnterChat: false,
       conversationState: "open",
       controlTarget: {
         kind: "terminal",

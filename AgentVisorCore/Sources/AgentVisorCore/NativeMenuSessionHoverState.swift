@@ -5,6 +5,7 @@ public struct NativeMenuSessionDetailPresentation: Equatable {
     public let title: String
     public let status: String
     public let phase: NativeHelperPillPhase
+    public let dotPresentation: NativeMenuStatusDotPresentation
     public let rows: [SessionHoverDetailRow]
     public let context: SessionHoverContextPresentation?
     public let shortcutLabel: String?
@@ -14,6 +15,7 @@ public struct NativeMenuSessionDetailPresentation: Equatable {
         title: String,
         status: String,
         phase: NativeHelperPillPhase,
+        dotPresentation: NativeMenuStatusDotPresentation? = nil,
         rows: [SessionHoverDetailRow],
         context: SessionHoverContextPresentation? = nil,
         shortcutLabel: String? = nil
@@ -22,6 +24,8 @@ public struct NativeMenuSessionDetailPresentation: Equatable {
         self.title = title
         self.status = status
         self.phase = phase
+        self.dotPresentation = dotPresentation
+            ?? NativeMenuStatusDotPresentation(primaryTone: phase, satelliteTone: nil)
         self.rows = rows
         self.context = context
         self.shortcutLabel = shortcutLabel
@@ -73,8 +77,9 @@ public struct NativeMenuSessionHoverState: Sendable {
                 ),
             ] + inspector.detailRows.map {
                 SessionHoverDetailRow(label: $0.label, value: $0.value)
-            } + [
-                SessionHoverDetailRow(label: "Project", value: inspector.projectPath),
+            } + (inspector.projectPath.map {
+                [SessionHoverDetailRow(label: "Project", value: $0)]
+            } ?? []) + [
                 SessionHoverDetailRow(
                     label: "Activity",
                     value: activityLabel(from: inspector.activityAt, at: date)
@@ -85,6 +90,7 @@ public struct NativeMenuSessionHoverState: Sendable {
                 title: pill.title,
                 status: NativeMenuStatusPresentation.status(for: pill),
                 phase: NativeMenuStatusPresentation.tone(for: pill),
+                dotPresentation: NativeMenuStatusDotPresentation.resolve(for: pill),
                 rows: rows,
                 context: inspector.context.map {
                     SessionHoverContextPresentation(
@@ -101,6 +107,7 @@ public struct NativeMenuSessionHoverState: Sendable {
             title: pill.title,
             status: NativeMenuStatusPresentation.status(for: pill),
             phase: NativeMenuStatusPresentation.tone(for: pill),
+            dotPresentation: NativeMenuStatusDotPresentation.resolve(for: pill),
             rows: [
                 pill.source.map { SessionHoverDetailRow(label: "Source", value: $0) },
                 pill.project.map { SessionHoverDetailRow(label: "Project", value: $0) },

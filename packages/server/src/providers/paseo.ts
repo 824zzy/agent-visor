@@ -121,7 +121,7 @@ export class PaseoProvider implements ProviderAdapter {
           updatedAt: completionAt ?? agent.updatedAt,
           ...(completionAt ? { completionAt } : {}),
           ...(agent.status === "idle" && agent.requiresAttention === false ? { completionAcknowledged: true } : {}),
-          canOpenOwner: !confirmedClosed, canEnterChat: false, sessionClass: "interactive",
+          canOpenOwner: !confirmedClosed, sessionClass: "interactive",
           ...(runtimePresence ? {} : { ambientEligible: false }),
           presence: {
             state: presenceState,

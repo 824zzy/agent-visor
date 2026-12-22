@@ -30,6 +30,10 @@ else
     fi
     SIGNING_IDENTITY="$IDENTITY"
     SIGNING_TIMESTAMP=(--timestamp)
+    # Development builds need a stable identity, not a secure timestamp.
+    if [[ "${AV_NATIVE_HELPER_SIGNING_MODE:-}" == "local-dev" ]]; then
+        SIGNING_TIMESTAMP=(--timestamp=none)
+    fi
 fi
 
 swift build --package-path "$PACKAGE_PATH" -c release --product AgentVisorNativeHelper

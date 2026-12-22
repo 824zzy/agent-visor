@@ -244,6 +244,63 @@ final class NativeMenuOverflowTests: XCTestCase {
         )
     }
 
+    func testFormatsAndSearchesWorkspaceLessAndMultiFolderOverflowRowsCleanly() {
+        let personal = NativeHelperPill(
+            id: "ag-personal",
+            title: "Weekend trip ideas",
+            source: "Antigravity",
+            project: nil,
+            owner: "Antigravity",
+            inspector: NativeHelperSessionInspector(
+                status: "Ready",
+                runtimeItems: ["Antigravity"],
+                detailRows: [],
+                projectPath: nil,
+                activityAt: "2026-08-21T10:00:00.000Z"
+            ),
+            phase: .ready,
+            priority: 0,
+            accessibilityLabel: "Weekend trip ideas, Ready, Antigravity"
+        )
+        let multiFolder = NativeHelperPill(
+            id: "ag-multi",
+            title: "Cross-repo refactor",
+            source: "Antigravity",
+            project: "agent-visor +1",
+            owner: "Antigravity",
+            inspector: NativeHelperSessionInspector(
+                status: "Working",
+                runtimeItems: ["Antigravity"],
+                detailRows: [],
+                projectPath: "~/Codes/agent-visor",
+                activityAt: "2026-08-21T10:05:00.000Z"
+            ),
+            phase: .working,
+            priority: 1,
+            accessibilityLabel: "Cross-repo refactor, Working, Antigravity, agent-visor +1"
+        )
+        let emptyProject = NativeHelperPill(
+            id: "ag-empty-project",
+            title: "Defensive check",
+            source: "Antigravity",
+            project: "",
+            owner: "Antigravity",
+            phase: .ready,
+            priority: 2,
+            accessibilityLabel: "Defensive check, Ready, Antigravity"
+        )
+        let snapshot = NativeMenuOverflowSnapshot(
+            pills: [personal, multiFolder],
+            visibleSessionIDs: []
+        )
+
+        XCTAssertEqual(NativeMenuOverflowSnapshot.metadata(for: personal), "Antigravity")
+        XCTAssertEqual(NativeMenuOverflowSnapshot.metadata(for: multiFolder), "Antigravity · agent-visor +1")
+        XCTAssertEqual(NativeMenuOverflowSnapshot.metadata(for: emptyProject), "Antigravity")
+        XCTAssertEqual(snapshot.selection(query: "antigravity weekend").orderedSessionIDs, ["ag-personal"])
+        XCTAssertEqual(snapshot.selection(query: "agent-visor +1").orderedSessionIDs, ["ag-multi"])
+    }
+
     @MainActor
     func testExposesSearchRowsAndFooterActionsToAccessibility() throws {
         let snapshot = NativeMenuOverflowSnapshot(
@@ -305,6 +362,207 @@ final class NativeMenuOverflowTests: XCTestCase {
         XCTAssertEqual(selectedID, "hidden")
         XCTAssertTrue(openedSessions)
         XCTAssertTrue(openedSettings)
+
+        selectedID = nil
+        openedSessions = false
+        openedSettings = false
+        XCTAssertTrue(hidden.accessibilityPerformPress())
+        XCTAssertTrue(sessions.accessibilityPerformPress())
+        XCTAssertTrue(settings.accessibilityPerformPress())
+        XCTAssertEqual(selectedID, "hidden")
+        XCTAssertTrue(openedSessions)
+        XCTAssertTrue(openedSettings)
+    }
+
+    func testResolvesSharedTwoDotPresentationAndLightDarkPaletteForOverflowRows() {
+        let mainReady = NativeHelperPill(
+            id: "ag-main-ready",
+            title: "Waiting on subagents",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .working,
+            lifecycleStatus: .working,
+            backgroundAgentCount: 2,
+            mainAgentReady: true,
+            priority: 0,
+            accessibilityLabel: "Waiting on subagents, Working, Main ready, 2 agents running, Antigravity"
+        )
+        let mainBusy = NativeHelperPill(
+            id: "ag-main-busy",
+            title: "Both busy",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .working,
+            lifecycleStatus: .working,
+            backgroundAgentCount: 1,
+            mainAgentReady: false,
+            priority: 1,
+            accessibilityLabel: "Both busy, Working, 1 agent running, Antigravity"
+        )
+        let needsYou = NativeHelperPill(
+            id: "ag-needs-you",
+            title: "Answer needed",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .needsYou,
+            lifecycleStatus: .needsYou,
+            backgroundAgentCount: 1,
+            priority: 2,
+            accessibilityLabel: "Answer needed, Needs you, 1 agent running, Antigravity"
+        )
+        let singleReady = NativeHelperPill(
+            id: "ag-ready",
+            title: "Done task",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .ready,
+            lifecycleStatus: .ready,
+            priority: 3,
+            accessibilityLabel: "Done task, Ready, Antigravity"
+        )
+
+        XCTAssertEqual(
+            NativeMenuStatusDotPresentation.resolve(for: mainReady),
+            NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: .working)
+        )
+        XCTAssertEqual(NativeMenuStatusPresentation.status(for: mainReady), "Working")
+
+        XCTAssertEqual(
+            NativeMenuStatusDotPresentation.resolve(for: mainBusy),
+            NativeMenuStatusDotPresentation(primaryTone: .working, satelliteTone: .working)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusDotPresentation.resolve(for: needsYou),
+            NativeMenuStatusDotPresentation(primaryTone: .needsYou, satelliteTone: .working)
+        )
+        XCTAssertEqual(NativeMenuStatusPresentation.status(for: needsYou), "Needs you")
+
+        XCTAssertEqual(
+            NativeMenuStatusDotPresentation.resolve(for: singleReady),
+            NativeMenuStatusDotPresentation(primaryTone: .ready, satelliteTone: nil)
+        )
+        XCTAssertFalse(NativeMenuStatusDotPresentation.resolve(for: singleReady).hasSatelliteDot)
+
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .ready, darkMode: true),
+            SRGBColorComponents(red: 0xA6, green: 0xE3, blue: 0xA1)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .working, darkMode: true),
+            SRGBColorComponents(red: 0xD9, green: 0x78, blue: 0x57)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .needsYou, darkMode: true),
+            SRGBColorComponents(red: 0xF4, green: 0xC1, blue: 0x14)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .ready, darkMode: false),
+            SRGBColorComponents(red: 0x40, green: 0xA0, blue: 0x2B)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .working, darkMode: false),
+            SRGBColorComponents(red: 0xFE, green: 0x64, blue: 0x0B)
+        )
+        XCTAssertEqual(
+            NativeMenuStatusPalette.components(for: .needsYou, darkMode: false),
+            SRGBColorComponents(red: 0xDF, green: 0x8E, blue: 0x1D)
+        )
+        for tone in [NativeHelperPillPhase.needsYou, .ready, .working, .history] {
+            XCTAssertNotEqual(
+                NativeMenuStatusPalette.components(for: tone, darkMode: true),
+                NativeMenuStatusPalette.components(for: tone, darkMode: false)
+            )
+        }
+    }
+
+    @MainActor
+    func testOverflowViewRendersTwoDotRowsWithMainReadyAccessibilityAndSharedIndicatorWiring() throws {
+        let mainReady = NativeHelperPill(
+            id: "ag-main-ready",
+            title: "Waiting on subagents",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .working,
+            lifecycleStatus: .working,
+            backgroundAgentCount: 2,
+            mainAgentReady: true,
+            priority: 0,
+            accessibilityLabel: "Waiting on subagents, Working, Main ready, 2 agents running, Antigravity"
+        )
+        let needsYou = NativeHelperPill(
+            id: "ag-needs-you",
+            title: "Clarify plan",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .needsYou,
+            lifecycleStatus: .needsYou,
+            backgroundAgentCount: 1,
+            priority: 1,
+            accessibilityLabel: "Clarify plan, Needs you, 1 agent running, Antigravity"
+        )
+        let singleReady = NativeHelperPill(
+            id: "ag-ready",
+            title: "Done task",
+            source: "Antigravity",
+            owner: "Antigravity",
+            phase: .ready,
+            lifecycleStatus: .ready,
+            priority: 2,
+            accessibilityLabel: "Done task, Ready, Antigravity"
+        )
+        let snapshot = NativeMenuOverflowSnapshot(
+            pills: [mainReady, needsYou, singleReady],
+            visibleSessionIDs: []
+        )
+        var selectedID: String?
+        let root = NSHostingView(rootView: NativeMenuOverflowView(
+            snapshot: snapshot,
+            onSelect: { selectedID = $0 },
+            onOpenSessions: {},
+            onOpenSettings: {}
+        ))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        root.frame = window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 560, height: 420)
+        window.contentView = root
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        root.layoutSubtreeIfNeeded()
+        let deadline = Date().addingTimeInterval(1)
+        while !allSubviews(of: root).contains(where: {
+            $0.accessibilityLabel() == mainReady.accessibilityLabel
+        }) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            root.layoutSubtreeIfNeeded()
+        }
+        root.layoutSubtreeIfNeeded()
+
+        let buttons = allSubviews(of: root).compactMap { $0 as? NSButton }
+        let mainReadyButton = try XCTUnwrap(buttons.first {
+            $0.accessibilityLabel() == mainReady.accessibilityLabel
+        })
+        XCTAssertTrue(buttons.contains { $0.accessibilityLabel() == needsYou.accessibilityLabel })
+        XCTAssertTrue(buttons.contains { $0.accessibilityLabel() == singleReady.accessibilityLabel })
+        mainReadyButton.performClick(nil)
+        XCTAssertEqual(selectedID, "ag-main-ready")
+
+        let source = try String(contentsOf: repositoryRoot(from: URL(fileURLWithPath: #filePath))
+            .appendingPathComponent("AgentVisorCore/Sources/AgentVisorCore/NativeMenuOverflow.swift"))
+        XCTAssertTrue(source.contains("NativeMenuStatusDotIndicator("))
+        XCTAssertTrue(source.contains("NativeMenuStatusDotPresentation.resolve(for: pill)"))
+        XCTAssertFalse(source.contains("private func color(for phase: NativeHelperPillPhase)"))
+    }
+
+    private func repositoryRoot(from testFile: URL) -> URL {
+        testFile
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
     }
 
     private func allSubviews(of view: NSView) -> [NSView] {

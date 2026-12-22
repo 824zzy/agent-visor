@@ -18,12 +18,20 @@ async function fixture() {
   await mkdir(path.join(home, ".augment"), { recursive: true });
   await mkdir(path.join(home, ".pi/agent"), { recursive: true });
   await mkdir(path.join(home, ".cursor"), { recursive: true });
+  await mkdir(path.join(home, ".gemini/antigravity"), { recursive: true });
   await mkdir(resources, { recursive: true });
   await writeFile(path.join(resources, "agent-visor-state.py"), "# claude hook\n");
   await writeFile(path.join(resources, "agent-visor-codex-state.py"), "# codex hook\n");
   await writeFile(path.join(resources, "agent-visor-state-auggie.sh"), "# auggie hook\n");
   await writeFile(path.join(resources, "agent-visor-pi.ts.txt"), "// pi extension\n");
-  return { home, resources, repository: new AgentConnectionsRepository({ home, resources }) };
+  await writeFile(path.join(resources, "agent-visor-antigravity-state.py"), "# antigravity hook\n");
+  const antigravityAppPath = path.join(root, "Applications/Antigravity.app");
+  return {
+    home,
+    resources,
+    antigravityAppPath,
+    repository: new AgentConnectionsRepository({ home, resources, antigravityAppPath }),
+  };
 }
 
 describe("agent connections", () => {
@@ -126,7 +134,9 @@ describe("agent connections", () => {
 
     await repository.refresh();
 
-    expect(repository.current().filter(({ id }) => id !== "claude").every(({ available }) => available))
+    expect(repository.current()
+      .filter(({ id }) => id !== "claude" && id !== "antigravity")
+      .every(({ available }) => available))
       .toBe(true);
     expect(await readFile(path.join(home, ".pi/agent/extensions/agent-visor.ts"), "utf8"))
       .toBe("// pi extension\n");
@@ -179,5 +189,110 @@ describe("agent connections", () => {
     expect(JSON.parse(await readFile(settings, "utf8"))).toEqual({ hooks: {
       Stop: [{ matcher: "keep", hooks: [{ type: "command", command: "existing-hook" }] }],
     } });
+  });
+
+  it("detects Antigravity via its data folder or installed macOS app bundle", async () => {
+    const { home, antigravityAppPath, repository } = await fixture();
+    expect(repository.current().find(({ id }) => id === "antigravity")).toEqual({
+      id: "antigravity", name: "Antigravity", control: "toggle", available: true, installed: false,
+    });
+
+    await rm(path.join(home, ".gemini/antigravity"), { recursive: true, force: true });
+    expect(repository.current().find(({ id }) => id === "antigravity")).toMatchObject({
+      available: false, installed: false,
+    });
+    await expect(repository.setEnabled("antigravity", true)).rejects.toThrow("Antigravity is not available");
+
+    await mkdir(antigravityAppPath, { recursive: true });
+    expect(repository.current().find(({ id }) => id === "antigravity")).toMatchObject({
+      available: true, installed: false,
+    });
+  });
+
+  it("connects and disconnects Antigravity under agent-visor while preserving sibling lcu hooks verbatim", async () => {
+    const { home, repository } = await fixture();
+    const hooksPath = path.join(home, ".gemini/config/hooks.json");
+    const scriptPath = path.join(home, ".gemini/antigravity/hooks/agent-visor-antigravity-state.py");
+    const lcuBlock = {
+      SessionStart: [{ type: "command", command: "/usr/local/bin/lcu start", timeout: 10 }],
+      PreInvocation: [{ type: "command", command: "/usr/local/bin/lcu pre" }],
+      Stop: [{ type: "command", command: "/usr/local/bin/lcu stop" }],
+    };
+    await mkdir(path.dirname(hooksPath), { recursive: true });
+    await writeFile(hooksPath, JSON.stringify({ lcu: lcuBlock }, null, 2));
+
+    await repository.setEnabled("antigravity", true);
+
+    expect(repository.current().find(({ id }) => id === "antigravity")).toEqual({
+      id: "antigravity", name: "Antigravity", control: "toggle", available: true, installed: true,
+    });
+    expect(await readFile(scriptPath, "utf8")).toBe("# antigravity hook\n");
+    expect((await stat(scriptPath)).mode & 0o777).toBe(0o755);
+
+    const written = JSON.parse(await readFile(hooksPath, "utf8"));
+    expect(Object.keys(written)).toEqual(["lcu", "agent-visor"]);
+    expect(written.lcu).toEqual(lcuBlock);
+    const expectedCommand = `python3 '${scriptPath}'`;
+    const expectedHandler = { type: "command", command: expectedCommand, timeout: 5 };
+    expect(written["agent-visor"]).toEqual({
+      SessionStart: [expectedHandler],
+      PreInvocation: [expectedHandler],
+      PreToolUse: [{ matcher: "*", hooks: [expectedHandler] }],
+      PostToolUse: [{ matcher: "*", hooks: [expectedHandler] }],
+      Stop: [expectedHandler],
+    });
+
+    await repository.setEnabled("antigravity", false);
+
+    expect(repository.current().find(({ id }) => id === "antigravity")).toEqual({
+      id: "antigravity", name: "Antigravity", control: "toggle", available: true, installed: false,
+    });
+    expect(JSON.parse(await readFile(hooksPath, "utf8"))).toEqual({ lcu: lcuBlock });
+    await expect(access(scriptPath)).rejects.toThrow();
+  });
+
+  it("refreshes an already-connected Antigravity script without modifying hooks.json or connecting when disabled", async () => {
+    const { home, resources, repository } = await fixture();
+    const hooksPath = path.join(home, ".gemini/config/hooks.json");
+    const scriptPath = path.join(home, ".gemini/antigravity/hooks/agent-visor-antigravity-state.py");
+
+    await repository.refresh();
+    await expect(access(scriptPath)).rejects.toThrow();
+    await expect(access(hooksPath)).rejects.toThrow();
+
+    await repository.setEnabled("antigravity", true);
+    const before = await readFile(hooksPath, "utf8");
+    await writeFile(path.join(resources, "agent-visor-antigravity-state.py"), "# updated antigravity hook\n");
+
+    await repository.refresh();
+
+    expect(await readFile(scriptPath, "utf8")).toBe("# updated antigravity hook\n");
+    expect(await readFile(hooksPath, "utf8")).toBe(before);
+  });
+
+  it("rejects malformed or non-object Antigravity hooks.json without writing the script or creating files on disconnect", async () => {
+    const { home, repository } = await fixture();
+    const hooksPath = path.join(home, ".gemini/config/hooks.json");
+    const scriptPath = path.join(home, ".gemini/antigravity/hooks/agent-visor-antigravity-state.py");
+
+    await repository.setEnabled("antigravity", false);
+    await expect(access(hooksPath)).rejects.toThrow();
+
+    await mkdir(path.dirname(hooksPath), { recursive: true });
+    await writeFile(hooksPath, "{broken");
+    await expect(repository.setEnabled("antigravity", true)).rejects.toThrow("Cannot read agent settings");
+    expect(await readFile(hooksPath, "utf8")).toBe("{broken");
+    await expect(access(scriptPath)).rejects.toThrow();
+
+    await writeFile(hooksPath, "[]");
+    await expect(repository.setEnabled("antigravity", true)).rejects.toThrow("Cannot read agent settings");
+    expect(await readFile(hooksPath, "utf8")).toBe("[]");
+    await expect(access(scriptPath)).rejects.toThrow();
+
+    const badBlock = JSON.stringify({ lcu: {}, "agent-visor": "unexpected" });
+    await writeFile(hooksPath, badBlock);
+    await expect(repository.setEnabled("antigravity", true)).rejects.toThrow("Invalid hooks");
+    expect(await readFile(hooksPath, "utf8")).toBe(badBlock);
+    await expect(access(scriptPath)).rejects.toThrow();
   });
 });
