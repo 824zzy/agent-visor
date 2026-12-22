@@ -67,7 +67,13 @@ Button actions and the Accessibility fallback use the live panel frames. No sepa
 
 The helper measures the application menu on the pill display, system tray, display, and physical notch. It reads the local menu owner's PID from Accessibility hits in the Apple and application menu areas, even when focus is on another display or separate Spaces are disabled. Both hits must identify the same app menu; global focus and window order cannot establish local ownership. The owner is checked again after reading its menu geometry.
 
-A left lane requires a complete, stable menu reading. Failed child reads, mixed-display frames, gaps, or an unresolved owner close that lane; there is no guessed app-menu width. A complete menu measured on another display transfers with 24 points of clearance, while a crowded source reading is rejected. The shared `PillBarPacker` selects the visible priority prefix and overflow.
+A complete, stable menu reading sets the left lane's boundary. A complete menu measured on another display transfers with 24 points of clearance. The helper rejects crowded source readings.
+
+When the focused window is on another display, macOS can leave a dimmed menu on the pill display that Accessibility cannot read. The helper can reuse its last verified boundary for that display and frame while the original app remains alive and visible. It keeps measuring on each refresh. A new measurement takes precedence. Conflicting owners, loss of Accessibility access, display or Space changes, and unreadable menus on the active display invalidate the retained boundary. Without a verified boundary, the left lane closes.
+
+The helper also retains the last status tray boundary on the same display when macOS stops reporting tray windows. While the app menu is retained, new icons can still shrink the available space. A partial tray reading cannot expand it.
+
+The shared `PillBarPacker` selects the visible priority prefix and overflow.
 
 Display and application changes trigger immediate layout. A bounded half-second refresh covers menu-title and system-tray changes without rebuilding visible pills.
 

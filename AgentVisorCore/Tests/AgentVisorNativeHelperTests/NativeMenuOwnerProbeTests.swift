@@ -6,6 +6,46 @@ final class NativeMenuOwnerProbeTests: XCTestCase {
     private let laptop = CGRect(x: 0, y: 0, width: 2_056, height: 1_329)
     private let external = CGRect(x: -880, y: -1_440, width: 3_440, height: 1_440)
 
+    func testFocusMustBeOnAnotherConnectedDisplayBeforeReusingTheMenu() {
+        let builtInWindow = laptop.insetBy(dx: 40, dy: 40)
+        let externalWindow = external.insetBy(dx: 40, dy: 40)
+        let screens = [external, laptop]
+        XCTAssertTrue(NativeMenuOwnerProbe.focusIsElsewhere(
+            target: external, screens: screens, focusedWindow: builtInWindow
+        ))
+        XCTAssertTrue(NativeMenuOwnerProbe.focusIsElsewhere(
+            target: laptop, screens: screens, focusedWindow: externalWindow
+        ))
+        for window in [externalWindow, .zero, builtInWindow.offsetBy(dx: 4_000, dy: 0),
+                       builtInWindow.offsetBy(dx: 0, dy: -100)] {
+            XCTAssertFalse(NativeMenuOwnerProbe.focusIsElsewhere(
+                target: external, screens: screens, focusedWindow: window
+            ))
+        }
+        XCTAssertFalse(NativeMenuOwnerProbe.focusIsElsewhere(
+            target: external, screens: [external], focusedWindow: builtInWindow
+        ))
+    }
+
+    func testMenuOwnerChangeInvalidatesEvenAnIncompleteMeasurement() {
+        for edge in [CGFloat(440), nil] {
+            var owners: [NativeMenuOwnerProbe.Reading] = [.owner(11), .owner(22)]
+            let reading = NativeMenuOwnerProbe.measure(
+                readOwner: { owners.removeFirst() }, readEdge: { _ in edge }
+            )
+            XCTAssertEqual(reading.owner, .conflict)
+            XCTAssertNil(reading.edge)
+        }
+    }
+
+    func testConflictingMenuHitsAreDistinctFromAnUnreadableInactiveBar() {
+        let conflict = NativeMenuOwnerProbe.read(on: laptop) { point in
+            .init(pid: point.x < 40 ? 11 : 22, role: kAXMenuBarItemRole as String)
+        }
+        XCTAssertEqual(conflict, .conflict)
+        XCTAssertEqual(NativeMenuOwnerProbe.read(on: laptop) { _ in nil }, .unavailable)
+    }
+
     func testRetainedMenuOwnsThePillMonitorAfterFocusMovesToAnotherDisplay() {
         var focusedDisplay = laptop
         let readMenu: (CGPoint) -> NativeMenuOwnerProbe.Hit? = { point in

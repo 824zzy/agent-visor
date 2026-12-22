@@ -421,6 +421,9 @@ final class NativeMenuController: NSObject {
     private var density: PillBarPacker.Density = .standard
     private var readyPulseTimer: Timer?
     private var layoutTimer: Timer?
+    private var retainedMenuEdge = RetainedMenuEdge()
+    private var lastTrayEdge: CGFloat?
+    private var measuredMenuOwner: NSRunningApplication?
     private var layoutTransition = NativeMenuLayoutTransition()
     private var layoutTransitionTimer: Timer?
     private var proposedFrames: [NativeMenuPanelTarget: CGRect] = [:]
@@ -1257,7 +1260,11 @@ final class NativeMenuController: NSObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.layoutPresentation() }
+            Task { @MainActor in
+                self?.resetMenuMeasurement()
+                self?.lastTrayEdge = nil
+                self?.layoutPresentation()
+            }
         })
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         layoutObservers.append(workspaceCenter.addObserver(
@@ -1282,6 +1289,9 @@ final class NativeMenuController: NSObject {
             ) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
+                    if name == NSWorkspace.activeSpaceDidChangeNotification {
+                        self.resetMenuMeasurement()
+                    }
                     self.layoutPresentation()
                     if let screen = self.targetScreen() {
                         self.refreshFullScreenState(on: screen, force: true)
@@ -1725,15 +1735,26 @@ final class NativeMenuController: NSObject {
         let stableTrayEdge = (stableItem?.isVisible == true ? stableItem?.button?.window : nil).flatMap {
             $0.screen == screen ? $0.frame.minX : nil
         }
-        let ownerPID = menuOwnerPID(on: screen)
-        let appMenuEdge = activeApplicationMenuRightEdge(on: screen, ownerPID: ownerPID)
+        let target = cgScreenRect(for: screen)
+        let reading = NativeMenuOwnerProbe.measure(
+            readOwner: { NativeMenuOwnerProbe.read(on: target) },
+            readEdge: { activeApplicationMenuRightEdge(on: screen, ownerPID: $0) }
+        )
+        let appMenuEdge = resolvedMenuEdge(on: screen, reading: reading)
+        let sameDisplay = renderedDisplayID == nativeDisplayID(of: screen) && renderedScreenFrame == screen.frame
+        let trayEdge = Self.resolvedTrayEdge(
+            observed: statusTrayLeftEdge(on: screen), statusItem: stableTrayEdge,
+            previous: sameDisplay ? lastTrayEdge : nil,
+            menuRetained: reading.edge == nil && appMenuEdge != nil
+        )
+        lastTrayEdge = trayEdge
         let bounds = Self.layoutBounds(
             screenFrame: screen.frame,
             visibleFrame: screen.visibleFrame,
             auxiliaryTopLeftArea: screen.auxiliaryTopLeftArea,
             auxiliaryTopRightArea: screen.auxiliaryTopRightArea,
             measuredAppMenuEdge: appMenuEdge,
-            measuredTrayEdge: statusTrayLeftEdge(on: screen) ?? stableTrayEdge,
+            measuredTrayEdge: trayEdge,
             pillHeight: pillHeight,
             edgePadding: edgePadding,
             standardSpacing: standardSpacing
@@ -1741,7 +1762,8 @@ final class NativeMenuController: NSObject {
         if layoutDiagnosticsEnabled {
             let identity = nativeHelperScreen(for: screen)
             let diagnostic = "display=\(identity?.displayId ?? 0) uuid=\(identity?.displayUuid ?? "unknown")"
-                + " owner=\(ownerPID.map(String.init) ?? "unknown")"
+                + " owner=\(reading.owner.pid.map(String.init) ?? "unknown")"
+                + " retained=\(reading.edge == nil && appMenuEdge != nil)"
                 + " menuEdge=\(appMenuEdge.map { String(Double($0)) } ?? "unknown")"
                 + " leftWidth=\(bounds.leftWidth) rightWidth=\(bounds.rightWidth)"
             if diagnostic != lastLayoutDiagnostic {
@@ -1795,7 +1817,7 @@ final class NativeMenuController: NSObject {
             hasNotch = true
         }
         let innerPadding = hasNotch ? edgePadding : standardSpacing / 2
-        // Unknown or stale menu measurements never authorize a left lane.
+        // Without a verified menu boundary, keep the left lane closed.
         let leftWidth = measuredAppMenuEdge.flatMap { edge -> CGFloat? in
             guard edge.isFinite, edge > screenFrame.minX, edge < screenFrame.maxX else { return nil }
             return max(0, leftInnerEdge - innerPadding - edge)
@@ -1816,8 +1838,55 @@ final class NativeMenuController: NSObject {
         )
     }
 
-    private func activeApplicationMenuRightEdge(on screen: NSScreen, ownerPID: pid_t?) -> CGFloat? {
-        guard AXIsProcessTrusted(), let ownerPID else { return nil }
+    private func resetMenuMeasurement() {
+        retainedMenuEdge.reset()
+        measuredMenuOwner = nil
+    }
+
+    private func resolvedMenuEdge(on screen: NSScreen, reading: NativeMenuOwnerProbe.Measurement) -> CGFloat? {
+        guard let displayID = nativeDisplayID(of: screen), reading.owner != .conflict else {
+            resetMenuMeasurement()
+            return nil
+        }
+        if let pid = reading.owner.pid, reading.edge != nil {
+            // Keep the process instance so PID reuse cannot revive an old measurement.
+            measuredMenuOwner = NSRunningApplication(processIdentifier: pid)
+        }
+        let process = measuredMenuOwner
+        let trusted = AXIsProcessTrusted()
+        let inactive = trusted && reading.edge == nil && process != nil && focusIsOffScreen(screen)
+        let edge = retainedMenuEdge.resolve(
+            displayID: displayID, screen: screen.frame,
+            ownerPID: reading.owner.pid, measuredEdge: reading.edge,
+            isInactive: inactive, isTrusted: trusted,
+            ownerAlive: { pid in
+                guard let process, process.processIdentifier == pid else { return false }
+                return !process.isTerminated && !process.isHidden
+            }
+        )
+        if edge == nil { measuredMenuOwner = nil }
+        return edge
+    }
+
+    private func focusIsOffScreen(_ screen: NSScreen) -> Bool {
+        let screens = NSScreen.screens
+        guard screens.count > 1,
+              let active = NSWorkspace.shared.menuBarOwningApplication else { return false }
+        let app = AXUIElementCreateApplication(active.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &window) == .success,
+              let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return false }
+        let focusedWindow = window as! AXUIElement
+        AXUIElementSetMessagingTimeout(focusedWindow, 0.05)
+        guard let frame = axFrame(focusedWindow),
+              NSWorkspace.shared.menuBarOwningApplication == active else { return false }
+        return NativeMenuOwnerProbe.focusIsElsewhere(
+            target: cgScreenRect(for: screen), screens: screens.map(cgScreenRect), focusedWindow: frame
+        )
+    }
+
+    private func activeApplicationMenuRightEdge(on screen: NSScreen, ownerPID: pid_t) -> CGFloat? {
         let app = AXUIElementCreateApplication(ownerPID)
         var menuBarValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(
@@ -1825,7 +1894,7 @@ final class NativeMenuController: NSObject {
             kAXMenuBarAttribute as CFString,
             &menuBarValue
         ) == .success,
-        let menuBarValue else { return nil }
+        let menuBarValue, CFGetTypeID(menuBarValue) == AXUIElementGetTypeID() else { return nil }
         let menuBar = menuBarValue as! AXUIElement
         var childrenValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(
@@ -1844,8 +1913,6 @@ final class NativeMenuController: NSObject {
             },
             readFrame: axFrame
         ) else { return nil }
-        // Application switches during the AX reads invalidate their geometry.
-        guard menuOwnerPID(on: screen) == ownerPID else { return nil }
         return NativeMenuApplicationEdgePolicy.rightEdge(
             targetScreen: cgScreenRect(for: screen),
             screens: NSScreen.screens.map(cgScreenRect),
@@ -1868,9 +1935,14 @@ final class NativeMenuController: NSObject {
         return frames
     }
 
-    private func menuOwnerPID(on screen: NSScreen) -> pid_t? {
-        // Each display can retain a different app menu, including with shared Spaces.
-        NativeMenuOwnerProbe.ownerPID(on: cgScreenRect(for: screen))
+    // macOS can hide some or all status windows from the window list while
+    // dimming a display. That does not free up room for another pill.
+    nonisolated static func resolvedTrayEdge(
+        observed: CGFloat?, statusItem: CGFloat?, previous: CGFloat?, menuRetained: Bool
+    ) -> CGFloat? {
+        guard let current = observed ?? statusItem else { return previous }
+        if menuRetained, let previous { return min(previous, current) }
+        return current
     }
 
     private func statusTrayLeftEdge(on screen: NSScreen) -> CGFloat? {
@@ -1948,6 +2020,7 @@ final class NativeMenuController: NSObject {
     }
 
     private func hidePresentation() {
+        resetMenuMeasurement()
         layoutTransitionTimer?.invalidate()
         layoutTransitionTimer = nil
         layoutTransition = NativeMenuLayoutTransition()
