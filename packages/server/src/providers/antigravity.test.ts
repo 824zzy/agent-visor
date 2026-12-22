@@ -162,7 +162,7 @@ describe("Antigravity Desktop connector", () => {
     const environment = new AntigravityFixtureEnvironment();
     environment.files.set(
       `${home}/.gemini/antigravity/annotations/ag-idle.pbtxt`,
-      `last_user_view_time:{seconds:${Math.floor(Date.parse("2026-12-19T07:55:00.000Z") / 1_000)}}`,
+      `last_user_view_time:{seconds:${Math.floor(Date.parse("2026-12-19T07:20:00.000Z") / 1_000)}}`,
     );
     environment.sqliteRows.set(antigravityDatabase, [
       summaryRow({
@@ -187,7 +187,7 @@ describe("Antigravity Desktop connector", () => {
         conversation_id: "ag-idle",
         title: "Review domain glossary",
         status: "CASCADE_RUN_STATUS_IDLE",
-        last_modified_time: "2026-12-19 07:50:00.000000+00:00",
+        last_modified_time: "2026-12-19 07:15:00.000000+00:00",
       }),
     ]);
 
@@ -262,7 +262,7 @@ describe("Antigravity Desktop connector", () => {
         runtimeItems: ["Antigravity"],
         detailRows: [],
         projectPath: "/Users/me/Code/agent-visor",
-        activityAt: "2026-12-19T07:50:00.000Z",
+        activityAt: "2026-12-19T07:15:00.000Z",
       },
     });
 
@@ -277,7 +277,7 @@ describe("Antigravity Desktop connector", () => {
       statusLabel: "Saved",
       tone: "neutral",
       canOpen: true,
-      meta: "Saved · Antigravity · agent-visor · 10m",
+      meta: "Saved · Antigravity · agent-visor · 45m",
     });
 
     // Clicking a pill routes to conversation-level focus on the running Antigravity GUI process
@@ -380,7 +380,7 @@ describe("Antigravity Desktop connector", () => {
       meta: "Working · Antigravity · 2m",
     });
     expect(switcherRow(multi, now)).toMatchObject({
-      meta: "Saved · Antigravity · agent-visor +2 · 6m",
+      meta: "Ready · Antigravity · agent-visor +2 · 6m",
     });
     expect(switcherResults(snapshot.sessions, "weekend", now).map((s) => s.id)).toEqual(["personal-empty"]);
     expect(switcherResults(snapshot.sessions, "Antigravity", now)).toHaveLength(5);
@@ -985,7 +985,7 @@ describe("Antigravity Desktop connector", () => {
     const environment = new AntigravityFixtureEnvironment();
     environment.files.set(
       `${home}/.gemini/antigravity/annotations/ag-saved.pbtxt`,
-      `last_user_view_time:{seconds:${Math.floor(Date.parse("2026-12-19T07:59:00.000Z") / 1_000)}}`,
+      `last_user_view_time:{seconds:${Math.floor(Date.parse("2026-12-19T07:20:00.000Z") / 1_000)}}`,
     );
     environment.sqliteRows.set(antigravityDatabase, [
       summaryRow({
@@ -997,6 +997,7 @@ describe("Antigravity Desktop connector", () => {
         conversation_id: "ag-saved",
         title: "Saved work",
         status: "CASCADE_RUN_STATUS_IDLE",
+        last_modified_time: "2026-12-19 07:15:00.000000+00:00",
       }),
     ]);
 
@@ -1306,7 +1307,7 @@ describe("Antigravity Desktop connector", () => {
 
     const repository = new SessionRepository([new AntigravityProvider(environment)], { now: () => now });
 
-    // Phase 1: parent with active child is Working; older-view idle chat with not_fully_idle=1 is Ready + Unopened; viewed quoted-trap chat is Saved
+    // Phase 1: parent with active child is Working; older-view idle chat with not_fully_idle=1 is Ready + Unopened; fresh viewed quoted-trap chat is acknowledged Ready (steady green, not pulsing)
     const first = await repository.refresh();
     expect(first.sessions.find((s) => s.id === "unviewed-not-fully-idle")).toMatchObject({
       lifecycleStatus: "working",
@@ -1323,11 +1324,11 @@ describe("Antigravity Desktop connector", () => {
     const viewedTrap = first.sessions.find((s) => s.id === "quoted-read-fields")!;
     expect(viewedTrap).toMatchObject({
       title: 'Inspect "marked_as_unread:true" and last_user_view_time:{seconds:100}',
-      section: "history",
-      lifecycleStatus: "saved",
-      attentionTier: "history",
-      presence: { state: "unknown", evidence: "catalog" },
-      sessionState: { conversation: "unknown", turn: "ready" },
+      section: "ready",
+      lifecycleStatus: "ready",
+      attentionTier: "acknowledged_ready",
+      presence: { state: "open", evidence: "runtime" },
+      sessionState: { conversation: "open", turn: "ready" },
     });
     expect(viewedTrap.completionUnseen).not.toBe(true);
 
@@ -1358,7 +1359,7 @@ describe("Antigravity Desktop connector", () => {
     });
     expect(settledParent.runningAgents).toBeUndefined();
 
-    // Phase 3: user reads both chats directly inside Antigravity -> last_user_view_time >= replyTime clears Unopened completion and transitions to Saved
+    // Phase 3: user reads both chats directly inside Antigravity -> last_user_view_time >= replyTime clears Unopened completion (steady green Ready while < 30m), then grays to Saved past 30m
     environment.files.set(
       `${annotationsDir}/unviewed-not-fully-idle.pbtxt`,
       `last_user_view_time:<seconds:${replySec} nanos:500000000>`,
@@ -1371,22 +1372,35 @@ describe("Antigravity Desktop connector", () => {
     for (const id of ["unviewed-not-fully-idle", "replied-after-view"]) {
       const session = viewed.sessions.find((s) => s.id === id)!;
       expect(session).toMatchObject({
-        section: "history",
-        lifecycleStatus: "saved",
-        attentionTier: "history",
-        presence: { state: "unknown", evidence: "catalog" },
-        sessionState: { conversation: "unknown", turn: "ready" },
+        section: "ready",
+        lifecycleStatus: "ready",
+        attentionTier: "acknowledged_ready",
+        presence: { state: "open", evidence: "runtime" },
+        sessionState: { conversation: "open", turn: "ready" },
       });
       expect(session.completionUnseen).not.toBe(true);
     }
     const viewedMenu = menuPresentation(viewed, [], now.valueOf());
     expect(viewedMenu.pills.find((p) => p.id === "unviewed-not-fully-idle")).toMatchObject({
-      phase: "history",
-      lifecycleStatus: "saved",
-      attentionTier: "history",
-      inspector: { status: "Saved", detailRows: [] },
+      phase: "ready",
+      lifecycleStatus: "ready",
+      attentionTier: "acknowledged_ready",
+      inspector: { status: "Ready", detailRows: [] },
     });
     expect(viewedMenu.pills.find((p) => p.id === "unviewed-not-fully-idle")?.completionUnseen).toBeUndefined();
+
+    // After 30 minutes since reply, viewed chats settle to gray Saved
+    environment.currentNow = new Date("2026-12-19T08:30:00.000Z");
+    const aged = await repository.refresh();
+    for (const id of ["unviewed-not-fully-idle", "replied-after-view"]) {
+      const session = aged.sessions.find((s) => s.id === id)!;
+      expect(session).toMatchObject({
+        section: "history",
+        lifecycleStatus: "saved",
+        attentionTier: "history",
+        presence: { state: "unknown", evidence: "catalog" },
+      });
+    }
   });
 
   it("keeps and re-activates Unopened completion for marked_as_unread chats including old chats and persists local acknowledgment", async () => {
@@ -1433,8 +1447,9 @@ describe("Antigravity Desktop connector", () => {
 
       const initial = await repository.refresh();
       expect(initial.sessions.find((s) => s.id === "toggled-unread")).toMatchObject({
-        lifecycleStatus: "saved",
-        section: "history",
+        lifecycleStatus: "ready",
+        section: "ready",
+        attentionTier: "acknowledged_ready",
       });
       expect(initial.sessions.find((s) => s.id === "toggled-unread")?.completionUnseen).not.toBe(true);
 
@@ -1485,17 +1500,17 @@ describe("Antigravity Desktop connector", () => {
         completionUnseen: true,
       });
 
-      // Clearing marked_as_unread inside Antigravity transitions toggled-unread back to Saved
+      // Clearing marked_as_unread inside Antigravity clears Unopened completion back to steady green Ready while fresh
       environment.files.set(
         `${annotationsDir}/toggled-unread.pbtxt`,
         `last_user_view_time:{seconds:${recentViewSec}} marked_as_unread:false`,
       );
       const cleared = await repository.refresh();
       expect(cleared.sessions.find((s) => s.id === "toggled-unread")).toMatchObject({
-        section: "history",
-        lifecycleStatus: "saved",
-        attentionTier: "history",
-        presence: { state: "unknown", evidence: "catalog" },
+        section: "ready",
+        lifecycleStatus: "ready",
+        attentionTier: "acknowledged_ready",
+        presence: { state: "open", evidence: "runtime" },
       });
       expect(cleared.sessions.find((s) => s.id === "toggled-unread")?.completionUnseen).not.toBe(true);
       await repository.close();
@@ -1743,6 +1758,92 @@ describe("Antigravity Desktop connector", () => {
     });
   });
 
+  it("keeps a clicked finished Antigravity pill steady green after Antigravity updates last_user_view_time, then grays out at 30 minutes", async () => {
+    let currentTime = new Date("2026-12-19T08:00:00.000Z");
+    const environment = new AntigravityFixtureEnvironment();
+    environment.currentNow = currentTime;
+    const replyIso = "2026-12-19 07:58:00.000000+00:00"; // 2m before currentTime
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "ag-clicked-ready",
+        title: "Finished Antigravity turn",
+        status: "CASCADE_RUN_STATUS_IDLE",
+        last_modified_time: replyIso,
+      }),
+    ]);
+
+    const helper = new FakeNativeHelper();
+    const originalFocusConversation = helper.focusAntigravityConversation.bind(helper);
+    helper.focusAntigravityConversation = async (target) => {
+      await originalFocusConversation(target);
+      // Real UUID-verified switching opens the chat inside Antigravity, which writes last_user_view_time.
+      const viewSec = Math.floor(currentTime.valueOf() / 1_000);
+      environment.files.set(
+        `${home}/.gemini/antigravity/annotations/${target.conversationId}.pbtxt`,
+        `title:"Finished Antigravity turn" last_user_view_time:{seconds:${viewSec} nanos:0}`,
+      );
+    };
+
+    const repository = new SessionRepository([new AntigravityProvider(environment)], {
+      now: () => currentTime,
+    });
+    repository.setControls(new NativeSessionControls(helper));
+
+    // 1. Before click: unviewed finished turn is Ready + pulsing Unopened completion
+    await repository.refresh();
+    expect(menuPresentation(repository.current(), [], currentTime.valueOf()).pills[0]).toMatchObject({
+      id: "ag-clicked-ready",
+      lifecycleStatus: "ready",
+      attentionTier: "ready",
+      completionUnseen: true,
+    });
+
+    // 2. User clicks the pill -> Antigravity focuses the conversation and writes last_user_view_time
+    await activateMenuPill(
+      { version: 1, type: "event", event: "activate_pill", sessionId: "ag-clicked-ready" },
+      repository,
+      () => {},
+    );
+
+    // 3. Next poll 2s later (still 2m after reply, well under the 30m ceiling):
+    // Pulse stops, pill remains Ready + steady green (NOT gray / Saved).
+    currentTime = new Date("2026-12-19T08:00:02.000Z");
+    environment.currentNow = currentTime;
+    const afterViewPoll = await repository.refresh();
+    const pillAfterClick = menuPresentation(afterViewPoll, [], currentTime.valueOf()).pills[0]!;
+    expect(pillAfterClick).toMatchObject({
+      id: "ag-clicked-ready",
+      lifecycleStatus: "ready",
+      attentionTier: "acknowledged_ready",
+    });
+    expect(pillAfterClick.completionUnseen).toBeUndefined();
+    expect(pillAfterClick.inactive).toBeUndefined();
+
+    // 4. At 29m59s after last agent reply (08:27:59Z): still steady green Ready.
+    currentTime = new Date("2026-12-19T08:27:59.000Z");
+    environment.currentNow = currentTime;
+    const before30m = await repository.refresh();
+    const pillBefore30m = menuPresentation(before30m, [], currentTime.valueOf()).pills[0]!;
+    expect(pillBefore30m).toMatchObject({
+      id: "ag-clicked-ready",
+      lifecycleStatus: "ready",
+      attentionTier: "acknowledged_ready",
+    });
+    expect(pillBefore30m.inactive).toBeUndefined();
+
+    // 5. At exactly 30m after last agent reply (08:28:00Z): pill grays out to history tier.
+    currentTime = new Date("2026-12-19T08:28:00.000Z");
+    environment.currentNow = currentTime;
+    const after30m = await repository.refresh();
+    const pillAfter30m = menuPresentation(after30m, [], currentTime.valueOf()).pills[0]!;
+    expect(pillAfter30m).toMatchObject({
+      id: "ag-clicked-ready",
+      lifecycleStatus: "saved",
+      attentionTier: "history",
+    });
+    expect(pillAfter30m.completionUnseen).toBeUndefined();
+  });
+
   it.skipIf(process.platform !== "darwin")("rediscovers real SQLite WAL conversations and annotations cleanly across restarts", async () => {
     const tempHome = mkdtempSync(path.join(tmpdir(), "agent-visor-antigravity-e2e-"));
     try {
@@ -1762,7 +1863,7 @@ describe("Antigravity Desktop connector", () => {
         `INSERT INTO conversation_summaries VALUES ('conv-live', 'SQL title', '', 3, '2026-12-19 07:59:00.000000+00:00', '["file:///Users/me/Code/agent-visor"]', 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', '', 1, 0, '2026-12-19 07:58:00.000000+00:00', 1, '', X'${interactiveBlobHex}', '');`,
         "INSERT INTO conversation_summaries VALUES ('conv-subagent', 'Subagent work', '', 1, '2026-12-19 07:59:10.000000+00:00', '', 'CASCADE_RUN_STATUS_RUNNING', '', '', 'explorer', 'conv-live', 1, '', '', 0, 0, '0001-01-01 00:00:00+00:00', 0, '', NULL, '');",
         `INSERT INTO conversation_summaries VALUES ('conv-unread', 'Fresh answer', '', 2, '2026-12-19 07:58:00.000000+00:00', '', 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', '', 1, 0, '2026-12-19 07:57:00.000000+00:00', 1, '', X'${interactiveBlobHex}', '');`,
-        `INSERT INTO conversation_summaries VALUES ('conv-viewed', 'Already read', '', 2, '2026-12-19 07:57:00.000000+00:00', '', 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', '', 1, 0, '2026-12-19 07:56:00.000000+00:00', 1, '', X'${interactiveBlobHex}', '');`,
+        `INSERT INTO conversation_summaries VALUES ('conv-viewed', 'Already read', '', 2, '2026-12-19 07:15:00.000000+00:00', '', 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', '', 1, 0, '2026-12-19 07:14:00.000000+00:00', 1, '', X'${interactiveBlobHex}', '');`,
         "INSERT INTO conversation_summaries VALUES ('conv-archived', 'Archived via FTS', '', 2, '2026-12-19 07:55:00.000000+00:00', '', 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', '', 0, 0, '0001-01-01 00:00:00+00:00', 0, '', NULL, '');",
         `INSERT INTO conversation_summaries VALUES ('conv-internal', 'Commit helper', '', 1, '2026-12-19 07:56:00.000000+00:00', '', 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', '', 0, 0, '0001-01-01 00:00:00+00:00', 0, '', X'${internalBlobHex}', '');`,
         "INSERT INTO conversations_fts VALUES ('conv-live', -1, 0);",
@@ -1965,9 +2066,10 @@ describe("Antigravity Desktop connector", () => {
     });
     expect(resolvedByID.get("ag-question")?.attention).toBeUndefined();
     expect(resolvedByID.get("ag-approval")).toMatchObject({
-      section: "history",
-      lifecycleStatus: "saved",
-      sessionState: { conversation: "unknown", turn: "ready" },
+      section: "ready",
+      lifecycleStatus: "ready",
+      attentionTier: "acknowledged_ready",
+      sessionState: { conversation: "open", turn: "ready" },
     });
     expect(resolvedByID.get("ag-approval")?.attention).toBeUndefined();
     expect(transcriptReads).not.toHaveBeenCalled();
@@ -2152,8 +2254,8 @@ describe("Antigravity Desktop connector", () => {
     expect(byID.get("ag-truncated-waiting-step")?.attention).toBeUndefined();
 
     expect(byID.get("ag-shifted-waiting-wrapper")).toMatchObject({
-      section: "history",
-      lifecycleStatus: "saved",
+      section: "ready",
+      lifecycleStatus: "ready",
     });
     expect(byID.get("ag-shifted-waiting-wrapper")?.attention).toBeUndefined();
 
@@ -2351,8 +2453,8 @@ describe("Antigravity Desktop connector", () => {
       "ag-missing-canceled",
     ]) {
       expect(byID.get(id)).toMatchObject({
-        section: "history",
-        lifecycleStatus: "saved",
+        section: "ready",
+        lifecycleStatus: "ready",
       });
       expect(byID.get(id)?.attention).toBeUndefined();
     }
@@ -2366,8 +2468,8 @@ describe("Antigravity Desktop connector", () => {
     const cleared = await repository.refresh();
     const clearedRow = cleared.sessions.find((session) => session.id === "ag-shifted-wire")!;
     expect(clearedRow).toMatchObject({
-      section: "history",
-      lifecycleStatus: "saved",
+      section: "ready",
+      lifecycleStatus: "ready",
     });
     expect(clearedRow.attention).toBeUndefined();
   });
@@ -2502,10 +2604,11 @@ describe("Antigravity Desktop connector", () => {
     expect(snapshot.sessions).toHaveLength(2);
     for (const session of snapshot.sessions) {
       expect(session).toMatchObject({
-        section: "history",
-        lifecycleStatus: "saved",
-        presence: { state: "unknown", evidence: "catalog" },
-        sessionState: { conversation: "unknown", turn: "ready" },
+        section: "ready",
+        lifecycleStatus: "ready",
+        attentionTier: "acknowledged_ready",
+        presence: { state: "open", evidence: "runtime" },
+        sessionState: { conversation: "open", turn: "ready" },
       });
       expect(session.attention).toBeUndefined();
     }
@@ -2568,8 +2671,8 @@ describe("Antigravity Desktop connector", () => {
     expect(idleSnapshot.sessions).toHaveLength(2);
     for (const session of idleSnapshot.sessions) {
       expect(session).toMatchObject({
-        section: "history",
-        lifecycleStatus: "saved",
+        section: "ready",
+        lifecycleStatus: "ready",
       });
       expect(session.attention).toBeUndefined();
     }
@@ -2672,14 +2775,14 @@ describe("Antigravity Desktop connector", () => {
     const environment = new AntigravityFixtureEnvironment();
     environment.files.set(
       `${home}/.gemini/antigravity/annotations/ag-hook-1.pbtxt`,
-      `last_user_view_time:{seconds:${Math.floor(Date.parse("2026-12-19T07:55:00.000Z") / 1_000)}}`,
+      `last_user_view_time:{seconds:${Math.floor(Date.parse("2026-12-19T07:20:00.000Z") / 1_000)}}`,
     );
     environment.sqliteRows.set(antigravityDatabase, [
       summaryRow({
         conversation_id: "ag-hook-1",
         title: "Hook lifecycle chat",
         status: "CASCADE_RUN_STATUS_IDLE",
-        last_modified_time: "2026-12-19 07:50:00.000000+00:00",
+        last_modified_time: "2026-12-19 07:15:00.000000+00:00",
         raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 4 }),
       }),
     ]);
@@ -2801,7 +2904,7 @@ describe("Antigravity Desktop connector", () => {
       expect(repository.current().sessions[0]?.failureAlert).toBeUndefined();
       expect(repository.current().sessions[0]?.attention).toBeUndefined();
 
-      // 5. DB settles to IDLE and user views chat -> cleanly returns to Saved (old Stop hook must not keep it Ready)
+      // 5. DB settles to IDLE and user views chat -> clears Unopened completion and stays steady green Ready while < 30m, then grays to Saved past 30m
       environment.sqliteRows.set(antigravityDatabase, [
         summaryRow({
           conversation_id: "ag-hook-1",
@@ -2818,12 +2921,22 @@ describe("Antigravity Desktop connector", () => {
       const settled = await repository.refresh();
       expect(settled.sessions[0]).toMatchObject({
         id: "ag-hook-1",
+        section: "ready",
+        lifecycleStatus: "ready",
+        attentionTier: "acknowledged_ready",
+        presence: { state: "open", evidence: "runtime" },
+      });
+      expect(settled.sessions[0]?.completionUnseen).toBeUndefined();
+      expect(settled.sessions[0]?.failureAlert).toBeUndefined();
+
+      environment.currentNow = new Date("2026-12-19T08:30:00.000Z");
+      const agedSettled = await repository.refresh();
+      expect(agedSettled.sessions[0]).toMatchObject({
+        id: "ag-hook-1",
         section: "history",
         lifecycleStatus: "saved",
         presence: { state: "unknown", evidence: "catalog" },
       });
-      expect(settled.sessions[0]?.completionUnseen).toBeUndefined();
-      expect(settled.sessions[0]?.failureAlert).toBeUndefined();
     } finally {
       await hookSocket.close();
       rmSync(tempDir, { recursive: true, force: true });
@@ -3479,8 +3592,8 @@ describe("Antigravity Desktop connector", () => {
     const connectedPoll1 = await repository.refresh();
     const byID1 = new Map(connectedPoll1.sessions.map((session) => [session.id, session]));
     expect(byID1.get("ag-missing-blob-idle")).toMatchObject({
-      section: "history",
-      lifecycleStatus: "saved",
+      section: "ready",
+      lifecycleStatus: "ready",
     });
     expect(byID1.get("ag-missing-blob-idle")?.attention).toBeUndefined();
     expect(byID1.get("ag-opaque-waiting-connected")).toMatchObject({

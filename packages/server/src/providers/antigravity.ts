@@ -511,10 +511,12 @@ export class AntigravityProvider implements ProviderAdapter {
       const ageMs = nowMs - replyMs;
       const isFreshUnviewed = !markedAsUnread && !isViewed
         && ageMs >= 0 && ageMs <= TRANSCRIPT_STALE_CEILING_MS;
+      const isFreshViewed = isViewed
+        && ageMs >= 0 && ageMs < TRANSCRIPT_STALE_CEILING_MS;
       const trackCompletion = !automation && failure === undefined
         && waitingAttention === undefined && !isActive && isTurnFinished;
       const isUnopenedCompletion = trackCompletion && (hookReadyOverride || markedAsUnread || isFreshUnviewed);
-      const isReady = runtime.running && isUnopenedCompletion;
+      const isReady = runtime.running && (isUnopenedCompletion || (trackCompletion && isFreshViewed));
       const turnId = trackCompletion && markedAsUnread
         ? `antigravity:${replyIso}:unread`
         : undefined;
