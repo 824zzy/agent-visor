@@ -47,6 +47,8 @@ export type AntigravityRuntimeState = {
   readonly launchApplication?: "Antigravity";
 };
 
+// Desktop 2.43 also indexes CLI jobs. Exclude them before loading large
+// summaries or counting their workers on the desktop.
 const ANTIGRAVITY_SUMMARY_SQL = `
 select c.conversation_id,
        substr(coalesce(c.title, ''), 1, 500) as title,
@@ -69,6 +71,7 @@ select c.conversation_id,
         from conversations_fts f
         where f.conversation_id = c.conversation_id and f.chunk_index = -1) as fts_archived
 from conversation_summaries c
+where coalesce(c.source, '') <> 'CORTEX_TRAJECTORY_SOURCE_CLI'
 order by c.last_modified_time desc`;
 
 const ACTIVE_RUN_STATUSES = new Set([
@@ -99,6 +102,7 @@ const INTERNAL_TRAJECTORY_TYPES = new Set([
 
 // exa.cortex_pb.CortexTrajectorySource (CascadeTrajectorySummary field #20).
 const SUBAGENT_TRAJECTORY_SOURCE = 16; // CORTEX_TRAJECTORY_SOURCE_SUBAGENT
+const CLI_TRAJECTORY_SOURCE = 17; // CORTEX_TRAJECTORY_SOURCE_CLI
 const ASYNC_AUTOMATION_TRAJECTORY_SOURCES = new Set([
   6,  // CORTEX_TRAJECTORY_SOURCE_ASYNC_PRR
   7,  // CORTEX_TRAJECTORY_SOURCE_ASYNC_CF
@@ -371,6 +375,8 @@ export class AntigravityProvider implements ProviderAdapter {
       if (isSubagentRow(row)) continue;
 
       const rawSummary = decodeRawSummary(text(row.raw_summary_hex));
+      // Some records provide a source only in the summary, independently of type #22.
+      if (rawSummary.trajectorySource === CLI_TRAJECTORY_SOURCE) continue;
       const sourceText = text(row.source);
       if (rawSummary.trajectorySource === SUBAGENT_TRAJECTORY_SOURCE
         || sourceText.toUpperCase().includes("SUBAGENT")) {
