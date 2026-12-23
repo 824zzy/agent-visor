@@ -489,6 +489,25 @@ describe("Antigravity Desktop connector", () => {
     expect(byID.get("nested-and-comment")!.title).toBe("Visible despite nested field");
   });
 
+  it("distinguishes CLI source 17 from trajectory type 17 and keeps untitled desktop chats", async () => {
+    const environment = new AntigravityFixtureEnvironment();
+    environment.sqliteRows.set(antigravityDatabase, [
+      summaryRow({
+        conversation_id: "cli-proto",
+        title: "Background job",
+        raw_summary_hex: encodeRawSummaryHex({ source: 17, trajectoryType: 4 }),
+      }),
+      summaryRow({
+        conversation_id: "desktop",
+        title: "",
+        raw_summary_hex: encodeRawSummaryHex({ trajectoryType: 17 }),
+      }),
+    ]);
+    const sessions = await new AntigravityProvider(environment).discover();
+    expect(sessions.map((row) => row.id)).toEqual(["desktop"]);
+    expect(sessions[0]?.completionUnseen).toBe(true);
+  });
+
   it("excludes subagents and internal utility trajectories while keeping interactive chats and surviving malformed raw_summary", async () => {
     const environment = new AntigravityFixtureEnvironment();
     const internalTypes = [1, 2, 3, 6, 11, 12, 13, 14, 16, 20, 21, 22, 23];
@@ -1844,7 +1863,7 @@ describe("Antigravity Desktop connector", () => {
     expect(pillAfter30m.completionUnseen).toBeUndefined();
   });
 
-  it.skipIf(process.platform !== "darwin")("rediscovers real SQLite WAL conversations and annotations cleanly across restarts", async () => {
+  it.skipIf(process.platform !== "darwin")("rediscovers desktop chats without importing CLI rows from the shared SQLite catalog across restarts", async () => {
     const tempHome = mkdtempSync(path.join(tmpdir(), "agent-visor-antigravity-e2e-"));
     try {
       const antigravityDir = path.join(tempHome, ".gemini", "antigravity");
@@ -1866,6 +1885,13 @@ describe("Antigravity Desktop connector", () => {
         `INSERT INTO conversation_summaries VALUES ('conv-viewed', 'Already read', '', 2, '2026-12-19 07:15:00.000000+00:00', '', 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', '', 1, 0, '2026-12-19 07:14:00.000000+00:00', 1, '', X'${interactiveBlobHex}', '');`,
         "INSERT INTO conversation_summaries VALUES ('conv-archived', 'Archived via FTS', '', 2, '2026-12-19 07:55:00.000000+00:00', '', 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', '', 0, 0, '0001-01-01 00:00:00+00:00', 0, '', NULL, '');",
         `INSERT INTO conversation_summaries VALUES ('conv-internal', 'Commit helper', '', 1, '2026-12-19 07:56:00.000000+00:00', '', 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', '', 0, 0, '0001-01-01 00:00:00+00:00', 0, '', X'${internalBlobHex}', '');`,
+        // Desktop 2.43 also indexes CLI jobs. Neither a fresh untitled job nor
+        // a CLI worker should generate a desktop completion or change its parent.
+        `INSERT INTO conversation_summaries
+          (conversation_id, title, status, source, app_data_dir, last_modified_time, nesting_depth, parent_conversation_id)
+          VALUES
+          ('cli-job', '', 'CASCADE_RUN_STATUS_IDLE', 'CORTEX_TRAJECTORY_SOURCE_CLI', 'antigravity-cli', '2026-12-19 07:59:30+00:00', 0, ''),
+          ('cli-worker', 'Worker', 'CASCADE_RUN_STATUS_RUNNING', 'CORTEX_TRAJECTORY_SOURCE_CLI', 'antigravity-cli', '2026-12-19 07:59:31+00:00', 1, 'conv-unread');`,
         "INSERT INTO conversations_fts VALUES ('conv-live', -1, 0);",
         "INSERT INTO conversations_fts VALUES ('conv-unread', -1, 0);",
         "INSERT INTO conversations_fts VALUES ('conv-viewed', -1, 0);",
