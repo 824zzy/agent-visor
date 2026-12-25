@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { machineWork, runProcess } from "../machine.js";
+import { codexBundleExecutables } from "./codex-executables.js";
 import { isCodexDesktop } from "./codex-instances.js";
 import { processInstanceToken } from "./shared.js";
 import type { ProcessRecord } from "./environment.js";
@@ -20,8 +21,7 @@ export async function readCodexDesktopRollouts(
   const desktop = processes.find(value => value.pid === pid && isCodexDesktop(value));
   if (!desktop?.processStartToken || io.uid < 0) return [];
   const bundle = path.dirname(path.dirname(desktop.command));
-  const executables = [path.join(bundle, "Resources/codex"),
-    path.join(bundle, "Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")];
+  const executables = codexBundleExecutables(bundle);
   // Only a packaged backend owned by the bound GUI can grant Desktop presence:
   // either its direct child, or the child of a helper app shipped inside the
   // same bundle's Codex framework (ChatGPT runs the app-server there). Shells,

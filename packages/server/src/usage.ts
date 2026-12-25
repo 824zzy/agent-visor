@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import os from "node:os";
 import type { NativeHelperUsageGlance } from "@agent-visor/protocol";
+import { installedCodexBundleExecutables } from "./providers/codex-executables.js";
 import { agentVisorVersion } from "./runtime-version.js";
 
 export function codexUsageGlance(
@@ -155,11 +156,12 @@ async function codexExecutable(): Promise<string | undefined> {
     "/opt/homebrew/bin/codex",
     "/usr/local/bin/codex",
     `${home}/.local/bin/codex`,
+    ...installedCodexBundleExecutables,
   ]) {
     if (!candidate) continue;
     try {
       await access(candidate, constants.X_OK);
-      return candidate;
+      if ((await stat(candidate)).isFile()) return candidate;
     } catch { /* try the next known path */ }
   }
   return undefined;
