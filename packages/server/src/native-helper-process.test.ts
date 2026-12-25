@@ -189,6 +189,23 @@ describe("native helper framed connection", () => {
     expect(log).not.toContain("aif-on-call");
   });
 
+  it("allows an Antigravity sidebar scan, delayed retry and verified reply beyond three seconds", async () => {
+    helper = await NativeHelperProcess.start("/fixture/Helper.app/Contents/MacOS/helper", () => {});
+    const received = Promise.withResolvers<Request>();
+    respond = request => received.resolve(request);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pending = helper.focusAntigravityConversation({
+        pid: 7, bundleIdentifier: "com.google.antigravity", conversationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      }).then(() => "verified", error => error.message);
+      const request = await received.promise;
+      await vi.advanceTimersByTimeAsync(3_500);
+      peer.write(frame(accepted(request)));
+      expect(await pending).toBe("verified");
+      expect(requests).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("waits for a Cursor tab focus that needed several attempts", async () => {
     helper = await NativeHelperProcess.start("/fixture/Helper.app/Contents/MacOS/helper", () => {});
     const received = Promise.withResolvers<Request>();

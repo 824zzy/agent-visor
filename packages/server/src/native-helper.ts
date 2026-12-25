@@ -652,7 +652,9 @@ export class NativeHelperProcess implements NativeHelperAdapter {
 
     return new Promise<Extract<NativeHelperResponse, { ok: true }>>((resolve, reject) => {
       // Allow the Cursor helper up to three verified attempts at the tab, then its wait for the message field.
-      const timeoutMs = method === "focus_cursor_claude_tab" ? 12_000 : 3_000;
+      // Antigravity can spend three seconds confirming the URL after scanning the sidebar.
+      const timeoutMs = method === "focus_cursor_claude_tab" ? 12_000
+        : method === "focus_antigravity_conversation" ? 6_000 : 3_000;
       const deadline = setTimeout(() => {
         this.pending.delete(id);
         trace("helper_response", { method, requestId: id, outcome: "timeout" });
