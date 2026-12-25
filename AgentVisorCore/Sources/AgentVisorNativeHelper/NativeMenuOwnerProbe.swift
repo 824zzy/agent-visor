@@ -77,11 +77,19 @@ enum NativeMenuOwnerProbe {
 
     // Focus can establish that the target is inactive. It can never supply
     // a menu width or tell us which app owns the target's retained menu.
-    static func focusIsElsewhere(target: CGRect, screens: [CGRect], focusedWindow: CGRect) -> Bool {
-        guard screens.contains(target), !focusedWindow.isEmpty,
-              !focusedWindow.intersects(target) else { return false }
+    enum Focus: String {
+        case local, elsewhere, unknown
+    }
+
+    static func focus(on target: CGRect, screens: [CGRect], focusedWindow: CGRect?) -> Focus {
+        guard screens.count > 1, screens.contains(target) else { return .local }
+        guard let focusedWindow, !focusedWindow.isEmpty, !focusedWindow.isInfinite,
+              [focusedWindow.minX, focusedWindow.minY, focusedWindow.maxX, focusedWindow.maxY]
+                .allSatisfy(\.isFinite) else { return .unknown }
+        // A spanning window cannot prove that the menu on the target is inactive.
+        if focusedWindow.intersects(target) { return .local }
         let center = CGPoint(x: focusedWindow.midX, y: focusedWindow.midY)
-        return screens.contains { $0 != target && $0.contains(center) }
+        return screens.contains { $0 != target && $0.contains(center) } ? .elsewhere : .unknown
     }
 
     private static func isApplicationMenu(_ hit: Hit) -> Bool {
