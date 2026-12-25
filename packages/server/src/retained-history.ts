@@ -239,6 +239,9 @@ export class RetainedHistoryStore {
       } : {};
       const next: RetainedHistoryRecord = {
         ...(previous ?? {}),
+        // A different Desktop result must not inherit the last turn's review.
+        ...(normalized.desktop && normalized.completionIdentity && normalized.completionIdentity !== previous?.completionIdentity
+          ? { completionUnseen: undefined } : {}),
         ...normalized,
         ...currentResumeUpdate,
         // A verified current observation is the public identity users see.

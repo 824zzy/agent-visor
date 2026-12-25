@@ -1064,7 +1064,16 @@ export class SessionRepository {
     completion: string,
   ): boolean | undefined {
     const record = this.retainedRecordForSession(session);
-    return record?.completionIdentity === completion ? record.completionUnseen : undefined;
+    if (record?.completionIdentity === completion && record.completionUnseen !== undefined) {
+      return record.completionUnseen;
+    }
+    // Older Desktop workers tracked the same transcript timestamp as activity.
+    // Only accept that legacy review for an exact match to this result.
+    if (session.historyIdentity?.desktop && session.completionAt && !session.turnId) {
+      const legacy = this.completionAttention.get(`${session.provider}:${session.id}`, `activity:${session.completionAt}`);
+      if (legacy) return !legacy.seen;
+    }
+    return undefined;
   }
 
   private persistRetainedCompletionState(
@@ -2058,11 +2067,13 @@ export class SessionRepository {
         || source?.claudeLifecycle?.phase === "ready" || source?.completionAt !== undefined
         || previousSections.get(session.id) === "working"
         || this.hookBySession.get(session.id)?.event === "Stop";
-      if ((session.section === "ready" || source?.completionUnseen === true)
+      const unopened = source?.completionUnseen === true
+        || (source?.retainedShortcut === true && durableCompletionUnseen === true);
+      if ((session.section === "ready" || unopened)
         && session.sessionClass !== "automation"
         && completed
         && ((Number.isFinite(age) && age >= 0 && age <= TRANSCRIPT_STALE_CEILING_MS)
-          || source?.completionUnseen === true)) {
+          || unopened)) {
         if (durableCompletionUnseen === false) {
           this.completionAttention.acknowledge(key, completion, session.updatedAt);
         } else {
@@ -2177,9 +2188,11 @@ export class SessionRepository {
 }
 
 /** Prefer provider turn identity; transcript-only providers use activity evidence. */
-function completionIdentity(session: { turnId?: string; updatedAt: string }): string {
-  const retained = (session as { retainedCompletionIdentity?: string }).retainedCompletionIdentity;
-  return retained ?? (session.turnId ? `turn:${session.turnId}` : `activity:${session.updatedAt}`);
+function completionIdentity(session: Pick<DiscoveredProviderSession,
+  "turnId" | "updatedAt" | "retainedCompletionIdentity" | "historyIdentity" | "completionAt">): string {
+  // The same Desktop turn can move between a live worker and a saved shortcut.
+  if (session.historyIdentity?.desktop && session.completionAt) return retainedCompletionIdentity(session);
+  return session.retainedCompletionIdentity ?? (session.turnId ? `turn:${session.turnId}` : `activity:${session.updatedAt}`);
 }
 
 function retainedCompletionIdentity(session: { completionAt?: string; turnId?: string }): string {

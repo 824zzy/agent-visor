@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { RetainedHistoryStore } from "../retained-history.js";
 import { SessionRepository } from "../sessions.js";
 import { menuPresentation } from "../menu.js";
 import { NativeSessionControls } from "../session-controls.js";
@@ -71,6 +72,27 @@ function fixture() {
     completionAttentionPath: path.join(state, "attention.json"),
   });
   return { environment, repository, state };
+}
+
+function savedDesktopFixture(clock = "2026-11-16T18:00:00Z") {
+  const { environment, repository, state } = fixture();
+  environment.processRows = environment.processRows.filter(process => process.pid !== 42);
+  environment.clock = new Date(clock);
+  const updatedAt = "2026-11-05T17:59:00.000Z";
+  const history = new RetainedHistoryStore({ path: path.join(state, "history.json"), now: () => environment.now() });
+  history.observe({
+    id, provider: "claude_code", owner: "Claude", cwd, transcriptPath: transcript,
+    desktop: { profile, localSessionId: localId }, updatedAt, observedAt: updatedAt,
+    completionIdentity: `completion:${updatedAt}`, completionUnseen: true,
+  });
+  const restart = () => {
+    const repo = repository();
+    repo.setControls(new NativeSessionControls(new FakeNativeHelper(), async () => {}));
+    return repo;
+  };
+  const source = restart();
+  const pills = (repo = source) => menuPresentation(repo.current(), [], environment.clock.valueOf()).pills;
+  return { environment, restart, source, pills };
 }
 
 describe("Claude Desktop worker recovery", () => {
@@ -157,6 +179,65 @@ describe("Claude Desktop worker recovery", () => {
     expect(pill().completionUnseen).not.toBe(true);
   });
 
+  it("keeps an old saved Desktop completion out of the menu after opening, polling and restarting", async () => {
+    const { environment, restart, source, pills } = savedDesktopFixture();
+    await source.refresh();
+    expect(pills()).toMatchObject([{ id, attentionTier: "ready", completionUnseen: true }]);
+    expect(await source.focusSession(id)).toBeUndefined();
+    // Only unopened completions bypass the seven-day menu cutoff.
+    expect(pills()).toEqual([]);
+    for (let poll = 0; poll < 3; poll++) {
+      environment.clock = new Date(environment.clock.valueOf() + 3_000);
+      await source.refresh();
+      expect(source.current().sessions[0].completionUnseen).not.toBe(true);
+      expect(pills()).toEqual([]);
+    }
+    const restarted = restart();
+    await restarted.refresh();
+    expect(restarted.current().sessions[0].completionUnseen).not.toBe(true);
+    expect(pills(restarted)).toEqual([]);
+  });
+
+  it("rearms a reviewed Desktop shortcut only for a new completion and remembers its review", async () => {
+    const { environment, restart, source, pills } = savedDesktopFixture();
+    await source.refresh();
+    expect(await source.focusSession(id)).toBeUndefined();
+    environment.clock = new Date("2026-11-16T18:01:00Z");
+    environment.body += JSON.stringify({ type: "user", timestamp: "2026-11-16T18:00:30Z",
+      message: { content: "Another turn" } }) + "\n";
+    await source.refresh();
+    expect(source.current().sessions[0].completionUnseen).not.toBe(true);
+
+    environment.clock = new Date("2026-11-16T18:02:00Z");
+    environment.body += JSON.stringify({ type: "assistant", timestamp: "2026-11-16T18:01:30Z",
+      message: { content: [{ type: "text", text: "New result" }], stop_reason: "end_turn" } }) + "\n";
+    for (let poll = 0; poll < 2; poll++) {
+      await source.refresh();
+      expect(pills()).toMatchObject([{ id, attentionTier: "ready", completionUnseen: true }]);
+    }
+    const unread = restart();
+    await unread.refresh();
+    expect(pills(unread)).toMatchObject([{ id, attentionTier: "ready", completionUnseen: true }]);
+    expect(await unread.focusSession(id)).toBeUndefined();
+    await unread.refresh();
+    expect(pills(unread)).toMatchObject([{ id, attentionTier: "history" }]);
+    const restarted = restart();
+    await restarted.refresh();
+    expect(pills(restarted)).toMatchObject([{ id, attentionTier: "history" }]);
+    expect(pills(restarted)[0].completionUnseen).not.toBe(true);
+  });
+
+  it("keeps a recent saved result reviewed when its Desktop worker returns", async () => {
+    const { environment, source, pills } = savedDesktopFixture("2026-11-05T18:01:00Z");
+    await source.refresh();
+    expect(pills()).toMatchObject([{ id, completionUnseen: true }]);
+    expect(await source.focusSession(id)).toBeUndefined();
+    environment.processRows = new DesktopEnvironment().processRows;
+    await source.refresh();
+    expect(pills()[0].completionUnseen).not.toBe(true);
+    expect(pills()[0].attentionTier).toBe("acknowledged_ready");
+  });
+
   it("restores the exact known Desktop shortcut after both Desktop and Agent Visor restart", async () => {
     const { environment, repository } = fixture();
     const before = repository();
@@ -198,11 +279,11 @@ describe("Claude Desktop worker recovery", () => {
     expect(source.current().sessions.find(session => session.id === id)?.completionUnseen).toBe(true);
   });
 
-  it("recovers previously observed Desktop conversations from legacy attention state without importing the whole catalog", async () => {
+  it.each([true, false])("recovers only known Desktop chats with their legacy review state (seen=%s)", async seen => {
     const { environment, repository, state } = fixture();
     // 2.9.3 saved completion IDs but did not retain Desktop origin records.
     writeFileSync(path.join(state, "attention.json"), JSON.stringify({ version: 1, entries: [
-      [`claude_code:${id}`, { identity: "activity:2026-11-05T17:59:00.000Z", activityAt: "2026-11-05T17:59:00.000Z", seen: true }],
+      [`claude_code:${id}`, { identity: "activity:2026-11-05T17:59:00.000Z", activityAt: "2026-11-05T17:59:00.000Z", seen }],
     ] }));
     environment.files.set(desktopFile, JSON.stringify({ sessionId: localId, cliSessionId: id,
       title: "Known Desktop conversation", cwd, lastActivityAt: Date.parse("2026-11-05T17:59:00Z"), isArchived: false }));
@@ -215,8 +296,12 @@ describe("Claude Desktop worker recovery", () => {
     await source.refresh();
 
     expect(source.current().sessions.map(session => session.id)).toEqual([id]);
-    expect(menuPresentation(source.current(), [], environment.clock.valueOf()).pills).toMatchObject([{ id, phase: "history" }]);
-    expect(source.current().sessions[0].completionUnseen).not.toBe(true);
+    expect(menuPresentation(source.current(), [], environment.clock.valueOf()).pills)
+      .toMatchObject([{ id, phase: seen ? "history" : "ready" }]);
+    expect(source.current().sessions[0].completionUnseen === true).toBe(!seen);
+    environment.processRows = new DesktopEnvironment().processRows;
+    await source.refresh();
+    expect(source.current().sessions[0].completionUnseen === true).toBe(!seen);
   });
 
   it("recovers the whole known group and opens each same-title conversation by its exact Desktop ID", async () => {
