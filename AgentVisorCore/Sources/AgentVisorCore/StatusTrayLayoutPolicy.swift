@@ -37,6 +37,20 @@ public enum StatusTrayLayoutPolicy {
         return candidates.min()
     }
 
+    /// Global x of the leftmost tray icon on the pill display, including our own.
+    /// Only consult Accessibility if the window list has no usable item on that display.
+    public static func resolvedLeftEdge(
+        targetScreenRect: CGRect,
+        windowListFrames: [CGRect],
+        accessibilityFrames: () -> [CGRect],
+        ownItemMinX: CGFloat?
+    ) -> CGFloat? {
+        let relative = observedLeftEdge(targetScreenRect: targetScreenRect, statusItemFrames: windowListFrames)
+            ?? observedLeftEdge(targetScreenRect: targetScreenRect, statusItemFrames: accessibilityFrames())
+        let measured = relative.map { targetScreenRect.minX + $0 }
+        return [measured, ownItemMinX].compactMap { $0 }.min()
+    }
+
     public static func begin(
         targetScreenID: String,
         observedLeftEdge: CGFloat?

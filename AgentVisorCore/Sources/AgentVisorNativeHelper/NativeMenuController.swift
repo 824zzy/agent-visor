@@ -424,6 +424,10 @@ final class NativeMenuController: NSObject {
     private var retainedMenuEdge = RetainedMenuEdge()
     private var lastTrayEdge: CGFloat?
     private var measuredMenuOwner: NSRunningApplication?
+    private lazy var statusItemReader = NativeStatusItemReader { [weak self] in
+        // A read lands after the layout that started it; lay out again.
+        Task { @MainActor in self?.layoutPresentation() }
+    }
     private var layoutTransition = NativeMenuLayoutTransition()
     private var layoutTransitionTimer: Timer?
     private var proposedFrames: [NativeMenuPanelTarget: CGRect] = [:]
@@ -1267,6 +1271,16 @@ final class NativeMenuController: NSObject {
             }
         })
         let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            // An app that starts or quits can add or remove status items.
+            layoutObservers.append(workspaceCenter.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.statusItemReader.requestFullScan() }
+            })
+        }
         layoutObservers.append(workspaceCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: nil,
@@ -1732,7 +1746,7 @@ final class NativeMenuController: NSObject {
     }
 
     private func layoutBounds(on screen: NSScreen) -> LayoutBounds {
-        let stableTrayEdge = (stableItem?.isVisible == true ? stableItem?.button?.window : nil).flatMap {
+        let ownItemMinX = (stableItem?.isVisible == true ? stableItem?.button?.window : nil).flatMap {
             $0.screen == screen ? $0.frame.minX : nil
         }
         let target = cgScreenRect(for: screen)
@@ -1743,7 +1757,7 @@ final class NativeMenuController: NSObject {
         let (appMenuEdge, focus) = resolvedMenuEdge(on: screen, reading: reading)
         let sameDisplay = renderedDisplayID == nativeDisplayID(of: screen) && renderedScreenFrame == screen.frame
         let trayEdge = Self.resolvedTrayEdge(
-            observed: statusTrayLeftEdge(on: screen), statusItem: stableTrayEdge,
+            observed: measureStatusTrayLeftEdge(in: target, ownItemMinX: ownItemMinX),
             previous: sameDisplay ? lastTrayEdge : nil,
             menuRetained: reading.edge == nil && appMenuEdge != nil
         )
@@ -1941,27 +1955,35 @@ final class NativeMenuController: NSObject {
     // macOS can hide some or all status windows from the window list while
     // dimming a display. That does not free up room for another pill.
     nonisolated static func resolvedTrayEdge(
-        observed: CGFloat?, statusItem: CGFloat?, previous: CGFloat?, menuRetained: Bool
+        observed: CGFloat?, previous: CGFloat?, menuRetained: Bool
     ) -> CGFloat? {
-        guard let current = observed ?? statusItem else { return previous }
+        guard let current = observed else { return previous }
         if menuRetained, let previous { return min(previous, current) }
         return current
     }
 
-    private func statusTrayLeftEdge(on screen: NSScreen) -> CGFloat? {
-        guard let windows = CGWindowListCopyWindowInfo(
+    /// Also starts a background Accessibility read of status items when the
+    /// window list has none (macOS 27 and later).
+    private func measureStatusTrayLeftEdge(in target: CGRect, ownItemMinX: CGFloat?) -> CGFloat? {
+        let windows = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly],
             kCGNullWindowID
-        ) as? [[String: Any]] else { return nil }
-        let frames = windows.compactMap { window -> CGRect? in
+        ) as? [[String: Any]] ?? []
+        let windowListFrames = windows.compactMap { window -> CGRect? in
             guard (window[kCGWindowLayer as String] as? Int ?? 0) == 25,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary else { return nil }
             return CGRect(dictionaryRepresentation: bounds)
         }
-        return StatusTrayLayoutPolicy.observedLeftEdge(
-            targetScreenRect: cgScreenRect(for: screen),
-            statusItemFrames: frames
-        ).map { screen.frame.minX + $0 }
+        return StatusTrayLayoutPolicy.resolvedLeftEdge(
+            targetScreenRect: target,
+            windowListFrames: windowListFrames,
+            accessibilityFrames: {
+                // Use the previous read now. A change schedules another layout.
+                statusItemReader.refresh()
+                return statusItemReader.frames
+            },
+            ownItemMinX: ownItemMinX
+        )
     }
 
     private func cgScreenRect(for screen: NSScreen) -> CGRect {

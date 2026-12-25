@@ -53,6 +53,11 @@ Space efficiency must not weaken collision safety.
 3. Keep the existing `8`-point per-side notch-edge padding.
 4. Unknown or unreliable menu/status evidence continues to fail safe to less space, including zero.
 5. A wider application menu or a newly occupied status-tray region contracts capacity immediately according to the existing boundary policies. Status-tray evidence must come from the configured pill display; items on another display cannot reduce its right-side capacity.
+
+   On macOS 27 the window list can omit tray icons. When the pill display has no usable tray windows, the helper reads icon frames through Accessibility in the background. The leftmost icon on that display bounds the right lane, including Agent Visor’s own icon when visible.
+
+   The helper scans running apps at startup, after an app launches or quits, and every 15 seconds. Between scans it checks only known icon owners. If an owner times out, its last known frames still count. Without Accessibility access, the helper can still use its own icon as a boundary.
+
 6. Packing never extends outside `leftSafeWidth` or `rightSafeWidth` and never borrows width across the hardware/rendered notch.
 7. Render geometry and click hit-testing consume the same packing plan; a pressure layout must not be reconstructed independently in the view or click resolver.
 

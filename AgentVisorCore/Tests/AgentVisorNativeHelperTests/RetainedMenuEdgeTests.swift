@@ -38,7 +38,7 @@ final class RetainedMenuEdgeTests: XCTestCase {
                     owner: reading.owner.pid, edge: reading.edge, focus: focus, now: Double(tick) * 0.5
                 )
                 tray = NativeMenuController.resolvedTrayEdge(
-                    observed: nil, statusItem: focus == .elsewhere ? nil : 2028, previous: tray,
+                    observed: focus == .elsewhere ? nil : 2028, previous: tray,
                     menuRetained: reading.edge == nil && edge != nil
                 )
                 let bounds = NativeMenuController.layoutBounds(
@@ -67,7 +67,7 @@ final class RetainedMenuEdgeTests: XCTestCase {
                 owner: readable ? 42 : nil, edge: readable ? 372 : nil, focus: focus, now: time
             )
             tray = NativeMenuController.resolvedTrayEdge(
-                observed: nil, statusItem: readable ? 2002 : nil, previous: tray,
+                observed: readable ? 2002 : nil, previous: tray,
                 menuRetained: !readable && edge != nil
             )
             let bounds = NativeMenuController.layoutBounds(
@@ -138,11 +138,35 @@ final class RetainedMenuEdgeTests: XCTestCase {
 
     func testPartialTrayReadCannotExpandAnInactiveLaneButNewIconsStillTakeSpace() {
         let resolveTray = NativeMenuController.resolvedTrayEdge
-        XCTAssertEqual(resolveTray(2200, nil, 2028, true), 2028)
-        XCTAssertEqual(resolveTray(1900, 2028, 2028, true), 1900)
-        XCTAssertEqual(resolveTray(nil, nil, 2028, false), 2028)
-        XCTAssertEqual(resolveTray(2200, nil, 2028, false), 2200)
-        XCTAssertNil(resolveTray(nil, nil, nil, true))
+        XCTAssertEqual(resolveTray(2200, 2028, true), 2028)
+        XCTAssertEqual(resolveTray(1900, 2028, true), 1900)
+        XCTAssertEqual(resolveTray(nil, 2028, false), 2028)
+        XCTAssertEqual(resolveTray(2200, 2028, false), 2200)
+        XCTAssertNil(resolveTray(nil, nil, true))
+    }
+
+    func testNewTrayIconContractsRetainedLaneEvenWhenOnlyAnotherDisplayHasWindows() {
+        let left = external.offsetBy(dx: -2560, dy: 0)
+        let measured = StatusTrayLayoutPolicy.resolvedLeftEdge(
+            targetScreenRect: left,
+            windowListFrames: [CGRect(x: 1500, y: 0, width: 30, height: 26)],
+            accessibilityFrames: { [CGRect(x: -730, y: 2, width: 50, height: 24)] },
+            ownItemMinX: -634
+        )
+        let contracted = NativeMenuController.resolvedTrayEdge(
+            observed: measured, previous: -634, menuRetained: true
+        )
+        XCTAssertEqual(contracted, -730)
+        // A partial read while the display is dimmed must not reopen the lane.
+        let partial = NativeMenuController.resolvedTrayEdge(
+            observed: -634, previous: contracted, menuRetained: true
+        )
+        XCTAssertEqual(partial, -730)
+        let bounds = NativeMenuController.layoutBounds(
+            screenFrame: left, visibleFrame: left,
+            measuredAppMenuEdge: -2200, measuredTrayEdge: partial
+        )
+        XCTAssertEqual(bounds.rightWidth, 548)
     }
 
     func testNegativeOriginKeepsAbsoluteCoordinates() {
