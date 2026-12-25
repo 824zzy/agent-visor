@@ -1289,7 +1289,7 @@ public struct NativeHelperCursorTabStripEvidence: Encodable, Equatable {
     }
 }
 
-public enum NativeHelperResponse {
+public enum NativeHelperResponse: Equatable {
     case ghosttyTerminalViews(id: String, views: [NativeHelperGhosttyTerminalView])
     case ghosttyResumeDispatched(id: String, dispatch: NativeHelperGhosttyResumeDispatch)
     case processProvenance(id: String, result: NativeProcessProvenanceResult)

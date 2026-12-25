@@ -8,9 +8,12 @@ enum NativeAntigravityConversationController {
     private static let maxScanDepth = 48
     private static let maxVisitedNodes = 4_000
     private static let scanDeadlineSeconds: TimeInterval = 0.60
-    private static let activeReadbackTimeoutSeconds: TimeInterval = 1.20
+    // Antigravity 2.43.1 can acknowledge AXPress but ignore it for about two
+    // seconds after activation. Keep the first press immediate and retry once
+    // after that interval, leaving time for the active document to change.
+    private static let activeReadbackTimeoutSeconds: TimeInterval = 3.0
     private static let activeReadbackPollSeconds: TimeInterval = 0.03
-    private static let activeReadbackRetryPressAfterSeconds: TimeInterval = 0.40
+    private static let activeReadbackRetryPressAfterSeconds: TimeInterval = 2.25
     private static let sidebarChangeTimeoutSeconds: TimeInterval = 0.60
     private static let sidebarChangePollSeconds: TimeInterval = 0.06
     private static let maxSidebarButtonOffsetX: CGFloat = 160
@@ -23,8 +26,15 @@ enum NativeAntigravityConversationController {
     ) -> NativeHelperResponse {
         let outcome = focus(target, environment: suppliedEnvironment)
         switch outcome {
-        case .focusedConversation, .focusedApplicationFallback:
+        case .focusedConversation:
             return .accepted(id: id)
+        case .focusedApplicationFallback:
+            // Activating the owner alone must not acknowledge a completion.
+            return .error(
+                id: id, code: .failed,
+                message: "Antigravity opened, but the requested conversation could not be verified.",
+                reason: "surface_unavailable"
+            )
         case .failed(let failure):
             return .error(
                 id: id,
@@ -46,6 +56,35 @@ enum NativeAntigravityConversationController {
         return AntigravityConversationFocusCoordinator.focus(target, environment: session.environment())
     }
 
+    static func confirmSelection(
+        conversationId: String,
+        origin: AntigravityLoopbackOrigin,
+        startingURL: String,
+        activeURL: () -> String?,
+        retry: () -> Void,
+        clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        pause: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)
+    ) -> Bool {
+        let start = clock()
+        var retried = false
+        while true {
+            let url = activeURL()
+            if AntigravityConversationURL.matches(
+                conversationID: conversationId, in: url, expectedOrigin: origin
+            ) { return true }
+            let elapsed = clock() - start
+            guard elapsed < activeReadbackTimeoutSeconds else { return false }
+            // Don't override a different selection made during the wait.
+            if let url, url != startingURL { return false }
+            if !retried, elapsed >= activeReadbackRetryPressAfterSeconds,
+               let url, AntigravityConversationURL.origin(from: url) == origin {
+                retried = true
+                retry()
+            }
+            pause(activeReadbackPollSeconds)
+        }
+    }
+
     private final class LiveSession {
         private let targetConversationId: String
         private var nextHandle = 1
@@ -54,7 +93,7 @@ enum NativeAntigravityConversationController {
         private var originsByWindowHandle: [Int: AntigravityLoopbackOrigin] = [:]
         private var linksByHandle: [Int: AXUIElement] = [:]
         private var linkWindowByHandle: [Int: Int] = [:]
-        private var lastPressedLinkByWindowHandle: [Int: AXUIElement] = [:]
+        private var pendingSelection: (window: Int, link: AXUIElement, url: String)?
         private var controlsByHandle: [Int: AXUIElement] = [:]
 
         init(targetConversationId: String) {
@@ -269,10 +308,14 @@ enum NativeAntigravityConversationController {
         }
 
         private func pressLink(handle: Int) -> Bool {
-            guard let link = linksByHandle[handle] else { return false }
-            if let windowHandle = linkWindowByHandle[handle] {
-                lastPressedLinkByWindowHandle[windowHandle] = link
-            }
+            guard let link = linksByHandle[handle], let windowHandle = linkWindowByHandle[handle],
+                  let area = webAreasByWindowHandle[windowHandle], let url = Self.copyURLString(area),
+                  let origin = originsByWindowHandle[windowHandle],
+                  AntigravityConversationURL.origin(from: url) == origin,
+                  AntigravityConversationURL.matches(
+                      conversationID: targetConversationId, in: Self.copyURLString(link), expectedOrigin: origin
+                  ) else { return false }
+            pendingSelection = (windowHandle, link, url)
             AXUIElementSetMessagingTimeout(link, NativeAntigravityConversationController.axMessagingTimeoutSeconds)
             _ = AXUIElementPerformAction(link, "AXScrollToVisible" as CFString)
             return AXUIElementPerformAction(link, kAXPressAction as CFString) == .success
@@ -286,45 +329,36 @@ enum NativeAntigravityConversationController {
         }
 
         private func waitUntilActive(windowHandle: Int, conversationId: String) -> Bool {
-            let started = Date()
-            let deadline = started.addingTimeInterval(NativeAntigravityConversationController.activeReadbackTimeoutSeconds)
-            let expectedOrigin = originsByWindowHandle[windowHandle]
-            var retriedPress = false
-            while true {
-                if let webArea = webAreasByWindowHandle[windowHandle] {
-                    if let currentURL = Self.copyURLString(webArea) {
-                        if AntigravityConversationURL.matches(
-                            conversationID: conversationId,
-                            in: currentURL,
-                            expectedOrigin: expectedOrigin
-                        ) {
-                            return true
-                        }
-                    } else if let window = windowsByHandle[windowHandle],
-                              let refreshed = Self.findLiveWebArea(in: window) {
-                        webAreasByWindowHandle[windowHandle] = refreshed.element
-                        originsByWindowHandle[windowHandle] = refreshed.origin
-                        if AntigravityConversationURL.matches(
-                            conversationID: conversationId,
-                            in: refreshed.url,
-                            expectedOrigin: refreshed.origin
-                        ) {
-                            return true
-                        }
-                    }
-                }
-                let now = Date()
-                if now >= deadline {
-                    return false
-                }
-                if !retriedPress,
-                   now.timeIntervalSince(started) >= NativeAntigravityConversationController.activeReadbackRetryPressAfterSeconds,
-                   let link = lastPressedLinkByWindowHandle[windowHandle] {
-                    retriedPress = true
+            guard let origin = originsByWindowHandle[windowHandle],
+                  let pendingSelection, pendingSelection.window == windowHandle else { return false }
+            return NativeAntigravityConversationController.confirmSelection(
+                conversationId: conversationId,
+                origin: origin,
+                startingURL: pendingSelection.url,
+                activeURL: {
+                    if let area = self.webAreasByWindowHandle[windowHandle],
+                       let url = Self.copyURLString(area) { return url }
+                    guard let window = self.windowsByHandle[windowHandle],
+                          let refreshed = Self.findLiveWebArea(in: window),
+                          refreshed.origin == origin else { return nil }
+                    self.webAreasByWindowHandle[windowHandle] = refreshed.element
+                    return refreshed.url
+                },
+                retry: {
+                    let link = pendingSelection.link
+                    var pid: pid_t = 0
+                    guard AXUIElementGetPid(link, &pid) == .success,
+                          let window = self.windowsByHandle[windowHandle],
+                          Self.onMainThread({ NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }),
+                          Self.copyElement(AXUIElementCreateApplication(pid), attribute: kAXFocusedWindowAttribute) == window,
+                          AntigravityConversationURL.matches(
+                              conversationID: conversationId,
+                              in: Self.copyURLString(link),
+                              expectedOrigin: origin
+                          ) else { return }
                     _ = AXUIElementPerformAction(link, kAXPressAction as CFString)
                 }
-                Thread.sleep(forTimeInterval: NativeAntigravityConversationController.activeReadbackPollSeconds)
-            }
+            )
         }
 
         private func waitForSidebarChange(
