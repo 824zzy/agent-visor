@@ -60,9 +60,10 @@ function claude() {
   return files.map(relative => {
     const file = join(root, relative);
     check(statSync(file).size <= 1024 * 1024);
-    const { sessionId, cliSessionId: id, isArchived, title, cwd } = JSON.parse(readFileSync(file, "utf8"));
+    const { sessionId, cliSessionId: id, isArchived, title, cwd, lastTurnEdgeAt, latestUserFrameAt } = JSON.parse(readFileSync(file, "utf8"));
     check(basename(file) === sessionId + ".json" && typeof isArchived === "boolean");
-    return isArchived ? { id, exclude: "archived" } : { ...active(id, title, cwd), local: sessionId };
+    return isArchived ? { id, exclude: "archived" } : { ...active(id, title, cwd), local: sessionId,
+      ...(Number.isFinite(lastTurnEdgeAt) && lastTurnEdgeAt >= latestUserFrameAt ? { edge: lastTurnEdgeAt } : {}) };
   });
 }
 
@@ -112,7 +113,7 @@ export const providers = {
 
 // Pin the catalogue to the live app or its bundled backend, including the
 // nested Codex helper in ChatGPT.app. Never read arguments or environments.
-function ownsProfile(key, { app, pid }, processes) {
+function ownsProfile(key, { app, pid }, processes, rollouts) {
   const bundle = "/Applications/" + app + ".app/Contents/";
   const ids = new Set([pid]);
   for (let depth = 0; depth < 2; depth++) {
@@ -124,13 +125,29 @@ function ownsProfile(key, { app, pid }, processes) {
   const targets = processes.filter(p => ids.has(p.pid) &&
     (key === "claude" ? p.pid === pid : basename(p.path) === (key === "codex" ? "codex" : "language_server")));
   if (!targets.length) return false;
-  const files = execFileSync("/usr/sbin/lsof", ["-nP", "-a", "-p", targets.map(p => p.pid).join(","), "-Fn"],
+  const files = execFileSync("/usr/sbin/lsof", ["-nP", "-a", "-p", targets.map(p => p.pid).join(","), "-Ffan"],
     { encoding: "utf8", timeout: 4000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).split("\n");
+  // Other editors can write to the same default catalogue. Only the app's
+  // writable rollouts can prove an active desktop turn in the status check.
+  if (key === "codex" && rollouts) {
+    for (const file of writableRollouts(files)) rollouts.add(file);
+  }
   if (key === "claude") return files.some(file => file.startsWith("n" + home + "/Library/Application Support/Claude/"));
   return files.includes("n" + home + (key === "codex" ? "/.codex/state_5.sqlite" : "/.gemini/antigravity/conversation_summaries.db"));
 }
 
-export function reference(key) {
+export function writableRollouts(files) {
+  const paths = new Set();
+  let writable = false;
+  for (const field of files) {
+    if (/^[pf]/.test(field)) writable = false;
+    if (field.startsWith("a")) writable = field === "au" || field === "aw";
+    if (writable && field.startsWith("n/") && field.endsWith(".jsonl")) paths.add(field.slice(1));
+  }
+  return paths;
+}
+
+export function reference(key, rollouts) {
   const provider = providers[key];
   const processes = execFileSync("/bin/ps", ["-axo", "pid=,ppid=,comm="], { encoding: "utf8", timeout: 3000 })
     .split("\n").flatMap(line => {
@@ -143,7 +160,7 @@ export function reference(key) {
   });
   if (apps.length !== 1) return { blocked: "Need exactly one supported desktop app running from /Applications" };
   try {
-    if (!ownsProfile(key, apps[0], processes)) return { ...apps[0], blocked: "Cannot link live app to default profile" };
+    if (!ownsProfile(key, apps[0], processes, rollouts)) return { ...apps[0], blocked: "Cannot link live app to default profile" };
     const rows = provider.read();
     check(rows.every(row => uuid.test(row.id)) && new Set(rows.map(row => row.id)).size === rows.length);
     return { ...apps[0], rows };

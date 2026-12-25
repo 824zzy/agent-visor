@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import { watchStatus } from "./status.mjs";
 import { navigate } from "./navigation.mjs";
 import { discover } from "./discovery.mjs";
 import { providers } from "./providers.mjs";
@@ -126,11 +127,17 @@ async function main() {
   const doctor = command === "doctor";
   const args = process.argv.slice(3);
   const feature = doctor ? args.shift() ?? "common" : command;
-  const multi = ["passive","navigation"].includes(feature);
+  const multi = ["passive","navigation","status"].includes(feature);
+  let seconds = 60;
+  if (!doctor && feature === "status" && args.at(-2) === "--seconds") {
+    seconds = Number(args.pop());
+    args.pop();
+  }
   const scoped = multi && args.length === 2 && args[0] === "--provider" &&
     Object.hasOwn(providers, args[1]);
-  if (!(doctor && feature === "common" || feature === "weekly" || multi) || (args.length && !scoped)) {
-    console.error("Usage: verify.mjs [doctor] weekly|passive|navigation [--provider codex|claude|antigravity] or verify.mjs doctor");
+  if (!(doctor && feature === "common" || feature === "weekly" || multi) || (args.length && !scoped) ||
+      !Number.isInteger(seconds) || seconds < 10 || seconds > 600) {
+    console.error("Usage: verify.mjs [doctor] weekly|passive|navigation|status [--provider codex|claude|antigravity] [--seconds 10..600 for status] or verify.mjs doctor");
     process.exitCode = 2;
     return;
   }
@@ -139,9 +146,9 @@ async function main() {
   try {
     report.instance = instance(feature);
     if (multi) {
-      const drive = feature === "navigation" ? navigate : discover;
+      const drive = feature === "status" ? watchStatus : feature === "navigation" ? navigate : discover;
       step = "read the daemon search socket and native accessibility panels";
-      const result = await drive(report.instance, scoped ? [args[1]] : Object.keys(providers), doctor);
+      const result = await drive(report.instance, scoped ? [args[1]] : Object.keys(providers), doctor, seconds);
       requireCheck(JSON.stringify(instance(feature)) === JSON.stringify(report.instance), "Build changed during sample");
       Object.assign(report, result);
     } else {
