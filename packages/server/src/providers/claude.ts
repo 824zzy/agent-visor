@@ -740,7 +740,6 @@ export class ClaudeProvider implements ProviderAdapter {
           && !(await desktopProfiles.get(otherProfile))?.has(id)
           ? { profile, localSessionId: desktop.localSessionId, cwd: desktop.cwd,
             updatedAt: previous.updatedAt, completionIdentity: previous.completionIdentity,
-            completionUnseen: previous.completionUnseen,
             transcriptPath: claudeTranscriptPath(this.environment.home, id, desktop.cwd) } : undefined;
         const retained = origin?.desktop ?? legacy;
         if (!retained || origin?.host || retained.profile !== profile || retained.localSessionId !== desktop.localSessionId) continue;
@@ -750,6 +749,8 @@ export class ClaudeProvider implements ProviderAdapter {
         const completed = summary.completed && (completedAt
           ? Date.parse(completedAt) >= Date.parse(retained.updatedAt)
           : retained.completionIdentity !== undefined);
+        // Cache the route and turn identity only. The repository owns review
+        // state, which can change between polls without a transcript write.
         this.knownDesktop.set(id, {
           id, provider: "claude_code", cwd: retained.cwd, owner: "Claude",
           title: desktop.title, section: "history", updatedAt: retained.updatedAt,
@@ -757,7 +758,6 @@ export class ClaudeProvider implements ProviderAdapter {
           conversationState: "open", turnState: completed ? "ready" : "unknown",
           ...(completed && completedAt ? { completionAt: completedAt } : {}),
           ...(retained.completionIdentity ? { retainedCompletionIdentity: retained.completionIdentity } : {}),
-          ...(retained.completionUnseen !== undefined ? { completionUnseen: retained.completionUnseen } : {}),
           ...(retained.transcriptPath ? { transcriptPath: retained.transcriptPath } : {}),
           controlTarget: { kind: "url", url: desktop.url },
           historyIdentity: { verified: true, current: false, canonicalId: id,
