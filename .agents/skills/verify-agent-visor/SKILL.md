@@ -1,6 +1,6 @@
 ---
 name: verify-agent-visor
-description: Verify the real Agent Visor macOS menu bar after provider upgrades, discovery fixes or UI changes. Use for live Codex, Claude Code and Antigravity session discovery, missing or unnamed sessions, pill clicks, Quick Switcher navigation, and the Codex weekly 7d usage pill.
+description: Verify the real Agent Visor macOS menu bar after provider upgrades, discovery fixes or UI changes. Use for live Codex, Claude Code and Antigravity session discovery, missing or unnamed sessions, Working, Needs you, Ready and review transitions, pill clicks, Quick Switcher navigation, and the Codex weekly 7d usage pill.
 ---
 
 # Verify Agent Visor
@@ -58,6 +58,13 @@ For [Codex weekly usage](features/codex-weekly-usage.md), run these separately. 
 
 Both journeys observe existing state. Never send synthetic pills, edit provider files, override the daemon's executable, switch focus or consume model tokens to force a transition.
 
+For [session status transitions](features/status.md), observe provider events, search results and visible pills together. The recorder itself is read-only. Use a dedicated test conversation only with permission. Check completion, question handling and review counts separately.
+
+```sh
+.agents/skills/verify-agent-visor/scripts/verify.mjs doctor status
+.agents/skills/verify-agent-visor/scripts/verify.mjs status --seconds 120
+```
+
 For [conversation navigation](features/navigation.md), run only when interactive verification is in scope and the user can leave the keyboard and pointer idle. This moves focus, opens existing conversations, and may mark items viewed. Use the passive check first. Scope both commands with `--provider` if desired.
 
 ```sh
@@ -82,5 +89,6 @@ The verifier closes its own short-lived CLI and native probes automatically. Nav
 - `scripts/verify.mjs` runs the checks and writes redacted reports. Only weekly invokes the caller's Codex CLI.
 - `scripts/providers.mjs` reads provider-owned metadata. `scripts/discovery.mjs` queries the daemon's existing local search interface.
 - `scripts/pill.swift` reads native controls and samples accessible provider windows. The runner supplies its PID and any private comparison data through a pipe.
+- `scripts/status-reference.mjs` reads provider lifecycle events. `scripts/status.mjs` watches matching search and pill transitions over time.
 - `scripts/navigation.swift` drives live controls and observes the destination. `scripts/navigation.mjs` correlates it with the exact request in the local navigation trace.
 - Run `node --test .agents/skills/verify-agent-visor/scripts/check-*.mjs` for offline regression cases. Always run the relevant real journey too.

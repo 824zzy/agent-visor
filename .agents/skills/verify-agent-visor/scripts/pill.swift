@@ -9,7 +9,8 @@ func emit(_ object: [String: Any]) -> Never {
     exit(0)
 }
 
-let checkingSessions = CommandLine.arguments.count == 3 && CommandLine.arguments.last == "--sessions"
+let checkingStatus = CommandLine.arguments.count == 3 && CommandLine.arguments.last == "--status"
+let checkingSessions = checkingStatus || (CommandLine.arguments.count == 3 && CommandLine.arguments.last == "--sessions")
 guard CommandLine.arguments.count == 2 || checkingSessions, let pid = Int32(CommandLine.arguments[1]),
       let app = NSRunningApplication(processIdentifier: pid),
       app.executableURL?.lastPathComponent == "AgentVisorNativeHelper" else {
@@ -126,6 +127,16 @@ while let element = queue.popLast() {
                     .first(where: { !$0.isEmpty }) ?? ""
                 let shortened = line.count > 22 ? String(line.prefix(20)) + "..." : line
                 let suffix = ", " + provider.source + (row.project.map { $0.isEmpty ? "" : ", " + $0 } ?? "")
+                if checkingStatus {
+                    // Extract only the lifecycle field, never a word in the title or project.
+                    let prefix = String(name.prefix(256)) + ", "
+                    let label = description.dropFirst(prefix.count).prefix(while: { $0 != "," })
+                    let known = ["Working", "Ready", "Needs you", "Saved", "Closed", "Status unavailable"]
+                    let valid = description.hasPrefix(prefix) && description.hasSuffix(suffix)
+                    pills.append(["provider": key, "index": index, "visible": visible != nil,
+                                  "phase": valid && known.contains(String(label)) ? String(label) : "unknown"])
+                    continue
+                }
                 pills.append(["provider": key, "index": index, "visible": visible != nil,
                               "titleMatches": !name.isEmpty && title == shortened,
                               "descriptionMatches": description.hasPrefix(name + ", ") && description.hasSuffix(suffix)])
@@ -147,6 +158,6 @@ while let element = queue.popLast() {
     queue += (attr(element, kAXChildrenAttribute) as? [AXUIElement] ?? []).reversed()
 }
 if checkingSessions {
-    emit(["panelCount": panels.count, "pills": pills, "apps": providers.mapValues(observe)])
+    emit(["panelCount": panels.count, "pills": pills, "apps": checkingStatus ? [:] : providers.mapValues(observe)])
 }
 emit(["panelCount": panels.count, "controls": controls])
