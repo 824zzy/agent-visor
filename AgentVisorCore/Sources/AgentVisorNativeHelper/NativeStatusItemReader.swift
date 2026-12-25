@@ -6,17 +6,40 @@ import ApplicationServices
 /// From macOS 27 status items are drawn into the menu bar window, so the window
 /// list no longer reports them. Each app's `AXExtrasMenuBar` still does. Asking
 /// every running app takes over a second, so a full scan only records which
-/// processes own status items; later reads ask just those owners again.
+/// processes own status items; later reads check known owners and new apps.
 /// Layout uses the last published frames and never waits on Accessibility.
 final class NativeStatusItemReader: @unchecked Sendable {
-    private enum Reading {
-        case items([CGRect])
-        /// The app did not answer in time, or answered with an error.
-        case unreadable
+    /// Some accessory apps have no workspace launch notification. Compare PIDs
+    /// on every refresh and allow new apps time to install their first item.
+    struct OwnerCache {
+        private var previousPIDs: Set<pid_t> = []
+        private var launchingUntil: [pid_t: TimeInterval] = [:]
+        private var framesByOwner: [pid_t: [CGRect]] = [:]
+        private var lastFullScan: TimeInterval?
+
+        mutating func refresh(
+            running: Set<pid_t>, now: TimeInterval, read: (pid_t) -> [CGRect]?
+        ) -> [CGRect] {
+            let fullScan = lastFullScan.map { now - $0 >= 15 } ?? true
+            if lastFullScan != nil {
+                for pid in running.subtracting(previousPIDs) {
+                    launchingUntil[pid] = now + 3
+                }
+            }
+            previousPIDs = running
+            if fullScan { lastFullScan = now }
+            launchingUntil = launchingUntil.filter { running.contains($0.key) && now < $0.value }
+            framesByOwner = framesByOwner.filter { running.contains($0.key) }
+            let candidates = fullScan ? running : Set(framesByOwner.keys).union(launchingUntil.keys)
+            for pid in candidates {
+                // A timeout keeps the previous frames. An empty result clears them.
+                guard let frames = read(pid) else { continue }
+                framesByOwner[pid] = frames.isEmpty ? nil : frames
+            }
+            return framesByOwner.keys.sorted().flatMap { framesByOwner[$0] ?? [] }
+        }
     }
 
-    /// A full scan also runs this often, for apps that add an item while running.
-    private let fullScanInterval: TimeInterval
     private let messagingTimeout: Float = 0.05
     private let queue = DispatchQueue(
         label: "com.824zzy.AgentVisor.native-helper.status-items",
@@ -29,14 +52,11 @@ final class NativeStatusItemReader: @unchecked Sendable {
     // Guarded by `lock`.
     private var publishedFrames: [CGRect] = []
     private var readInFlight = false
-    private var fullScanRequested = true
 
-    // Used only on `queue`.
-    private var framesByOwner: [pid_t: [CGRect]] = [:]
-    private var lastFullScan = Date.distantPast
+    // Used only on the serial reader queue.
+    private var owners = OwnerCache()
 
-    init(fullScanInterval: TimeInterval = 15, framesChanged: @escaping @Sendable () -> Void) {
-        self.fullScanInterval = fullScanInterval
+    init(framesChanged: @escaping @Sendable () -> Void) {
         self.framesChanged = framesChanged
     }
 
@@ -55,11 +75,9 @@ final class NativeStatusItemReader: @unchecked Sendable {
             return
         }
         readInFlight = true
-        let fullScan = fullScanRequested
-        fullScanRequested = false
         lock.unlock()
         queue.async { [self] in
-            let frames = read(fullScan: fullScan)
+            let frames = read()
             lock.lock()
             let changed = frames != publishedFrames
             publishedFrames = frames
@@ -69,66 +87,42 @@ final class NativeStatusItemReader: @unchecked Sendable {
         }
     }
 
-    /// The set of status item owners may have changed (an app launched or quit).
-    func requestFullScan() {
-        lock.lock()
-        fullScanRequested = true
-        lock.unlock()
-    }
-
-    private func read(fullScan: Bool) -> [CGRect] {
+    private func read() -> [CGRect] {
         guard AXIsProcessTrusted() else {
-            framesByOwner = [:]
+            owners = OwnerCache()
             return []
         }
-        let now = Date()
-        if fullScan || now.timeIntervalSince(lastFullScan) >= fullScanInterval {
-            // The helper's own icon is known in-process, and Accessibility
-            // requests to this process would wait on its main thread.
-            let ownPID = ProcessInfo.processInfo.processIdentifier
-            var owners: [pid_t: [CGRect]] = [:]
-            for pid in NSWorkspace.shared.runningApplications.map(\.processIdentifier) where pid != ownPID {
-                switch statusItemFrames(of: pid) {
-                case .items(let frames) where !frames.isEmpty: owners[pid] = frames
-                case .items: break
-                // A busy app keeps its last known items, so the tray never
-                // looks emptier than it is.
-                case .unreadable: if let known = framesByOwner[pid] { owners[pid] = known }
-                }
-            }
-            framesByOwner = owners
-            lastFullScan = now
-        } else {
-            for pid in Array(framesByOwner.keys) {
-                if case .items(let frames) = statusItemFrames(of: pid) {
-                    framesByOwner[pid] = frames
-                }
-            }
-        }
-        return framesByOwner.keys.sorted().flatMap { framesByOwner[$0] ?? [] }
+        // The helper's icon is known in-process. AX requests to ourselves
+        // would wait on the main thread.
+        var running = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+        running.remove(ProcessInfo.processInfo.processIdentifier)
+        return owners.refresh(
+            running: running, now: ProcessInfo.processInfo.systemUptime, read: statusItemFrames
+        )
     }
 
-    private func statusItemFrames(of pid: pid_t) -> Reading {
+    /// nil means unreadable, while an empty array confirms there are no items.
+    private func statusItemFrames(of pid: pid_t) -> [CGRect]? {
         let application = AXUIElementCreateApplication(pid)
         var extrasValue: CFTypeRef?
         switch copyAttribute(application, "AXExtrasMenuBar", into: &extrasValue) {
         case .success: break
         // The app has no status items.
-        case .noValue, .attributeUnsupported: return .items([])
-        default: return .unreadable
+        case .noValue, .attributeUnsupported: return []
+        default: return nil
         }
         guard let extrasValue, CFGetTypeID(extrasValue) == AXUIElementGetTypeID() else {
-            return .unreadable
+            return nil
         }
         var childrenValue: CFTypeRef?
         guard copyAttribute(extrasValue as! AXUIElement, kAXChildrenAttribute, into: &childrenValue) == .success,
-              let items = childrenValue as? [AXUIElement] else { return .unreadable }
+              let items = childrenValue as? [AXUIElement] else { return nil }
         var frames: [CGRect] = []
         for item in items {
-            guard let frame = frame(of: item) else { return .unreadable }
+            guard let frame = frame(of: item) else { return nil }
             frames.append(frame)
         }
-        return .items(frames)
+        return frames
     }
 
     /// Each element carries its own timeout, so set it before every request.

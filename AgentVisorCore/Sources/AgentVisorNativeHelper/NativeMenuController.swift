@@ -1271,16 +1271,6 @@ final class NativeMenuController: NSObject {
             }
         })
         let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            // An app that starts or quits can add or remove status items.
-            layoutObservers.append(workspaceCenter.addObserver(
-                forName: name,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in self?.statusItemReader.requestFullScan() }
-            })
-        }
         layoutObservers.append(workspaceCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: nil,
