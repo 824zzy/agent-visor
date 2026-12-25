@@ -1740,7 +1740,7 @@ final class NativeMenuController: NSObject {
             readOwner: { NativeMenuOwnerProbe.read(on: target) },
             readEdge: { activeApplicationMenuRightEdge(on: screen, ownerPID: $0) }
         )
-        let appMenuEdge = resolvedMenuEdge(on: screen, reading: reading)
+        let (appMenuEdge, focus) = resolvedMenuEdge(on: screen, reading: reading)
         let sameDisplay = renderedDisplayID == nativeDisplayID(of: screen) && renderedScreenFrame == screen.frame
         let trayEdge = Self.resolvedTrayEdge(
             observed: statusTrayLeftEdge(on: screen), statusItem: stableTrayEdge,
@@ -1763,6 +1763,7 @@ final class NativeMenuController: NSObject {
             let identity = nativeHelperScreen(for: screen)
             let diagnostic = "display=\(identity?.displayId ?? 0) uuid=\(identity?.displayUuid ?? "unknown")"
                 + " owner=\(reading.owner.pid.map(String.init) ?? "unknown")"
+                + " focus=\(focus?.rawValue ?? "unchecked")"
                 + " retained=\(reading.edge == nil && appMenuEdge != nil)"
                 + " menuEdge=\(appMenuEdge.map { String(Double($0)) } ?? "unknown")"
                 + " leftWidth=\(bounds.leftWidth) rightWidth=\(bounds.rightWidth)"
@@ -1843,10 +1844,12 @@ final class NativeMenuController: NSObject {
         measuredMenuOwner = nil
     }
 
-    private func resolvedMenuEdge(on screen: NSScreen, reading: NativeMenuOwnerProbe.Measurement) -> CGFloat? {
+    private func resolvedMenuEdge(
+        on screen: NSScreen, reading: NativeMenuOwnerProbe.Measurement
+    ) -> (CGFloat?, NativeMenuOwnerProbe.Focus?) {
         guard let displayID = nativeDisplayID(of: screen), reading.owner != .conflict else {
             resetMenuMeasurement()
-            return nil
+            return (nil, nil)
         }
         if let pid = reading.owner.pid, reading.edge != nil {
             // Keep the process instance so PID reuse cannot revive an old measurement.
@@ -1854,35 +1857,35 @@ final class NativeMenuController: NSObject {
         }
         let process = measuredMenuOwner
         let trusted = AXIsProcessTrusted()
-        let inactive = trusted && reading.edge == nil && process != nil && focusIsOffScreen(screen)
+        let focus = trusted && reading.edge == nil && process != nil ? menuFocus(on: screen) : nil
         let edge = retainedMenuEdge.resolve(
             displayID: displayID, screen: screen.frame,
             ownerPID: reading.owner.pid, measuredEdge: reading.edge,
-            isInactive: inactive, isTrusted: trusted,
+            focus: focus ?? .local, now: ProcessInfo.processInfo.systemUptime, isTrusted: trusted,
             ownerAlive: { pid in
                 guard let process, process.processIdentifier == pid else { return false }
                 return !process.isTerminated && !process.isHidden
             }
         )
-        if edge == nil { measuredMenuOwner = nil }
-        return edge
+        if !retainedMenuEdge.hasMeasurement { measuredMenuOwner = nil }
+        return (edge, focus)
     }
 
-    private func focusIsOffScreen(_ screen: NSScreen) -> Bool {
+    private func menuFocus(on screen: NSScreen) -> NativeMenuOwnerProbe.Focus {
         let screens = NSScreen.screens
-        guard screens.count > 1,
-              let active = NSWorkspace.shared.menuBarOwningApplication else { return false }
+        guard screens.count > 1 else { return .local }
+        guard let active = NSWorkspace.shared.menuBarOwningApplication else { return .unknown }
         let app = AXUIElementCreateApplication(active.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.05)
         var window: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &window) == .success,
-              let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return false }
+              let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return .unknown }
         let focusedWindow = window as! AXUIElement
         AXUIElementSetMessagingTimeout(focusedWindow, 0.05)
-        guard let frame = axFrame(focusedWindow),
-              NSWorkspace.shared.menuBarOwningApplication == active else { return false }
-        return NativeMenuOwnerProbe.focusIsElsewhere(
-            target: cgScreenRect(for: screen), screens: screens.map(cgScreenRect), focusedWindow: frame
+        let frame = axFrame(focusedWindow)
+        guard NSWorkspace.shared.menuBarOwningApplication == active else { return .unknown }
+        return NativeMenuOwnerProbe.focus(
+            on: cgScreenRect(for: screen), screens: screens.map(cgScreenRect), focusedWindow: frame
         )
     }
 

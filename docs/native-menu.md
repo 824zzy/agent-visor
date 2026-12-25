@@ -69,7 +69,11 @@ The helper measures the application menu on the pill display, system tray, displ
 
 A complete, stable menu reading sets the left lane's boundary. A complete menu measured on another display transfers with 24 points of clearance. The helper rejects crowded source readings.
 
-When the focused window is on another display, macOS can leave a dimmed menu on the pill display that Accessibility cannot read. The helper can reuse its last verified boundary for that display and frame while the original app remains alive and visible. It keeps measuring on each refresh. A new measurement takes precedence. Conflicting owners, loss of Accessibility access, display or Space changes, and unreadable menus on the active display invalidate the retained boundary. Without a verified boundary, the left lane closes.
+When the focused window is on another display, macOS can leave a dimmed menu on the pill display that Accessibility cannot read. The helper can reuse its last verified boundary for that display and frame while the original app remains alive and visible. It keeps measuring on each refresh. A new measurement takes precedence.
+
+After confirming focus on another monitor, the helper tolerates missing focus readings for 1.25 seconds from the last confirmation. This covers two half-second refreshes plus timer tolerance. Additional failed reads do not extend that interval. If the first focus check fails before the helper confirms the switch, it keeps the measurement available for a retry but leaves the left lane closed.
+
+An expired interval, conflicting owners, loss of Accessibility access, display or Space changes, and unreadable menus with confirmed local focus invalidate the retained boundary. Without a verified boundary, the left lane closes.
 
 The helper also retains the last status tray boundary on the same display when macOS stops reporting tray windows. While the app menu is retained, new icons can still shrink the available space. A partial tray reading cannot expand it.
 

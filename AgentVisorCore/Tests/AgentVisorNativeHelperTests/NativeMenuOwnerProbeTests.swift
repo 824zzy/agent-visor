@@ -10,21 +10,29 @@ final class NativeMenuOwnerProbeTests: XCTestCase {
         let builtInWindow = laptop.insetBy(dx: 40, dy: 40)
         let externalWindow = external.insetBy(dx: 40, dy: 40)
         let screens = [external, laptop]
-        XCTAssertTrue(NativeMenuOwnerProbe.focusIsElsewhere(
-            target: external, screens: screens, focusedWindow: builtInWindow
-        ))
-        XCTAssertTrue(NativeMenuOwnerProbe.focusIsElsewhere(
-            target: laptop, screens: screens, focusedWindow: externalWindow
-        ))
-        for window in [externalWindow, .zero, builtInWindow.offsetBy(dx: 4_000, dy: 0),
-                       builtInWindow.offsetBy(dx: 0, dy: -100)] {
-            XCTAssertFalse(NativeMenuOwnerProbe.focusIsElsewhere(
-                target: external, screens: screens, focusedWindow: window
-            ))
+        XCTAssertEqual(NativeMenuOwnerProbe.focus(
+            on: external, screens: screens, focusedWindow: builtInWindow
+        ), .elsewhere)
+        XCTAssertEqual(NativeMenuOwnerProbe.focus(
+            on: laptop, screens: screens, focusedWindow: externalWindow
+        ), .elsewhere)
+        for window in [externalWindow, builtInWindow.offsetBy(dx: 0, dy: -100)] {
+            XCTAssertEqual(NativeMenuOwnerProbe.focus(
+                on: external, screens: screens, focusedWindow: window
+            ), .local)
         }
-        XCTAssertFalse(NativeMenuOwnerProbe.focusIsElsewhere(
-            target: external, screens: [external], focusedWindow: builtInWindow
-        ))
+        XCTAssertEqual(NativeMenuOwnerProbe.focus(
+            on: external, screens: [external], focusedWindow: builtInWindow
+        ), .local)
+    }
+
+    func testUnreadableFocusIsDistinctFromAWindowOnThePillDisplay() {
+        let offscreen = laptop.offsetBy(dx: 4000, dy: 0)
+        for window: CGRect? in [nil, .zero, .null, .infinite, offscreen] {
+            XCTAssertEqual(NativeMenuOwnerProbe.focus(
+                on: external, screens: [external, laptop], focusedWindow: window
+            ), .unknown)
+        }
     }
 
     func testMenuOwnerChangeInvalidatesEvenAnIncompleteMeasurement() {

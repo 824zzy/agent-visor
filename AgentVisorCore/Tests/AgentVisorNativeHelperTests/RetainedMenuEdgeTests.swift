@@ -1,4 +1,5 @@
 import AppKit
+import AgentVisorCore
 import XCTest
 @testable import AgentVisorNativeHelper
 
@@ -8,12 +9,13 @@ final class RetainedMenuEdgeTests: XCTestCase {
     private var policy = RetainedMenuEdge()
 
     private func resolve(
-        owner: pid_t? = nil, edge: CGFloat? = nil, inactive: Bool = true,
+        owner: pid_t? = nil, edge: CGFloat? = nil, focus: NativeMenuOwnerProbe.Focus = .elsewhere,
+        now: TimeInterval = 0,
         display: UInt32 = 3, frame: CGRect? = nil, trusted: Bool = true, alive: Bool = true
     ) -> CGFloat? {
         policy.resolve(
             displayID: display, screen: frame ?? external, ownerPID: owner, measuredEdge: edge,
-            isInactive: inactive, isTrusted: trusted, ownerAlive: { _ in alive }
+            focus: focus, now: now, isTrusted: trusted, ownerAlive: { _ in alive }
         )
     }
 
@@ -23,8 +25,8 @@ final class RetainedMenuEdgeTests: XCTestCase {
         for menuEnd: CGFloat in [364, 648] {
             for tick in 0...52 {
                 let focused = tick == 0 ? external : laptop
-                let inactive = NativeMenuOwnerProbe.focusIsElsewhere(
-                    target: external, screens: [external, laptop],
+                let focus = NativeMenuOwnerProbe.focus(
+                    on: external, screens: [external, laptop],
                     focusedWindow: focused.insetBy(dx: 40, dy: 40)
                 )
                 // The inactive bar can lose either the hits or just the item frames.
@@ -32,9 +34,11 @@ final class RetainedMenuEdgeTests: XCTestCase {
                     readOwner: { tick.isMultiple(of: 2) ? .owner(42) : .unavailable },
                     readEdge: { _ in tick == 0 ? menuEnd : nil }
                 )
-                let edge = resolve(owner: reading.owner.pid, edge: reading.edge, inactive: inactive)
+                let edge = resolve(
+                    owner: reading.owner.pid, edge: reading.edge, focus: focus, now: Double(tick) * 0.5
+                )
                 tray = NativeMenuController.resolvedTrayEdge(
-                    observed: nil, statusItem: inactive ? nil : 2028, previous: tray,
+                    observed: nil, statusItem: focus == .elsewhere ? nil : 2028, previous: tray,
                     menuRetained: reading.edge == nil && edge != nil
                 )
                 let bounds = NativeMenuController.layoutBounds(
@@ -44,6 +48,91 @@ final class RetainedMenuEdgeTests: XCTestCase {
                 XCTAssertEqual(bounds.leftWidth, 1278 - menuEnd)
                 XCTAssertEqual(bounds.rightWidth, 746)
             }
+        }
+    }
+
+    func testTransientFocusFailuresKeepTheSamePillsInBothLanesAndOverflow() {
+        let widths: [CGFloat] = [108, 98, 143, 143, 143, 112, 86, 68] + Array(repeating: 130, count: 10)
+        let pills = widths.enumerated().map {
+            PillBarPacker.Candidate(id: String($0.offset), pillWidth: $0.element)
+        }
+        var tray: CGFloat?
+        func layout(_ window: CGRect?, at time: TimeInterval) -> PillBarPacker.PackResult {
+            let focus = NativeMenuOwnerProbe.focus(
+                on: external, screens: [external, laptop], focusedWindow: window
+            )
+            // Only the external display reports a readable menu and status item.
+            let readable = window == external
+            let edge = resolve(
+                owner: readable ? 42 : nil, edge: readable ? 372 : nil, focus: focus, now: time
+            )
+            tray = NativeMenuController.resolvedTrayEdge(
+                observed: nil, statusItem: readable ? 2002 : nil, previous: tray,
+                menuRetained: !readable && edge != nil
+            )
+            let bounds = NativeMenuController.layoutBounds(
+                screenFrame: external, visibleFrame: external,
+                measuredAppMenuEdge: edge, measuredTrayEdge: tray
+            )
+            return PillBarPacker.pack(
+                candidates: pills, leftMax: bounds.leftWidth, rightMax: bounds.rightWidth,
+                standardProfile: .init(density: .standard, pillSpacing: 4, widthReduction: 0),
+                pressureProfile: .init(density: .pressure, pillSpacing: 3, widthReduction: 4),
+                overflowPillWidthFor: { _ in 36 }
+            )
+        }
+
+        let baseline = layout(external, at: 0)
+        XCTAssertFalse(baseline.leftVisibleIds.isEmpty)
+        XCTAssertFalse(baseline.rightVisibleIds.isEmpty)
+        XCTAssertFalse(baseline.hiddenIds.isEmpty)
+        let away = laptop.insetBy(dx: 40, dy: 40)
+        let trip: [CGRect?] = [away, nil, .zero, away, external]
+        for (index, window) in (trip + trip).enumerated() {
+            XCTAssertEqual(layout(window, at: Double(index + 1) * 0.5), baseline, "poll \(index + 1)")
+        }
+    }
+
+    func testMissingFocusCannotEstablishOrExtendInactiveStatus() {
+        XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
+        XCTAssertNil(resolve(focus: .unknown, now: 0.1))
+        XCTAssertTrue(policy.hasMeasurement)
+        // The first poll after switching failed. A successful retry can still use the measurement.
+        XCTAssertEqual(resolve(focus: .elsewhere, now: 0.5), 364)
+        XCTAssertEqual(resolve(focus: .unknown, now: 1), 364)
+        XCTAssertEqual(resolve(focus: .unknown, now: 1.75), 364)
+        XCTAssertNil(resolve(focus: .unknown, now: 1.8))
+        XCTAssertFalse(policy.hasMeasurement)
+        XCTAssertNil(resolve(focus: .elsewhere, now: 2))
+    }
+
+    func testConfirmedFocusRefreshesTheGracePeriodButANewMenuDoesNotInheritIt() {
+        XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
+        XCTAssertEqual(resolve(focus: .elsewhere, now: 1), 364)
+        XCTAssertEqual(resolve(focus: .unknown, now: 1.5), 364)
+        XCTAssertEqual(resolve(focus: .elsewhere, now: 2), 364)
+        XCTAssertEqual(resolve(focus: .unknown, now: 3), 364)
+        XCTAssertEqual(resolve(owner: 55, edge: 640, focus: .local, now: 3.1), 640)
+        XCTAssertNil(resolve(focus: .unknown, now: 3.2))
+    }
+
+    func testGraceNeverOverridesInvalidation() {
+        func check(_ invalidate: () -> CGFloat?) {
+            XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
+            XCTAssertEqual(resolve(focus: .elsewhere, now: 1), 364)
+            XCTAssertEqual(resolve(focus: .unknown, now: 1.1), 364)
+            XCTAssertNil(invalidate())
+            XCTAssertNil(resolve(focus: .elsewhere, now: 1.3))
+        }
+        check { resolve(focus: .local, now: 1.2) }
+        check { resolve(owner: 55, focus: .unknown, now: 1.2) }
+        check { resolve(focus: .unknown, now: 1.2, alive: false) }
+        check { resolve(focus: .unknown, now: 1.2, trusted: false) }
+        check { resolve(focus: .unknown, now: 1.2, display: 4) }
+        check { resolve(focus: .unknown, now: 1.2, frame: laptop) }
+        check {
+            policy.reset()
+            return resolve(focus: .unknown, now: 1.2)
         }
     }
 
@@ -58,12 +147,12 @@ final class RetainedMenuEdgeTests: XCTestCase {
 
     func testNegativeOriginKeepsAbsoluteCoordinates() {
         let left = external.offsetBy(dx: -2560, dy: 0)
-        XCTAssertEqual(resolve(owner: 42, edge: -2139.5, inactive: false, frame: left), -2139.5)
+        XCTAssertEqual(resolve(owner: 42, edge: -2139.5, focus: .local, frame: left), -2139.5)
         XCTAssertEqual(resolve(frame: left), -2139.5)
     }
 
     func testFreshMeasurementReplacesOldOwnerEvenWhileInactive() {
-        XCTAssertEqual(resolve(owner: 42, edge: 364, inactive: false), 364)
+        XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
         XCTAssertEqual(resolve(owner: 55, edge: 700), 700)
         XCTAssertEqual(resolve(owner: 55), 700)
         XCTAssertNil(resolve(owner: 42))
@@ -82,12 +171,12 @@ final class RetainedMenuEdgeTests: XCTestCase {
 
     func testUnsafeReadingsDiscardThePreviousBoundary() {
         func check(_ reason: String, _ invalid: () -> CGFloat?) {
-            XCTAssertEqual(resolve(owner: 42, edge: 364, inactive: false), 364)
+            XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
             XCTAssertNil(invalid(), reason)
             XCTAssertNil(resolve(), reason)
         }
 
-        check("unreadable active menu") { resolve(owner: 42, inactive: false) }
+        check("unreadable active menu") { resolve(owner: 42, focus: .local) }
         check("different owner") { resolve(owner: 55) }
         check("terminated owner") { resolve(alive: false) }
         check("trust revoked") { resolve(trusted: false) }
