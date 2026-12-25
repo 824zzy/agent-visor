@@ -65,7 +65,7 @@ Each panel contains one native button. Transparent menu-bar space has no Agent V
 
 Button actions and the Accessibility fallback use the live panel frames. No separate click-geometry cache can outlive its rendered capsule.
 
-The helper measures the application menu on the pill display, system tray, display, and physical notch. It reads the local menu owner's PID from Accessibility hits in the Apple and application menu areas, even when focus is on another display or separate Spaces are disabled. Both hits must identify the same app menu; global focus and window order cannot establish local ownership. The owner is checked again after reading its menu geometry.
+The helper measures the application menu on the pill display, system tray, display, and physical notch. On macOS 27 and later it reads the system tray through Accessibility, because the window list no longer shows status items (see [menu-bar packing](menu-bar-packing.md)). It reads the local menu owner's PID from Accessibility hits in the Apple and application menu areas, even when focus is on another display or separate Spaces are disabled. Both hits must identify the same app menu; global focus and window order cannot establish local ownership. The owner is checked again after reading its menu geometry.
 
 A complete, stable menu reading sets the left lane's boundary. A complete menu measured on another display transfers with 24 points of clearance. The helper rejects crowded source readings.
 
@@ -79,7 +79,7 @@ The helper also retains the last status tray boundary on the same display when m
 
 The shared `PillBarPacker` selects the visible priority prefix and overflow.
 
-Display and application changes trigger immediate layout. A bounded half-second refresh covers menu-title and system-tray changes without rebuilding visible pills.
+Display and application changes trigger immediate layout. A bounded half-second refresh covers menu-title and system-tray changes without rebuilding visible pills. On macOS 27 a tray icon that an already-running app adds can take up to 15 seconds to be noticed.
 
 ## Display and full-screen behavior
 

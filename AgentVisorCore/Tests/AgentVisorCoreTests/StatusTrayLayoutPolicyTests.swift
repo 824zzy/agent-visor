@@ -278,4 +278,124 @@ final class StatusTrayLayoutPolicyTests: XCTestCase {
         XCTAssertNil(afterReliableProbe.pendingContractionEdge)
         XCTAssertNil(afterReliableProbe.pendingContractionSince)
     }
+
+    // macOS 27 draws status items into the menu bar window, so the window list
+    // has none. Items that apps added after Agent Visor sit left of its icon.
+    func testEmptyWindowListUsesAccessibilityItemsLeftOfOwnIcon() {
+        let display = CGRect(x: 0, y: 0, width: 2_560, height: 1_440)
+        let accessibilityFrames = [
+            CGRect(x: 1_830, y: 2, width: 50, height: 24),
+            CGRect(x: 1_878, y: 1, width: 42, height: 26),
+            CGRect(x: 1_926, y: 2, width: 24, height: 24),
+            CGRect(x: 1_956, y: 2, width: 34, height: 24),
+        ]
+
+        XCTAssertEqual(
+            StatusTrayLayoutPolicy.resolvedLeftEdge(
+                targetScreenRect: display,
+                windowListFrames: [],
+                accessibilityFrames: { accessibilityFrames },
+                ownItemMinX: 1_926
+            ),
+            1_830
+        )
+    }
+
+    // Without Accessibility, macOS 27 offers no status item evidence at all.
+    // Agent Visor's own icon is the last known tray boundary.
+    func testNoStatusItemEvidenceFallsBackToOwnIcon() {
+        let display = CGRect(x: 0, y: 0, width: 2_560, height: 1_440)
+
+        XCTAssertEqual(
+            StatusTrayLayoutPolicy.resolvedLeftEdge(
+                targetScreenRect: display,
+                windowListFrames: [],
+                accessibilityFrames: { [] },
+                ownItemMinX: 1_926
+            ),
+            1_926
+        )
+    }
+
+    // Accessibility reports each item where its menu bar is drawn. Items on
+    // the built-in display below must not narrow the external pill display.
+    func testAccessibilityItemsOnAnotherDisplayDoNotNarrowPillDisplay() {
+        let externalDisplay = CGRect(x: 0, y: 0, width: 2_560, height: 1_440)
+        let builtInItems = [
+            CGRect(x: 1_700, y: 1_442, width: 50, height: 24),
+            CGRect(x: 1_760, y: 1_442, width: 24, height: 24),
+        ]
+
+        XCTAssertEqual(
+            StatusTrayLayoutPolicy.resolvedLeftEdge(
+                targetScreenRect: externalDisplay,
+                windowListFrames: [],
+                accessibilityFrames: { builtInItems },
+                ownItemMinX: 1_926
+            ),
+            1_926
+        )
+    }
+
+    // The reader skips the helper's own process, so its icon arrives as
+    // ownItemMinX. Right after a restart that icon is the leftmost item.
+    func testOwnIconLeftOfMeasuredItemsStillBoundsTheTray() {
+        let display = CGRect(x: 0, y: 0, width: 2_560, height: 1_440)
+        let otherItems = [
+            CGRect(x: 1_830, y: 2, width: 50, height: 24),
+            CGRect(x: 1_878, y: 1, width: 42, height: 26),
+        ]
+
+        XCTAssertEqual(
+            StatusTrayLayoutPolicy.resolvedLeftEdge(
+                targetScreenRect: display,
+                windowListFrames: [],
+                accessibilityFrames: { otherItems },
+                ownItemMinX: 1_800
+            ),
+            1_800
+        )
+    }
+
+    // Before macOS 27 the window list still lists status item windows.
+    func testWindowListItemsBoundTheTrayWithoutAccessibility() {
+        let display = CGRect(x: 0, y: 0, width: 2_560, height: 1_440)
+        let windowListFrames = [
+            CGRect(x: 1_830, y: 0, width: 50, height: 30),
+            CGRect(x: 1_926, y: 0, width: 24, height: 30),
+        ]
+
+        XCTAssertEqual(
+            StatusTrayLayoutPolicy.resolvedLeftEdge(
+                targetScreenRect: display,
+                windowListFrames: windowListFrames,
+                accessibilityFrames: {
+                    XCTFail("A visible status item should avoid a background scan")
+                    return []
+                },
+                ownItemMinX: 1_926
+            ),
+            1_830
+        )
+    }
+
+    // A frame on the pill display but not in the tray (taller than a menu
+    // bar, or on the application-menu half) is not a status item.
+    func testFramesOutsideTheTrayOnThePillDisplayAreIgnored() {
+        let display = CGRect(x: 0, y: 0, width: 2_560, height: 1_440)
+        let notTrayItems = [
+            CGRect(x: 1_500, y: 0, width: 300, height: 400),
+            CGRect(x: 600, y: 2, width: 50, height: 24),
+        ]
+
+        XCTAssertEqual(
+            StatusTrayLayoutPolicy.resolvedLeftEdge(
+                targetScreenRect: display,
+                windowListFrames: [],
+                accessibilityFrames: { notTrayItems },
+                ownItemMinX: 1_926
+            ),
+            1_926
+        )
+    }
 }
