@@ -21,6 +21,7 @@ import type {
 } from "../resume.js";
 import type { FreshProcessInventory, ProcessRecord, ProviderEnvironment } from "./environment.js";
 import type { ProcessProvenance } from "./process-provenance.js";
+import { installedCodexBundleExecutables } from "./codex-executables.js";
 import { codexInstanceID, codexThreadReference } from "./codex-instances.js";
 
 const fullThreadID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -566,7 +567,7 @@ function isTrustedCodexExecutable(executable: string, home: string): boolean {
     if (realpathSync(executable) !== executable) return false;
     return [
       path.join(home, ".local", "bin", "codex"),
-      "/Applications/ChatGPT.app/Contents/Resources/codex",
+      ...installedCodexBundleExecutables,
       "/opt/homebrew/bin/codex",
       "/usr/local/bin/codex",
     ].some((candidate) => {

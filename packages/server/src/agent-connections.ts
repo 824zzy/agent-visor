@@ -1,6 +1,7 @@
 import { accessSync, constants, existsSync, readFileSync, readdirSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { installedCodexBundleExecutables } from "./providers/codex-executables.js";
 
 export type AgentConnection = {
   id: "claude" | "codex" | "cursor" | "auggie" | "pi" | "antigravity";
@@ -55,7 +56,7 @@ export class AgentConnectionsRepository {
     }, {
       id: "codex", name: "Codex", control: "toggle",
       available: exists(codexRoot) || executableAvailable(
-        this.options.home, "codex", ["/Applications/Codex.app/Contents/Resources/codex"],
+        this.options.home, "codex", installedCodexBundleExecutables,
       ),
       installed: hasInstalledHook(path.join(codexRoot, "hooks.json"), "agent-visor-codex-state.py"),
     }, {
