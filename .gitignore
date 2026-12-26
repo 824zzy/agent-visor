@@ -11,10 +11,12 @@ xcuserdata/
 # Swift Package Manager
 .build/
 Package.resolved
-!AgentVisor.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
 # CocoaPods
 Pods/
+
+# Python provider hook tests
+__pycache__/
 
 # macOS
 .DS_Store

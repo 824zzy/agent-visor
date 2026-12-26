@@ -37,7 +37,6 @@ mkdir -p \
     "$TEMP_ROOT/config" \
     "$TEMP_ROOT/docs" \
     "$TEMP_ROOT/Casks" \
-    "$TEMP_ROOT/build/derived/SourcePackages/artifacts/sparkle/Sparkle/bin" \
     "$TEMP_ROOT/.sparkle-keys"
 
 for relative_path in \
@@ -104,11 +103,12 @@ EOF
 # A deterministic signing-tool stub keeps this test independent of a local
 # Sparkle checkout while still proving that create-release emits an Ed25519
 # appcast signature instead of using AV_ALLOW_UNSIGNED_APPCAST.
-cat > "$TEMP_ROOT/build/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update" <<'EOF'
+cat > "$TEMP_ROOT/scripts/sparkle-tool.sh" <<'EOF'
 #!/bin/bash
+[[ "$#" == 4 && "$1" == sign_update && "$2" == --ed-key-file && -f "$3" && -s "$4" ]] || exit 1
 printf '%s\n' 'sparkle:edSignature="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="'
 EOF
-chmod 700 "$TEMP_ROOT/build/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
+chmod 700 "$TEMP_ROOT/scripts/sparkle-tool.sh"
 printf '%s\n' 'synthetic private key for the isolated dry-run test' \
     > "$TEMP_ROOT/.sparkle-keys/eddsa_private_key"
 chmod 600 "$TEMP_ROOT/.sparkle-keys/eddsa_private_key"
@@ -138,7 +138,6 @@ unset AV_ALLOW_DIRTY_RELEASE AV_ALLOW_UNPUSHED_RELEASE AV_ALLOW_UNSIGNED_APPCAST
 
 if ! AV_RELEASE_DRY_RUN=1 \
     AV_ALLOW_ADHOC_BRIDGE_RELEASE=1 \
-    AV_RELEASE_DERIVED="$TEMP_ROOT/build/derived" \
     AV_RELEASE_NOTES_HTML='<ul><li>isolated dry-run test</li></ul>' \
     AV_RELEASE_NOTES_MARKDOWN='isolated dry-run test' \
     "$TEMP_ROOT/scripts/create-release.sh" > "$OUTPUT_PATH" 2>&1; then

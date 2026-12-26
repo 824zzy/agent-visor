@@ -24,7 +24,7 @@ verify=.agents/skills/verify-agent-visor/scripts/verify.mjs
 For a single app append `--provider codex`, `--provider claude` or `--provider antigravity` to each command. Compare the reports' build hashes and process IDs. Require READY then PASS for each requested provider. If an app is unavailable, report that provider as inconclusive and still run the others. A capped search can still prove a leak.
 
 1. Confirm a running app under /Applications and tie it or its bundled backend to the profile via open files. Read the independent references below before and after the observation.
-2. Send only an empty search to the private Alfred socket owned by this daemon. Compare by ID and verify the Open action ID, source and displayed owner. Use no focus or history actions.
+2. Send only an empty search to the private Alfred socket owned by this daemon. For display titles, use the first nonempty line and collapse whitespace within it. Compare by ID and verify the Open action ID, source and displayed owner. Use no focus or history actions.
 3. Match each sampled helper control by Accessibility identifier and window geometry. Record the number of exact distinct title matches in the provider's accessible windows as supplemental evidence.
 4. Read `expected`, `matched`, `excluded`, `issues`, `pillsChecked` and `window.distinctTitleMatches` in the report. A zero in either UI field means no such corroboration. Never infer that every session is rendered or that clicking it works.
 

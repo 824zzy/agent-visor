@@ -33,10 +33,18 @@ export function query(file, sql, run = execFileSync) {
   return JSON.parse(output.trim() || "[]");
 }
 
+// Search and native pills expose one line, even if a provider stores a whole prompt.
+export function displayTitle(text) {
+  for (const line of text.split(/[\r\n\v\f\u0085\u2028\u2029]/u)) {
+    if (line.trim()) return line.trim().split(/\s+/u).join(" ");
+  }
+  throw new Error("Missing display title");
+}
+
 function active(id, title, cwd, folders = 1) {
   check(typeof title === "string" && title.trim() && (!cwd || isAbsolute(cwd)));
   const project = cwd ? (basename(cwd) || cwd) + (folders > 1 ? " +" + (folders - 1) : "") : "";
-  return { id, title: title.trim(), cwd: cwd || "", project };
+  return { id, title: displayTitle(title), cwd: cwd || "", project };
 }
 
 function codex() {

@@ -11,20 +11,20 @@ if [[ "$EXPECTED_VERSION" != "2.9.4" ]]; then
     echo "ERROR: canonical release version drifted: $EXPECTED_VERSION" >&2
     exit 1
 fi
-if [[ "$EXPECTED_BUILD" != "63" ]]; then
+if [[ "$EXPECTED_BUILD" != "70" ]]; then
     echo "ERROR: canonical release build drifted: $EXPECTED_BUILD" >&2
     exit 1
 fi
 
-if [[ "$(release_assert_coordinates "$PROJECT_DIR" 2.9.4 63)" != $'2.9.4\t63' ]]; then
+if [[ "$(release_assert_coordinates "$PROJECT_DIR" 2.9.4 70)" != $'2.9.4\t70' ]]; then
     echo "ERROR: canonical release coordinates were not resolved" >&2
     exit 1
 fi
-if release_assert_coordinates "$PROJECT_DIR" 2.9.5 63 >/dev/null 2>&1; then
+if release_assert_coordinates "$PROJECT_DIR" 2.9.5 70 >/dev/null 2>&1; then
     echo "ERROR: a mismatched release version was accepted" >&2
     exit 1
 fi
-if release_assert_coordinates "$PROJECT_DIR" 2.9.4 62 >/dev/null 2>&1; then
+if release_assert_coordinates "$PROJECT_DIR" 2.9.4 69 >/dev/null 2>&1; then
     echo "ERROR: a mismatched release build was accepted" >&2
     exit 1
 fi
@@ -60,4 +60,4 @@ if ! grep -Fq '"version": "2.9.4"' "$PROJECT_DIR/package-lock.json"; then
     exit 1
 fi
 
-echo "Release version policy PASS: 2.9.4/build 63"
+echo "Release version policy PASS: 2.9.4/build 70"

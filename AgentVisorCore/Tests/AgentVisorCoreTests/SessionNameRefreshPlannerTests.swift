@@ -26,19 +26,6 @@ final class SessionNameRefreshPlannerTests: XCTestCase {
         )
     }
 
-    func testSessionStoreUsesTranscriptTitlePrecedencePolicy() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-
-        XCTAssertTrue(source.contains("SessionTranscriptTitlePolicy.preferredName("))
-    }
-
     func testChangedResolvedNameProducesUpdate() {
         let changes = SessionNameRefreshPlanner.changes(
             candidates: [

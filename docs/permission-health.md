@@ -141,35 +141,16 @@ gesture state.
 
 ## Installation Identity
 
-The release experience assumes `/Applications/Agent Visor.app`. Development
-artifacts use a separate identity:
+The release runs from `/Applications/Agent Visor.app` with the bundle identifier
+`com.824zzy.AgentVisor`. Electron development uses the local Electron executable
+and `Agent Visor Native Helper.app` (identifier `AgentVisorNativeHelper`).
+Grant Accessibility to the running helper when prompted. The helper performs
+the native menu and focus operations.
 
-| Artifact | Release | Development |
-| --- | --- | --- |
-| App name | `Agent Visor` | `Agent Visor Dev` |
-| Bundle | `Agent Visor.app` | `Agent Visor Dev.app` |
-| Running path | `/Applications/Agent Visor.app` | `/Applications/Agent Visor Dev.app` |
-| Bundle identifier | `com.824zzy.AgentVisor` | `com.824zzy.AgentVisor.Dev` |
-| Icon | Production icon | Production icon with a visible `DEV` badge |
-| Runtime helper | Not distributed | `AgentVisorDevCodexRuntime` |
-
-This is not a cosmetic suffix. Accessibility authorization follows the running
-app's code identity, so Debug must not reuse the release bundle identifier.
-Permission UI names the exact visible row and running bundle path, allowing
-developers to grant `Agent Visor Dev` without guessing which `Agent Visor`
-entry macOS represents.
-
-`scripts/dev-build.sh` treats the Xcode build product as an intermediate
-artifact. It stops the previous development process, replaces the stable app in
-`/Applications`, registers that copy with LaunchServices, and launches it.
-`AV_DEV_INSTALL_DIR` may override the destination on a machine where
-`/Applications` is not writable, but the selected directory must remain stable
-across rebuilds. The transient DerivedData or `/tmp` app must never be launched
-or added to Accessibility.
-
-Release and development variants are not designed to run simultaneously.
-Development work should stop the installed release before launching Debug; the
-shared session hooks and menu-bar ownership remain single-owner resources.
+For a stable development signature, set up the local certificate once with
+`scripts/dev-sign-setup.sh` and use
+`AV_NATIVE_HELPER_SIGNING_MODE=local-dev npm run dev:desktop`.
+Quit the previous instance first. The app, hooks and menu share a single owner.
 
 Version 2.4.7 remains ad-hoc only as the updater bridge. Starting with 2.4.8,
 public releases use the dedicated `AgentVisor Release` self-signed certificate.

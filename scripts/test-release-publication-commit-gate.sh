@@ -33,7 +33,6 @@ mkdir -p \
     "$TEMP_ROOT/config" \
     "$TEMP_ROOT/docs" \
     "$TEMP_ROOT/Casks" \
-    "$TEMP_ROOT/build/derived/SourcePackages/artifacts/sparkle/Sparkle/bin" \
     "$TEMP_ROOT/.sparkle-keys"
 
 for relative_path in \
@@ -93,11 +92,12 @@ cat > "$TEMP_ROOT/docs/appcast.xml" <<'EOF'
 </rss>
 EOF
 
-cat > "$TEMP_ROOT/build/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update" <<'EOF'
+cat > "$TEMP_ROOT/scripts/sparkle-tool.sh" <<'EOF'
 #!/bin/bash
+[[ "$#" == 4 && "$1" == sign_update && "$2" == --ed-key-file && -f "$3" && -s "$4" ]] || exit 1
 printf '%s\n' 'sparkle:edSignature="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="'
 EOF
-chmod 700 "$TEMP_ROOT/build/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
+chmod 700 "$TEMP_ROOT/scripts/sparkle-tool.sh"
 printf '%s\n' 'synthetic private key for the publication commit-gate test' \
     > "$TEMP_ROOT/.sparkle-keys/eddsa_private_key"
 chmod 600 "$TEMP_ROOT/.sparkle-keys/eddsa_private_key"
@@ -176,7 +176,6 @@ run_publisher() {
     AV_ALLOW_ADHOC_BRIDGE_RELEASE=1 \
     AV_ALLOW_UNPUSHED_RELEASE=1 \
     AV_RELEASE_GIT_SSH_COMMAND=local-test \
-    AV_RELEASE_DERIVED="$TEMP_ROOT/build/derived" \
     AV_RELEASE_NOTES_HTML='<ul><li>publication commit-gate test</li></ul>' \
     AV_RELEASE_NOTES_MARKDOWN='publication commit-gate test' \
     AV_RELEASE_GH_TOKEN='local-test-token' \
@@ -213,7 +212,6 @@ fi
 # those files creates the required pre-matched shape for a real publication.
 if ! AV_RELEASE_DRY_RUN=1 \
     AV_ALLOW_ADHOC_BRIDGE_RELEASE=1 \
-    AV_RELEASE_DERIVED="$TEMP_ROOT/build/derived" \
     AV_RELEASE_NOTES_HTML='<ul><li>publication commit-gate test</li></ul>' \
     AV_RELEASE_NOTES_MARKDOWN='publication commit-gate test' \
     "$TEMP_ROOT/scripts/create-release.sh" > "$OUTPUT_PATH" 2>&1; then

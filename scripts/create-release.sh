@@ -24,7 +24,6 @@ BUILD_DIR="$PROJECT_DIR/build"
 EXPORT_PATH="$BUILD_DIR/export"
 RELEASE_DIR="$PROJECT_DIR/releases"
 KEYS_DIR="$PROJECT_DIR/.sparkle-keys"
-RELEASE_DERIVED="${AV_RELEASE_DERIVED:-/tmp/av-release-build}"
 
 # GitHub repository (owner/repo format).
 GITHUB_REPO="824zzy/agent-visor"
@@ -478,33 +477,8 @@ echo ""
 # ============================================
 echo "=== Step 4: Signing for Sparkle ==="
 
-# Find Sparkle tools. After building in Xcode, these live under DerivedData.
-SPARKLE_SIGN=""
-
-POSSIBLE_PATHS=(
-    "$RELEASE_DERIVED/SourcePackages/artifacts/sparkle/Sparkle/bin"
-    "$HOME/Library/Developer/Xcode/DerivedData/AgentVisor-*/SourcePackages/artifacts/sparkle/Sparkle/bin"
-)
-
-for path_pattern in "${POSSIBLE_PATHS[@]}"; do
-    for path in $path_pattern; do
-        if [ -x "$path/sign_update" ]; then
-            SPARKLE_SIGN="$path/sign_update"
-            break 2
-        fi
-    done
-done
-
 SPARKLE_SIGNATURE=""
-if [ -z "$SPARKLE_SIGN" ]; then
-    echo "ERROR: Could not find Sparkle tools (sign_update)."
-    echo "       Open the project in Xcode once so Swift Package Manager fetches Sparkle,"
-    echo "       then re-run this script."
-    if [ "${AV_ALLOW_UNSIGNED_APPCAST:-0}" != "1" ]; then
-        exit 1
-    fi
-    echo "WARNING: continuing without Sparkle signature because AV_ALLOW_UNSIGNED_APPCAST=1."
-elif [ ! -f "$KEYS_DIR/eddsa_private_key" ]; then
+if [ ! -f "$KEYS_DIR/eddsa_private_key" ]; then
     echo "ERROR: No Sparkle private key at $KEYS_DIR/eddsa_private_key"
     echo "       Run ./scripts/generate-keys.sh first."
     if [ "${AV_ALLOW_UNSIGNED_APPCAST:-0}" != "1" ]; then
@@ -514,7 +488,7 @@ elif [ ! -f "$KEYS_DIR/eddsa_private_key" ]; then
 else
     require_private_key_security "$KEYS_DIR/eddsa_private_key"
     echo "Signing ZIP for Sparkle..."
-    SPARKLE_SIGNATURE_RAW=$("$SPARKLE_SIGN" --ed-key-file "$KEYS_DIR/eddsa_private_key" "$ZIP_PATH")
+    SPARKLE_SIGNATURE_RAW=$("$SCRIPT_DIR/sparkle-tool.sh" sign_update --ed-key-file "$KEYS_DIR/eddsa_private_key" "$ZIP_PATH")
     SPARKLE_SIGNATURE=$(printf "%s" "$SPARKLE_SIGNATURE_RAW" | sed -E 's/[[:space:]]+length="[^"]+"//g')
     if [ -z "$SPARKLE_SIGNATURE" ]; then
         echo "ERROR: Sparkle sign_update returned an empty signature."

@@ -177,7 +177,7 @@ set_plist_string LSMinimumSystemVersion "$AGENT_VISOR_MIN_MACOS" "$INFO"
 set_plist_string NSAppleEventsUsageDescription "$AGENT_VISOR_APPLE_EVENTS_USAGE_DESCRIPTION" "$INFO"
 set_plist_bool LSUIElement false "$INFO"
 
-ICON_SOURCE="$ROOT/AgentVisor/Assets.xcassets/AppIcon.appiconset"
+ICON_SOURCE="$ROOT/packages/desktop/assets/AppIcon.appiconset"
 ICONSET="$OUTPUT/AgentVisor.iconset"
 rm -rf "$ICONSET"
 mkdir -p "$ICONSET"
@@ -266,11 +266,12 @@ for integration in \
     agent-visor-antigravity-state.py \
     agent-visor-state-auggie.sh \
     agent-visor-pi.ts.txt; do
-    if [[ ! -f "$ROOT/AgentVisor/Resources/$integration" ]]; then
+    if [[ ! -f "$ROOT/integrations/hooks/$integration" ]]; then
         echo "ERROR: integration resource is missing: $integration" >&2
         exit 1
     fi
-    cp "$ROOT/AgentVisor/Resources/$integration" "$RESOURCES/AgentIntegrations/$integration"
+    cp "$ROOT/integrations/hooks/$integration" "$RESOURCES/AgentIntegrations/$integration"
+    cmp "$ROOT/integrations/hooks/$integration" "$RESOURCES/AgentIntegrations/$integration"
 done
 
 codesign --force --deep --options runtime "${CODESIGN_TIMESTAMP[@]}" \

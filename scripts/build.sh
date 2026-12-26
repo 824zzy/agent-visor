@@ -7,8 +7,6 @@
 # identity or a Developer ID Application identity plus AV_RELEASE_TEAM_ID.
 # Ad-hoc artifacts are for local and CI validation only.
 # The Swift 2.6.1 rollback builder lives at scripts/build-swift-legacy.sh.
-# Its xcodebuild path still uses -onlyUsePackageVersionsFromResolvedFile and
-# CODE_SIGN_STYLE=Manual and CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,7 +17,6 @@ APP_NAME="Agent Visor.app"
 SIGNING_IDENTITY="${AV_RELEASE_SIGN_IDENTITY:-}"
 TEAM_IDENTIFIER="${AV_RELEASE_TEAM_ID:-}"
 RELEASE_SIGNING_CONFIG="$PROJECT_DIR/config/release-signing.env"
-RELEASE_DERIVED="${AV_RELEASE_DERIVED:-/tmp/av-release-build}"
 
 source "$SCRIPT_DIR/lib/release-build-mode.sh"
 source "$SCRIPT_DIR/lib/release-version.sh"
@@ -62,21 +59,8 @@ echo "Version: $VERSION (build $BUILD)"
 echo "Signing mode: $BUILD_MODE"
 echo "Output: $EXPORT_PATH/$APP_NAME"
 
-# Resolve the pinned Swift package graph into the release DerivedData path.
-# The Electron app does not link Sparkle, but create-release.sh uses Sparkle's
-# pinned sign_update binary from this graph to sign the archive metadata.
-xcodebuild \
-    -resolvePackageDependencies \
-    -project "$PROJECT_DIR/AgentVisor.xcodeproj" \
-    -scheme AgentVisor \
-    -derivedDataPath "$RELEASE_DERIVED" \
-    -onlyUsePackageVersionsFromResolvedFile
-
-SPARKLE_SIGN="$RELEASE_DERIVED/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
-if [[ ! -x "$SPARKLE_SIGN" ]]; then
-    echo "ERROR: pinned Sparkle sign_update was not resolved at: $SPARKLE_SIGN" >&2
-    exit 1
-fi
+# Exercise the same pinned tool the publisher uses, without reading a key.
+"$SCRIPT_DIR/sparkle-tool.sh" sign_update --help >/dev/null
 
 rm -rf "$EXPORT_PATH"
 mkdir -p "$EXPORT_PATH"

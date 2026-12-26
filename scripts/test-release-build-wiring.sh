@@ -25,8 +25,13 @@ require_source 'config/release-signing.env' \
     "build.sh does not load the pinned self-signed release identity"
 require_source 'AGENT_VISOR_RELEASE_CERT_SHA1' \
     "build.sh does not verify the pinned self-signed certificate"
-require_source 'CODE_SIGN_STYLE=Manual' \
-    "build.sh does not configure manual Developer ID signing"
+require_source 'sparkle-tool.sh" sign_update' \
+    "build.sh does not check the pinned appcast signer"
+if grep -En 'xcodebuild|AgentVisor[.]xcodeproj|AgentVisor/(Resources|Assets)' \
+    "$BUILD_SCRIPT" "$PACKAGER_SCRIPT" "$SCRIPT_DIR/sparkle-tool.sh"; then
+    echo "ERROR: packaging depends on the retired desktop project" >&2
+    exit 1
+fi
 require_source 'verify-stable-release-signature.sh' \
     "build.sh does not validate stable signed output"
 require_source 'for local and CI validation only' \
@@ -105,6 +110,16 @@ if grep -Fq 'release_load_version_config' "$LEGACY_SCRIPT" \
 fi
 if ! grep -Fq 'release_load_version_config "$PROJECT_DIR"' "$SCRIPT_DIR/build-native-helper.sh"; then
     echo "ERROR: native helper builder does not source the configured minimum macOS version" >&2
+    exit 1
+fi
+
+# Cached signer archives must be verified before extraction, even offline.
+cache="$(mktemp -d)"
+trap 'rm -rf "$cache"' EXIT
+printf 'invalid' > "$cache/Sparkle-2.9.0.zip"
+if AV_RELEASE_DERIVED="$cache" "$SCRIPT_DIR/sparkle-tool.sh" sign_update --help >"$cache/result" 2>&1 \
+    || ! grep -Fq 'Sparkle checksum mismatch' "$cache/result"; then
+    echo "ERROR: corrupt Sparkle archive did not fail checksum validation" >&2
     exit 1
 fi
 

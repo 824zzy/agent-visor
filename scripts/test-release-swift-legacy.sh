@@ -70,6 +70,11 @@ for archive in \
 done
 
 APP_PATH="$OUTPUT_PATH/Agent Visor.app"
+source "$PROJECT_DIR/config/release-signing.env"
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP_PATH/Contents/Info.plist")" != "$AGENT_VISOR_SPARKLE_PUBLIC_KEY" ]]; then
+    echo "ERROR: appcast public key differs from the shipped rollback client" >&2
+    exit 1
+fi
 APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
 APP_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Contents/Info.plist")"
 if [[ "$APP_VERSION" != "$EXPECTED_VERSION" || "$APP_BUILD" != "$EXPECTED_BUILD" ]]; then

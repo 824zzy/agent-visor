@@ -88,14 +88,14 @@ final class BrandIdentityAuditTests: XCTestCase {
             branding.contains("loggerSubsystem = \"\(subsystem)\"")
         )
 
-        let appRoot = repositoryRoot.appendingPathComponent("AgentVisor")
+        let appRoot = repositoryRoot.appendingPathComponent("AgentVisorCore/Sources")
         let enumerator = FileManager.default.enumerator(
             at: appRoot,
             includingPropertiesForKeys: [.isRegularFileKey]
         )
         var violations: [String] = []
         while let fileURL = enumerator?.nextObject() as? URL {
-            guard fileURL.pathExtension == "swift",
+            guard fileURL.pathExtension == "swift", fileURL.lastPathComponent != "AppBranding.swift",
                   let source = try? String(contentsOf: fileURL)
             else {
                 continue

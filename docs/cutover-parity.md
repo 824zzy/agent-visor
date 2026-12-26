@@ -184,6 +184,9 @@ parity or release evidence.
 
 ## Legacy Swift retention
 
+The [desktop retirement decision](adr/0002-retire-swift-desktop.md) separates
+the old application source from the signed rollback artifact.
+
 Retain the signed Swift v2.6.1 application and its public download while the
 2.7.0 cutover rollback window is open. Remove the rollback artifact only after
 the stable Electron release has completed its approved rollback review.

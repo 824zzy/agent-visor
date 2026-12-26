@@ -1,12 +1,6 @@
 #!/bin/bash
-# One-time setup: create a stable self-signed code-signing cert in your
-# login keychain. After this, scripts/dev-build.sh signs debug builds with
-# the cert and macOS TCC permission grants persist across rebuilds.
-#
-# No Apple Developer account required. The cert is self-signed and never
-# leaves your machine. macOS Gatekeeper still treats your debug build as
-# "unknown developer" — but you launch via `open ...app` so Gatekeeper
-# isn't in the picture for local dev.
+# Create a stable self-signed identity for the native helper. Reusing the
+# identity keeps macOS permission grants stable across development rebuilds.
 #
 # Idempotent: re-running detects an existing cert and exits cleanly.
 #
@@ -19,7 +13,7 @@ KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
 if security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | grep -q "\"$CERT_NAME\""; then
     echo "Code-signing cert '$CERT_NAME' is already in your login keychain. Nothing to do."
-    echo "Next: run scripts/dev-build.sh for debug builds."
+    echo "Next: run AV_NATIVE_HELPER_SIGNING_MODE=local-dev npm run dev:desktop."
     exit 0
 fi
 
@@ -77,7 +71,7 @@ security add-trusted-cert -r trustRoot -p codeSign \
 
 if security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | grep -q "\"$CERT_NAME\""; then
     echo "==> Done. '$CERT_NAME' is in your login keychain."
-    echo "==> Now run scripts/dev-build.sh for debug builds."
+    echo "==> Now run AV_NATIVE_HELPER_SIGNING_MODE=local-dev npm run dev:desktop."
     echo
     echo "First time codesign uses the key, macOS may ask for your login password."
     echo "Click 'Always Allow' so future builds run unattended."

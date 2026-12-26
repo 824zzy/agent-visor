@@ -29,18 +29,4 @@ final class ClaudeHostedSessionOriginPolicyTests: XCTestCase {
             .terminal
         )
     }
-
-    func testSessionStoreClassifiesNoTTYOwnershipWithDetectedHost() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-
-        XCTAssertTrue(source.contains("ClaudeHostedSessionOriginPolicy.origin("))
-        XCTAssertTrue(source.contains("terminalHost: host"))
-    }
 }

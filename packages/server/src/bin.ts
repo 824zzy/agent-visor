@@ -92,7 +92,7 @@ await runDaemon(async (lifetime) => {
   };
   const settingsDomain = process.env.AGENT_VISOR_SETTINGS_DOMAIN ?? "com.824zzy.AgentVisor.Dev";
   const integrationResources = process.env.AGENT_VISOR_INTEGRATIONS_DIR ?? path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)), "../../../AgentVisor/Resources",
+    path.dirname(fileURLToPath(import.meta.url)), "../../../integrations/hooks",
   );
   const settings = await SettingsRepository.open({
     root: dataRoot,

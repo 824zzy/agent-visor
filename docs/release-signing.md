@@ -168,6 +168,20 @@ ad-hoc validation artifact, not a publishable release.
    commit. The script verifies that generated cask and appcast metadata match
    the committed files before publication.
 
+### Appcast tools
+
+Build, signing and key setup use `scripts/sparkle-tool.sh`. It downloads
+Sparkle 2.9.0 from the upstream release, verifies the SHA-256 checksum from
+the pinned Swift package manifest and extracts a fresh tool for each invocation.
+The ZIP cache defaults to `build/release-tools`. Set `AV_RELEASE_DERIVED` to
+override that directory. A checksum mismatch stops the command. Check the
+archive against upstream before replacing it.
+
+The public key in `config/release-signing.env` matches the client embedded in
+the signed v2.6.1 ZIP. The rollback test checks this directly. Reuse the
+existing private key for releases. Generating a replacement would break
+updates for those clients.
+
 ### Electron Update Behavior
 
 The Electron updater accepts only a newer three-part appcast version with a

@@ -358,7 +358,7 @@ async function startDaemon(): Promise<{ process: ChildProcess; url: string }> {
       AGENT_VISOR_INTEGRATIONS_DIR: process.env.AGENT_VISOR_INTEGRATIONS_DIR
         ?? integrationResourcesPath(
           process.resourcesPath,
-          path.resolve(directory, "../../../AgentVisor/Resources"),
+          path.resolve(directory, "../../../integrations/hooks"),
         ),
       AGENT_VISOR_SETTINGS_DOMAIN: app.isPackaged
         ? "com.824zzy.AgentVisor"
