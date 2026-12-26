@@ -10,6 +10,10 @@ final class NativeMenuLayoutTransitionTests: XCTestCase {
     }
     private var reordered: [NativeMenuPanelTarget: CGRect] { [a: initial[b]!, b: initial[a]!] }
 
+    private var shifted: [NativeMenuPanelTarget: CGRect] {
+        initial.mapValues { $0.offsetBy(dx: 84, dy: 0) }
+    }
+
     func testClickAcknowledgmentKeepsTheClickedTargetAndItsNeighborsInPlace() {
         var state = NativeMenuLayoutTransition()
         _ = update(&state, initial, now: 0)
@@ -21,21 +25,21 @@ final class NativeMenuLayoutTransitionTests: XCTestCase {
         XCTAssertEqual(update(&state, reordered, pointer: CGPoint(x: 92, y: 12), now: 10).frames, initial)
     }
 
-    func testItWaitsAfterLeavingThenSlidesContinuouslyToTheFinalOrder() {
+    func testItWaitsAfterLeavingThenSlidesContinuouslyWithoutCrossing() {
         var state = NativeMenuLayoutTransition()
         _ = update(&state, initial, now: 0)
-        _ = update(&state, reordered, pointer: CGPoint(x: 50, y: 12), now: 1)
-        XCTAssertEqual(update(&state, reordered, now: 2).frames, initial)
-        XCTAssertFalse(update(&state, reordered, now: 2.1).isMoving)
-        XCTAssertTrue(update(&state, reordered, now: 2.12).isMoving)
-        let middle = update(&state, reordered, now: 2.24)
+        _ = update(&state, shifted, pointer: CGPoint(x: 50, y: 12), now: 1)
+        XCTAssertEqual(update(&state, shifted, now: 2).frames, initial)
+        XCTAssertFalse(update(&state, shifted, now: 2.1).isMoving)
+        XCTAssertTrue(update(&state, shifted, now: 2.12).isMoving)
+        let middle = update(&state, shifted, now: 2.24)
         XCTAssertEqual(middle.frames[a]!.minX, 52, accuracy: 0.001)
-        XCTAssertEqual(middle.frames[b]!.minX, 52, accuracy: 0.001)
+        XCTAssertEqual(middle.frames[b]!.minX, 136, accuracy: 0.001)
         XCTAssertEqual(middle.frames[a]!.width, 80)
         XCTAssertEqual(middle.orderedTargets.first, a)
-        XCTAssertEqual(middle.overlappingTargets, [a, b])
-        let done = update(&state, reordered, now: 2.37)
-        XCTAssertEqual(done.frames, reordered)
+        XCTAssertTrue(middle.overlappingTargets.isEmpty)
+        let done = update(&state, shifted, now: 2.37)
+        XCTAssertEqual(done.frames, shifted)
         XCTAssertFalse(done.isMoving)
         XCTAssertTrue(done.overlappingTargets.isEmpty)
         XCTAssertNil(done.nextUpdateDelay)
@@ -44,20 +48,20 @@ final class NativeMenuLayoutTransitionTests: XCTestCase {
     func testReentryPausesTheLastDisplayedFramesAndRetainsForegroundHitRouting() {
         var state = NativeMenuLayoutTransition()
         _ = update(&state, initial, now: 0)
-        _ = update(&state, reordered, now: 1)
-        _ = update(&state, reordered, now: 1.12)
-        let moving = update(&state, reordered, now: 1.24)
-        let held = update(&state, reordered, pointer: CGPoint(x: 80, y: 12), now: 1.25)
+        _ = update(&state, shifted, now: 1)
+        _ = update(&state, shifted, now: 1.12)
+        let moving = update(&state, shifted, now: 1.24)
+        let held = update(&state, shifted, pointer: CGPoint(x: 80, y: 12), now: 1.25)
         XCTAssertEqual(held.frames, moving.frames)
         XCTAssertFalse(held.isMoving)
         XCTAssertEqual(held.orderedTargets.first, a)
-        XCTAssertEqual(update(&state, reordered, pointer: CGPoint(x: 80, y: 12), now: 30).frames, moving.frames)
+        XCTAssertEqual(update(&state, shifted, pointer: CGPoint(x: 80, y: 12), now: 30).frames, moving.frames)
         XCTAssertEqual(NativeMenuPanelHitTest.resolve(point: CGPoint(x: 80, y: 12),
             orderedSessionIDs: ["b", "a"], sessionFrames: ["a": held.frames[a]!, "b": held.frames[b]!],
             overflowFrame: nil, frontToBack: held.orderedTargets), a)
-        _ = update(&state, reordered, now: 31)
-        _ = update(&state, reordered, now: 31.12)
-        XCTAssertEqual(update(&state, reordered, now: 31.37).frames, reordered)
+        _ = update(&state, shifted, now: 31)
+        _ = update(&state, shifted, now: 31.12)
+        XCTAssertEqual(update(&state, shifted, now: 31.37).frames, shifted)
     }
 
     func testShortcutsPopoverAndPressDragEachHoldPositions() {
@@ -205,11 +209,11 @@ final class NativeMenuLayoutTransitionTests: XCTestCase {
     func testSnapshotsDuringMovementCoalesceAfterTheCurrentMove() {
         var state = NativeMenuLayoutTransition()
         _ = update(&state, initial, now: 0)
-        _ = update(&state, reordered, now: 1)
-        _ = update(&state, reordered, now: 1.12)
+        _ = update(&state, shifted, now: 1)
+        _ = update(&state, shifted, now: 1.12)
         let middle = update(&state, initial, now: 1.24)
         XCTAssertEqual(middle.frames[a]!.minX, 52, accuracy: 0.001)
-        XCTAssertEqual(update(&state, initial, now: 1.37).frames, reordered)
+        XCTAssertEqual(update(&state, initial, now: 1.37).frames, shifted)
         _ = update(&state, initial, now: 1.5)
         XCTAssertEqual(update(&state, initial, now: 1.75).frames, initial)
     }
@@ -227,11 +231,72 @@ final class NativeMenuLayoutTransitionTests: XCTestCase {
     func testTurningOnReduceMotionMidSlideSettlesImmediately() {
         var state = NativeMenuLayoutTransition()
         _ = update(&state, initial, now: 0)
+        _ = update(&state, shifted, now: 1)
+        _ = update(&state, shifted, now: 1.12)
+        let done = update(&state, shifted, reduceMotion: true, now: 1.2)
+        XCTAssertEqual(done.frames, shifted)
+        XCTAssertFalse(done.isMoving)
+    }
+
+    func testPointerCannotFreezeACollisionHalfwayThroughASwap() {
+        var state = NativeMenuLayoutTransition()
+        _ = update(&state, initial, now: 0)
         _ = update(&state, reordered, now: 1)
         _ = update(&state, reordered, now: 1.12)
-        let done = update(&state, reordered, reduceMotion: true, now: 1.2)
-        XCTAssertEqual(done.frames, reordered)
-        XCTAssertFalse(done.isMoving)
+        let middle = update(&state, reordered, now: 1.24)
+        XCTAssertEqual(middle.frames, reordered)
+        XCTAssertTrue(middle.overlappingTargets.isEmpty)
+        XCTAssertFalse(middle.isMoving)
+        XCTAssertNil(middle.nextUpdateDelay)
+        let held = update(&state, initial, pointer: CGPoint(x: 50, y: 12), now: 1.25)
+        XCTAssertEqual(held.frames, reordered)
+        XCTAssertEqual(NativeMenuPanelHitTest.resolve(point: CGPoint(x: 50, y: 12),
+            orderedSessionIDs: ["a", "b"], sessionFrames: ["a": held.frames[a]!, "b": held.frames[b]!],
+            overflowFrame: nil, frontToBack: held.orderedTargets), b)
+    }
+
+    func testFullscreenExitAndRepeatedMonitorSwitchesNeverPresentCrossingSessions() throws {
+        // The two leading widths and four-point gap from M4's full-screen exit.
+        let area = CGRect(x: 213, y: 0, width: 1760, height: 24)
+        let first = [a: CGRect(x: 213, y: 0, width: 147, height: 24),
+                     b: CGRect(x: 364, y: 0, width: 120, height: 24)]
+        let second = [b: CGRect(x: 213, y: 0, width: 120, height: 24),
+                      a: CGRect(x: 337, y: 0, width: 147, height: 24)]
+        var state = NativeMenuLayoutTransition()
+        _ = update(&state, first, areas: [area], now: 0)
+        for change in 1...8 {
+            let next = change.isMultiple(of: 2) ? first : second
+            for tick in 0...30 {
+                let time = Double(change) + Double(tick) / 60
+                let step = update(&state, next, areas: [area], now: time)
+                let left = try XCTUnwrap(step.frames[a])
+                let right = try XCTUnwrap(step.frames[b])
+                guard left.maxX <= right.minX || right.maxX <= left.minX else {
+                    return XCTFail("Overlapping panels on switch \(change), tick \(tick): \(left), \(right)")
+                }
+                XCTAssertTrue(area.contains(left) && area.contains(right))
+                if tick == 30 { XCTAssertEqual(step.frames, next) }
+            }
+        }
+    }
+
+    func testOverflowAndUsageGlanceStayClearWhenAnotherSessionEntersTheLane() {
+        let usage = NativeMenuPanelTarget.usage("codex")
+        let available: Set<NativeMenuPanelTarget> = [a, b, .overflow, usage]
+        let before = [a: initial[a]!, .overflow: CGRect(x: 94, y: 0, width: 33, height: 24),
+                      usage: CGRect(x: 131, y: 0, width: 64, height: 24)]
+        let after = [a: initial[a]!, b: initial[b]!, .overflow: CGRect(x: 178, y: 0, width: 33, height: 24),
+                     usage: CGRect(x: 215, y: 0, width: 64, height: 24)]
+        var state = NativeMenuLayoutTransition()
+        _ = update(&state, before, available: available, now: 0)
+        for tick in 0...30 {
+            let step = update(&state, after, available: available, now: 1 + Double(tick) / 60)
+            let frames = step.frames.values.sorted { $0.minX < $1.minX }
+            guard zip(frames, frames.dropFirst()).allSatisfy({ $0.maxX <= $1.minX }) else {
+                return XCTFail("Entering session crossed a utility panel at tick \(tick)")
+            }
+            if tick == 30 { XCTAssertEqual(step.frames, after) }
+        }
     }
 
     private func update(_ state: inout NativeMenuLayoutTransition,

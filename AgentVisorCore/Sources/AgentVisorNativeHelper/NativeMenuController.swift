@@ -104,6 +104,9 @@ private final class NativePillPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
+        // The layout transition owns motion. An AppKit order-out animation
+        // would leave an old pill fading over the new occupant of its slot.
+        animationBehavior = .none
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
         isOpaque = false

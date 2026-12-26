@@ -209,6 +209,10 @@ func foregroundIsOurs() -> Bool {
 func motionSample() -> [String: Any]? {
     guard let boxes = panels() else { return nil }
     var sample = geometry(boxes)
+    // Keep the exact panel positions for diagnosing a transient intersection.
+    if sample["overlap"] as? Bool == true {
+        sample["frames"] = boxes.map { [x($0.minX), Int($0.width)] }
+    }
     if let previousEdge, let last = boxes.last, last.maxX > previousEdge {
         sample["pastPreviousEdge"] = true
         if let icon = leadingIcon, let f = frame(icon), inBar(f), f.width > 0,

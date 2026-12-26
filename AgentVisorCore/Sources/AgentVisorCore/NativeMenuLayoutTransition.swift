@@ -100,7 +100,11 @@ public struct NativeMenuLayoutTransition {
             let progress = min(1, max(0, (now - motion.startedAt) / Self.slideDuration))
             if progress < 1 - 0.000_001 {
                 positions = interpolate(motion, progress: progress)
-                return presentation(next: 1.0 / 60)
+                let candidate = presentation(next: 1.0 / 60)
+                if candidate.overlappingTargets.isEmpty { return candidate }
+                // A reorder or a pill entering from the lane edge can cross another
+                // panel. Finish this move before publishing a collision that a
+                // hover could freeze. Newer proposals still settle below.
             }
             positions = motion.end
             resetMotion()
