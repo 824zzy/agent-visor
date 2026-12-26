@@ -1,6 +1,6 @@
 ---
 name: verify-agent-visor
-description: Verify the real Agent Visor macOS menu bar after provider upgrades, discovery fixes or UI changes. Use for live Codex, Claude Code and Antigravity session discovery, missing or unnamed sessions, Working, Needs you, Ready and review transitions, pill clicks, Quick Switcher navigation, and the Codex weekly 7d usage pill.
+description: Verify the real Agent Visor macOS menu bar after provider upgrades, discovery fixes or UI changes. Use for live Codex, Claude Code and Antigravity session discovery, missing or unnamed sessions, Working, Needs you, Ready and review transitions, pill clicks, Quick Switcher navigation, display switching, menu and tray overlap, full-screen visibility, overflow, and the Codex weekly 7d usage pill.
 ---
 
 # Verify Agent Visor
@@ -74,9 +74,16 @@ For [conversation navigation](features/navigation.md), run only when interactive
 
 If the session only fits in overflow, the recipe explains how to retry with a shorter foreground menu. Record each route separately. Preserve intermittent failures even when a retry passes.
 
+For [menu layout and displays](features/layout.md), use a specific pill display with a second independent monitor. Leave the pointer and keyboard idle. The interactive run switches between temporary foreground windows, opens and closes overflow and enters native full screen on each display.
+
+```sh
+.agents/skills/verify-agent-visor/scripts/verify.mjs doctor layout
+.agents/skills/verify-agent-visor/scripts/verify.mjs layout
+```
+
 ## Evidence
 
-Read each fresh JSON path under `build/verify-agent-visor/`. Include the build, timestamps, provider-level results and limitations. Report catalogue matches separately from visible controls and provider window observations. For weekly report the independent percentage, accessible description, stale flag and panel match. Keep raw provider records, session IDs, titles, paths, credentials and desktop screenshots out of evidence.
+Read each fresh JSON path under `build/verify-agent-visor/`. Include the build, timestamps, provider-level results and limitations. Report catalogue matches separately from visible controls and provider window observations. For weekly report the independent percentage, accessible description, stale flag and panel match. For layout, report the confirmed switches, transient failures, measured tray clearance, fullscreen sequence, overflow counts and cleanup flags. Keep raw provider records, session IDs, titles, paths, credentials and desktop screenshots out of evidence.
 
 Exit 0 means READY for Doctor or PASS for a feature. Exit 1 means a behavior mismatch. Exit 2 means INCONCLUSIVE or invalid invocation. A FAIL takes precedence over INCONCLUSIVE across providers. Keep both reports on a retry. A missing report never establishes success.
 
@@ -91,4 +98,5 @@ The verifier closes its own short-lived CLI and native probes automatically. Nav
 - `scripts/pill.swift` reads native controls and samples accessible provider windows. The runner supplies its PID and any private comparison data through a pipe.
 - `scripts/status-reference.mjs` reads provider lifecycle events. `scripts/status.mjs` watches matching search and pill transitions over time.
 - `scripts/navigation.swift` drives live controls and observes the destination. `scripts/navigation.mjs` correlates it with the exact request in the local navigation trace.
+- `scripts/layout-window.swift` supplies temporary foreground apps. `scripts/layout.swift` observes the real helper and `scripts/layout.mjs` scores each check.
 - Run `node --test .agents/skills/verify-agent-visor/scripts/check-*.mjs` for offline regression cases. Always run the relevant real journey too.

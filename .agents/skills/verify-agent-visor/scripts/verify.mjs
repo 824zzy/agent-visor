@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import { layout } from "./layout.mjs";
 import { watchStatus } from "./status.mjs";
 import { navigate } from "./navigation.mjs";
 import { discover } from "./discovery.mjs";
@@ -55,6 +56,11 @@ function instance(feature) {
     discovery.update(readFileSync(file));
   }
   return {
+    ...(feature === "layout" ? {
+      target: settings.pillScreen?.mode === "specific" ? settings.pillScreen.displayId : null,
+      policy: settings.fullScreenPolicy ?? "onDemand",
+      nativeBuild: createHash("sha256").update(readFileSync(helper.binary)).digest("hex").slice(0, 16),
+    } : {}),
     checkout: run("git", "rev-parse", "--short", "HEAD"),
     serverChanges: !!run("git", "status", "--porcelain", "--", "packages/server/src"),
     discoveryBuild: discovery.digest("hex").slice(0, 16),
@@ -135,9 +141,9 @@ async function main() {
   }
   const scoped = multi && args.length === 2 && args[0] === "--provider" &&
     Object.hasOwn(providers, args[1]);
-  if (!(doctor && feature === "common" || feature === "weekly" || multi) || (args.length && !scoped) ||
+  if (!(doctor && feature === "common" || feature === "weekly" || feature === "layout" || multi) || (args.length && !scoped) ||
       !Number.isInteger(seconds) || seconds < 10 || seconds > 600) {
-    console.error("Usage: verify.mjs [doctor] weekly|passive|navigation|status [--provider codex|claude|antigravity] [--seconds 10..600 for status] or verify.mjs doctor");
+    console.error("Usage: verify.mjs [doctor] weekly|layout|passive|navigation|status [--provider codex|claude|antigravity] [--seconds 10..600 for status] or verify.mjs doctor");
     process.exitCode = 2;
     return;
   }
@@ -145,7 +151,12 @@ async function main() {
   let step = "identify running Agent Visor build";
   try {
     report.instance = instance(feature);
-    if (multi) {
+    if (feature === "layout") {
+      step = "probe menu layout and test windows";
+      const result = layout(report.instance, doctor);
+      requireCheck(JSON.stringify(instance(feature)) === JSON.stringify(report.instance), "Build or display preference changed during sample");
+      Object.assign(report, result);
+    } else if (multi) {
       const drive = feature === "status" ? watchStatus : feature === "navigation" ? navigate : discover;
       step = "read the daemon search socket and native accessibility panels";
       const result = await drive(report.instance, scoped ? [args[1]] : Object.keys(providers), doctor, seconds);
