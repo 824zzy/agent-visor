@@ -73,7 +73,9 @@ When the focused window is on another display, macOS can leave a dimmed menu on 
 
 After confirming focus on another monitor, the helper tolerates missing focus readings for 1.25 seconds from the last confirmation. This covers two half-second refreshes plus timer tolerance. Additional failed reads do not extend that interval. If the first focus check fails before the helper confirms the switch, it keeps the measurement available for a retry but leaves the left lane closed.
 
-An expired interval, conflicting owners, loss of Accessibility access, display or Space changes, and unreadable menus with confirmed local focus invalidate the retained boundary. Without a verified boundary, the left lane closes.
+When displays have separate Spaces, entering or leaving fullscreen on another monitor posts a global Space change. The helper keeps a boundary already confirmed inactive and immediately checks it again. The notification does not extend the focus grace period. Shared Spaces and menus without confirmed focus elsewhere still reset on a Space change.
+
+An expired interval, conflicting owners, loss of Accessibility access, display changes, and unreadable menus with confirmed local focus invalidate the retained boundary. Without a verified boundary, the left lane closes.
 
 The helper also retains the last status tray boundary on the same display when macOS stops reporting tray windows. While the app menu is retained, new icons can still shrink the available space. A partial tray reading cannot expand it.
 

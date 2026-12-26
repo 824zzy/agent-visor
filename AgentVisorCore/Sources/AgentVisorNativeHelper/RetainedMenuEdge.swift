@@ -24,6 +24,13 @@ struct RetainedMenuEdge {
         verified = nil
     }
 
+    // Space notifications are global, including fullscreen on another display.
+    // Only an already confirmed inactive menu can survive. The immediately
+    // following resolve still checks focus, owner, display and the original deadline.
+    mutating func spaceDidChange(separateSpaces: Bool) {
+        if !separateSpaces || verified?.confirmedElsewhere != true { reset() }
+    }
+
     mutating func resolve(
         displayID: UInt32,
         screen: CGRect,

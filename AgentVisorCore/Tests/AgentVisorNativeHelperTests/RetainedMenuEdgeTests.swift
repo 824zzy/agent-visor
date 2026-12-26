@@ -93,6 +93,55 @@ final class RetainedMenuEdgeTests: XCTestCase {
         }
     }
 
+    func testRemoteFullscreenEntryAndExitPreserveBothLanesUntilFocusReturns() {
+        let menuEnd: CGFloat = 123
+        func lanes(_ edge: CGFloat?) -> [CGFloat] {
+            let bounds = NativeMenuController.layoutBounds(
+                screenFrame: external, visibleFrame: external, measuredAppMenuEdge: edge, measuredTrayEdge: 2013
+            )
+            return [bounds.leftWidth, bounds.rightWidth]
+        }
+        let baseline = lanes(resolve(owner: 42, edge: menuEnd, focus: .local))
+        XCTAssertEqual(baseline, [1155, 731])
+        XCTAssertEqual(lanes(resolve(focus: .elsewhere, now: 1)), baseline)
+        // Both entering and leaving fullscreen on the laptop post a global Space change.
+        for time in [1.5, 5.0] {
+            policy.spaceDidChange(separateSpaces: true)
+            XCTAssertEqual(lanes(resolve(focus: .unknown, now: time)), baseline)
+            for tick in 1...6 {
+                XCTAssertEqual(lanes(resolve(focus: .elsewhere, now: time + Double(tick) / 2)), baseline)
+            }
+        }
+        XCTAssertEqual(lanes(resolve(owner: 42, edge: menuEnd, focus: .local, now: 9)), baseline)
+    }
+
+    func testSpaceChangesCannotKeepLocalUnconfirmedOrSharedMenus() {
+        XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
+        policy.spaceDidChange(separateSpaces: true)
+        XCTAssertNil(resolve(focus: .elsewhere))
+
+        XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
+        XCTAssertEqual(resolve(focus: .elsewhere), 364)
+        policy.spaceDidChange(separateSpaces: false)
+        XCTAssertNil(resolve(focus: .elsewhere))
+
+        XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
+        XCTAssertEqual(resolve(focus: .elsewhere), 364)
+        policy.spaceDidChange(separateSpaces: true)
+        XCTAssertNil(resolve(focus: .local))
+        XCTAssertNil(resolve(focus: .elsewhere))
+    }
+
+    func testRemoteSpaceNotificationsCannotRenewTheFocusGracePeriod() {
+        XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
+        XCTAssertEqual(resolve(focus: .elsewhere, now: 1), 364)
+        policy.spaceDidChange(separateSpaces: true)
+        XCTAssertEqual(resolve(focus: .unknown, now: 2.25), 364)
+        policy.spaceDidChange(separateSpaces: true)
+        XCTAssertNil(resolve(focus: .unknown, now: 2.26))
+        XCTAssertFalse(policy.hasMeasurement)
+    }
+
     func testMissingFocusCannotEstablishOrExtendInactiveStatus() {
         XCTAssertEqual(resolve(owner: 42, edge: 364, focus: .local), 364)
         XCTAssertNil(resolve(focus: .unknown, now: 0.1))
