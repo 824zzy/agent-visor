@@ -2,32 +2,6 @@ import Foundation
 import XCTest
 
 final class ReleaseBuildHardeningAuditTests: XCTestCase {
-    func testReleaseBuildDisablesDebugEntitlementInjection() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let project = try source(
-            at: root.appendingPathComponent("AgentVisor.xcodeproj/project.pbxproj")
-        )
-        let buildScript = try source(
-            at: root.appendingPathComponent("scripts/build.sh")
-        )
-
-        let releaseSettings = project.components(
-            separatedBy: "name = Release;"
-        )
-        XCTAssertGreaterThanOrEqual(releaseSettings.count - 1, 3)
-        XCTAssertGreaterThanOrEqual(
-            project.components(
-                separatedBy: "CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;"
-            ).count - 1,
-            2,
-            "Both the Release app and helper configurations must reject injected debug entitlements."
-        )
-        XCTAssertTrue(
-            buildScript.contains("CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO"),
-            "Release packaging must enforce the hardening setting even if project defaults drift."
-        )
-    }
-
     func testReleaseBuildVerifiesTheDistributedBundle() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
         let buildScript = try source(
@@ -80,43 +54,6 @@ final class ReleaseBuildHardeningAuditTests: XCTestCase {
         )
     }
 
-    func testSparkleUpdatePreservesTheDistributedReleaseSignature() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let updaterDelegate = try source(
-            at: root.appendingPathComponent(
-                "AgentVisor/Services/Update/SparkleQuarantineFix.swift"
-            )
-        )
-
-        XCTAssertTrue(updaterDelegate.contains("com.apple.quarantine"))
-        XCTAssertTrue(updaterDelegate.contains("com.apple.provenance"))
-        XCTAssertFalse(
-            updaterDelegate.contains("/usr/bin/codesign"),
-            "Sparkle must not replace the pinned release signature before relaunch."
-        )
-    }
-
-    func testSparkleSupportsTheMigrationUpdateFloor() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let resolvedURL = root.appendingPathComponent(
-            "AgentVisor.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-        )
-        let data = try Data(contentsOf: resolvedURL)
-        let document = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: data) as? [String: Any]
-        )
-        let pins = try XCTUnwrap(document["pins"] as? [[String: Any]])
-        let sparkle = try XCTUnwrap(pins.first { $0["identity"] as? String == "sparkle" })
-        let state = try XCTUnwrap(sparkle["state"] as? [String: Any])
-        let version = try XCTUnwrap(state["version"] as? String)
-
-        XCTAssertNotEqual(
-            version.compare("2.9.0", options: .numeric),
-            .orderedAscending,
-            "The migration floor is ignored by Sparkle releases older than 2.9."
-        )
-    }
-
     func testReleaseArchiveVerifierRejectsMetadataJunkAndChecksTheExtractedApp() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
         let verifierURL = root.appendingPathComponent("scripts/test-release-archive.sh")
@@ -165,89 +102,16 @@ final class ReleaseBuildHardeningAuditTests: XCTestCase {
         )
     }
 
-    func testReleaseSigningUsesTheReleaseBuildDerivedData() throws {
+    func testReleaseAndKeyGenerationUseTheSamePinnedSparkleTools() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let releaseScript = try source(
-            at: root.appendingPathComponent("scripts/create-release.sh")
-        )
-
-        XCTAssertTrue(
-            releaseScript.contains(
-                "RELEASE_DERIVED=\"${AV_RELEASE_DERIVED:-/tmp/av-release-build}\""
-            )
-        )
-        XCTAssertTrue(
-            releaseScript.contains(
-                "\"$RELEASE_DERIVED/SourcePackages/artifacts/sparkle/Sparkle/bin\""
-            ),
-            "A fresh machine that only ran scripts/build.sh must still find Sparkle's sign_update tool."
-        )
-    }
-
-    func testReleaseDependencyResolutionIsCommittedAndEnforced() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let ignoreRules = try source(at: root.appendingPathComponent(".gitignore"))
-        let buildScript = try source(at: root.appendingPathComponent("scripts/build.sh"))
-        let devBuildScript = try source(at: root.appendingPathComponent("scripts/dev-build.sh"))
-        let resolvedPath = "AgentVisor.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-        let resolvedURL = root.appendingPathComponent(resolvedPath)
-
-        XCTAssertTrue(
-            FileManager.default.fileExists(atPath: resolvedURL.path),
-            "The application dependency graph must be committed for reproducible release builds."
-        )
-        XCTAssertTrue(
-            ignoreRules.contains("!\(resolvedPath)"),
-            "The shared Xcode Package.resolved file must not be hidden by broad SPM ignore rules."
-        )
-        XCTAssertTrue(
-            buildScript.contains("-onlyUsePackageVersionsFromResolvedFile"),
-            "Release packaging must fail instead of silently selecting newer package versions."
-        )
-        XCTAssertTrue(
-            devBuildScript.components(separatedBy: "-onlyUsePackageVersionsFromResolvedFile").count == 3,
-            "Both signed and fallback Debug builds must preserve the committed package graph."
-        )
-    }
-
-    func testIncrementalDevBuildResealsTheAppWithoutDroppingEntitlements() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let devBuildScript = try source(at: root.appendingPathComponent("scripts/dev-build.sh"))
-
-        XCTAssertTrue(
-            devBuildScript.contains("--preserve-metadata=identifier,entitlements,requirements,flags,runtime"),
-            "Repairing an incremental resource-bundle signature must preserve the app's identity and entitlements."
-        )
-        XCTAssertTrue(
-            devBuildScript.contains("codesign --force --sign \"$SIGN_IDENTITY\""),
-            "An incremental build must reseal the outer app after Swift package resources change."
-        )
-        XCTAssertGreaterThanOrEqual(
-            devBuildScript.components(separatedBy: "test-codex-runtime-bundle.sh").count - 1,
-            2,
-            "The repaired bundle must be verified again before the build is accepted."
-        )
-    }
-
-    func testReleaseDependenciesDoNotFollowMovingBranches() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let project = try source(
-            at: root.appendingPathComponent("AgentVisor.xcodeproj/project.pbxproj")
-        )
-        let resolved = try source(
-            at: root.appendingPathComponent(
-                "AgentVisor.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-            )
-        )
-
-        XCTAssertFalse(
-            project.contains("kind = branch;"),
-            "Release dependencies must not follow mutable branches."
-        )
-        XCTAssertFalse(
-            resolved.contains("\"branch\""),
-            "The committed resolver must record immutable package selections."
-        )
+        for script in ["build", "create-release", "generate-keys"] {
+            let content = try source(at: root.appendingPathComponent("scripts/\(script).sh"))
+            XCTAssertTrue(content.contains("sparkle-tool.sh"))
+            XCTAssertFalse(content.contains("SourcePackages"))
+        }
+        let tools = try source(at: root.appendingPathComponent("scripts/sparkle-tool.sh"))
+        XCTAssertTrue(tools.contains("version=2.9.0"))
+        XCTAssertTrue(tools.contains("checksum=44a0d5a00d5bfb6c2ad1755a92b694d948876d61ad44f35a0119eb0e7ace4b65"))
     }
 
     func testHomebrewMetadataDescribesTheNavigationProduct() throws {
@@ -334,7 +198,7 @@ final class ReleaseBuildHardeningAuditTests: XCTestCase {
 
     func testAutomationPermissionCopyMatchesOriginalFirstNavigation() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let info = try source(at: root.appendingPathComponent("AgentVisor/Info.plist"))
+        let info = try source(at: root.appendingPathComponent("config/release-version.env"))
 
         XCTAssertTrue(
             info.contains(
@@ -362,7 +226,7 @@ final class ReleaseBuildHardeningAuditTests: XCTestCase {
             at: root.appendingPathComponent("scripts/generate-keys.sh")
         )
         let info = try source(
-            at: root.appendingPathComponent("AgentVisor/Info.plist")
+            at: root.appendingPathComponent("config/release-signing.env")
         )
 
         XCTAssertTrue(
@@ -375,12 +239,12 @@ final class ReleaseBuildHardeningAuditTests: XCTestCase {
             "Both key generation and private-key export must use the app-specific account."
         )
         XCTAssertTrue(
-            keyScript.contains("/tmp/av-debug-build"),
-            "Local key generation must discover Sparkle in the isolated Agent Visor build."
+            keyScript.contains("sparkle-tool.sh"),
+            "Local key generation must use the same pinned tools as release signing."
         )
         XCTAssertTrue(
             info.contains("qgVbB+rSiMGsCFha7UmnjyfkOm9f0lnlq7aQHC8WuEs="),
-            "The app must embed the public half of the Agent Visor-specific update key."
+            "Shipped Swift clients require this public update key."
         )
         XCTAssertTrue(
             keyScript.contains("chmod 600 \"$KEYS_DIR/eddsa_private_key\""),

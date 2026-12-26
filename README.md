@@ -329,6 +329,10 @@ The Electron application uses Node.js 22 or later, npm 11.6.2, an Expo web
 renderer, a local TypeScript daemon, and a signed Swift helper for native macOS
 operations.
 
+Electron is the only desktop build. The native helper still requires SwiftPM.
+See [the retirement decision](docs/adr/0002-retire-swift-desktop.md) for the
+source archive, deferred features and recovery path.
+
 Install dependencies and run the desktop development build:
 
 ~~~bash
@@ -359,7 +363,7 @@ staged-setting preservation, and an archived owner-only state.
 The distributable Electron candidate is built with the release identity:
 
 ~~~bash
-AV_VERSION=2.9.2 AV_BUILD=59 scripts/package-electron.sh
+scripts/package-electron.sh
 ~~~
 
 The script writes a signed ZIP under <code>build/electron</code>, verifies the nested

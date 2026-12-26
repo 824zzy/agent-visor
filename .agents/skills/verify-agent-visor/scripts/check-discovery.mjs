@@ -5,7 +5,7 @@ import { compare } from "./discovery.mjs";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { annotation, providers, query } from "./providers.mjs";
+import { annotation, displayTitle, providers, query } from "./providers.mjs";
 
 const session = { id: "private-id", title: "Private title", cwd: "/private/project", project: "project" };
 const item = (key, row = session) => ({
@@ -98,4 +98,14 @@ test("checkpointed DB fallback never skips a WAL or a concurrent change", t => {
   }));
   writeFileSync(file + "-wal", "pending");
   assert.throws(() => query(file, "select 1", open));
+});
+
+test("multiline fallback titles use the first meaningful line and still reject stale titles", () => {
+  for (const separator of ["\n", "\r\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"]) {
+    const title = displayTitle(` ${separator} first\t line ${separator}private continuation`);
+    assert.equal(title, "first line");
+    const row = { ...session, title };
+    assert.equal(compare("codex", [row], { items: [item("codex", row)] }, []).status, "PASS");
+    assert.equal(compare("codex", [row], { items: [codex] }, []).issues.title, 1);
+  }
 });

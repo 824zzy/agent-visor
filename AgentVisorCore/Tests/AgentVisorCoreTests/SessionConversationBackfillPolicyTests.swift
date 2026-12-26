@@ -18,17 +18,4 @@ final class SessionConversationBackfillPolicyTests: XCTestCase {
             lastMessage: "Hi! What can I help you with today?"
         ))
     }
-
-    func testSessionStoreUsesConversationStateRatherThanTitleAsTheBackfillGate() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-
-        XCTAssertTrue(source.contains("SessionConversationBackfillPolicy.shouldLoad("))
-    }
 }

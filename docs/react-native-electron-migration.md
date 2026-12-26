@@ -8,6 +8,9 @@ The public Swift 2.6.1 application remains the exact rollback target during the
 cutover window. This document keeps the migration record and names the
 intentional differences that remain in the first Electron release.
 
+For current build ownership and the source archive, see
+[Retire the standalone Swift desktop app](adr/0002-retire-swift-desktop.md).
+
 ## 2.7.0 cutover boundary
 
 Electron owns the normal user-facing window, Sessions browser, Chat, Settings,

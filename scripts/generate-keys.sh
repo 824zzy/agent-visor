@@ -26,56 +26,16 @@ fi
 
 mkdir -p "$KEYS_DIR"
 
-# Find Sparkle's generate_keys tool
-# First check if it's in DerivedData from SPM build
-GENERATE_KEYS=""
-
-# Check common locations
-POSSIBLE_PATHS=(
-    "${AV_DERIVED:-/tmp/av-debug-build}/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys"
-    "${AV_RELEASE_DERIVED:-/tmp/av-release-build}/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys"
-    "$HOME/Library/Developer/Xcode/DerivedData/AgentVisor-*/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys"
-    "/usr/local/bin/generate_keys"
-    "$PROJECT_DIR/.build/artifacts/sparkle/Sparkle/bin/generate_keys"
-)
-
-for path_pattern in "${POSSIBLE_PATHS[@]}"; do
-    for path in $path_pattern; do
-        if [ -x "$path" ]; then
-            GENERATE_KEYS="$path"
-            break 2
-        fi
-    done
-done
-
-if [ -z "$GENERATE_KEYS" ]; then
-    echo "Could not find Sparkle's generate_keys tool."
-    echo ""
-    echo "You need to:"
-    echo "1. Build the project in Xcode first (to download Sparkle package)"
-    echo "2. Or download Sparkle manually from:"
-    echo "   https://github.com/sparkle-project/Sparkle/releases"
-    echo ""
-    echo "After downloading, run:"
-    echo "   /path/to/Sparkle/bin/generate_keys -p > $KEYS_DIR/eddsa_private_key"
-    echo ""
-    echo "Then run this script again to extract the public key."
-    exit 1
-fi
-
-echo "Using generate_keys from: $GENERATE_KEYS"
-echo ""
-
 # Generate the key pair (stores in Keychain, prints public key)
 echo "Generating EdDSA key pair..."
 PUBLIC_KEY=$(
-    "$GENERATE_KEYS" --account "$KEY_ACCOUNT" |
+    "$SCRIPT_DIR/sparkle-tool.sh" generate_keys --account "$KEY_ACCOUNT" |
         grep -oE '[A-Za-z0-9+/=]{40,}'
 )
 
 # Export private key to file
 echo "Exporting private key to file..."
-"$GENERATE_KEYS" --account "$KEY_ACCOUNT" -x "$KEYS_DIR/eddsa_private_key"
+"$SCRIPT_DIR/sparkle-tool.sh" generate_keys --account "$KEY_ACCOUNT" -x "$KEYS_DIR/eddsa_private_key"
 chmod 600 "$KEYS_DIR/eddsa_private_key"
 
 echo ""
@@ -84,7 +44,7 @@ echo ""
 echo "Private key saved to: $KEYS_DIR/eddsa_private_key"
 echo "KEEP THIS FILE SECURE! Add it to .gitignore!"
 echo ""
-echo "Your PUBLIC key (add this to Info.plist as SUPublicEDKey):"
+echo "Your PUBLIC key (compare against the legacy SUPublicEDKey):"
 echo ""
 echo "  $PUBLIC_KEY"
 echo ""
@@ -101,6 +61,6 @@ fi
 
 echo ""
 echo "Next steps:"
-echo "1. Update Info.plist with the public key above"
+echo "1. Check the public key against config/release-signing.env before signing updates"
 echo "2. Run ./scripts/build.sh to build a release"
 echo "3. Run ./scripts/create-release.sh to create a signed ZIP and appcast"

@@ -1,185 +1,10 @@
 import XCTest
 
 final class PiIntegrationWiringAuditTests: XCTestCase {
-    func testPiProviderIsRegisteredWithFallbackDiscoveryAndTranscriptParsing() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let registry = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Agents/AgentRegistry.swift"
-        ))
-        let provider = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Agents/PiAgentProvider.swift"
-        ))
-
-        XCTAssertTrue(registry.contains("PiAgentProvider()"))
-        XCTAssertTrue(provider.contains("PiProcessSessionMatcher.match"))
-        XCTAssertTrue(provider.contains("PiConversationParser.shared.loadHistory"))
-        XCTAssertTrue(provider.contains("guard Self.isPiAvailable() else { return }"))
-        XCTAssertTrue(provider.contains("try? installHooks()"))
-        XCTAssertTrue(provider.contains("line.count + 1"), "Header-only Pi sessions must not appear as history")
-        XCTAssertTrue(provider.contains("appendingPathComponent(\".pi\")"))
-    }
-
-    func testSettingsDistinguishesNotDetectedObservingAndConnected() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let settings = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/SettingsWindowView.swift"
-        ))
-        let store = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-
-        XCTAssertTrue(settings.contains("PiConnectionStatePolicy.state"))
-        XCTAssertTrue(settings.contains("Pi — Not detected"))
-        XCTAssertTrue(settings.contains("Pi — Observing"))
-        XCTAssertTrue(settings.contains("Pi — Connected"))
-        // The store tells the provider that its runtime reported in; the Pi
-        // provider owns the flag, because the flag is Pi's own note.
-        XCTAssertTrue(store.contains("noteRuntimeReportedIn()"))
-        let piProvider = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Agents/PiAgentProvider.swift"))
-        XCTAssertTrue(piProvider.contains("PiIntegrationMonitor.shared.recordHeartbeat"))
-    }
-
-    func testEndedPiSessionCanRecoverFromLivePostEndTranscriptEvidence() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let store = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-
-        XCTAssertTrue(store.contains("PiEndedSessionRecoveryPolicy.shouldRecover"))
-        XCTAssertTrue(store.contains("evidenceSource: .transcriptMarker"))
-    }
-
-    func testPiConversationInfoUsesPiModelCatalogContextWindow() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let parser = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Session/PiConversationParser.swift"
-        ))
-
-        XCTAssertTrue(parser.contains("appendingPathComponent(\"models-store.json\")"))
-        XCTAssertTrue(parser.contains("PiModelCatalogResolver.metadata("))
-        XCTAssertTrue(parser.contains("lastModelDisplayName: catalogMetadata?.displayName"))
-        XCTAssertTrue(parser.contains("lastContextWindowTokens: catalogMetadata?.contextWindowTokens"))
-    }
-
-    func testPiUsesTranscriptInferenceOnlyUntilHookEvidenceArrives() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let store = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-
-        XCTAssertTrue(store.contains("case .pi:"))
-        XCTAssertTrue(store.contains("return s.phaseEvidenceSource != .hook"))
-        XCTAssertTrue(store.contains("PiConversationParser.shared.lastTurnMarker"))
-        // The one hook event that may still set the phase is named by
-        // SessionRebindCandidatePolicy, which its own tests cover. The store must
-        // read that name rather than repeat the agent-and-event test.
-        XCTAssertTrue(store.contains("rebindEvidence == .exactSessionStart"))
-    }
-
-    func testSessionFileWatcherUsesProviderResolvedPiTranscript() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let watcher = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Session/SessionFileWatcher.swift"
-        ))
-
-        XCTAssertTrue(watcher.contains("AgentRegistry.provider(for: agentID)"))
-        XCTAssertTrue(watcher.contains("provider.transcriptURL(sessionId: sessionId, cwd: cwd).path"))
-    }
-
-    func testPiTranscriptRenameIsAuthoritativeInSharedMetadataMerge() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let providerProtocol = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Agents/AgentProvider.swift"
-        ))
-        let piProvider = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Agents/PiAgentProvider.swift"
-        ))
-        let store = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-
-        XCTAssertTrue(providerProtocol.contains("transcriptTitleAuthority"))
-        XCTAssertTrue(providerProtocol.contains("SessionTranscriptTitlePolicy.Authority"))
-        XCTAssertTrue(piProvider.contains("transcriptTitleAuthority"))
-        XCTAssertTrue(piProvider.contains(".authoritative"))
-
-        guard let start = store.range(of: "private func applyConversationMetadata")?.lowerBound,
-              let end = store.range(of: "private func debugLog", range: start..<store.endIndex)?.lowerBound else {
-            return XCTFail("Could not isolate the shared conversation metadata merge.")
-        }
-        let metadataMerge = String(store[start..<end])
-        XCTAssertTrue(metadataMerge.contains("authority:"))
-        XCTAssertTrue(metadataMerge.contains("transcriptTitleAuthority"))
-    }
-
-    func testLivePiHookRefreshesHistoricalOriginMetadata() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let store = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-        guard let start = store.range(of: "private func processHookEvent")?.lowerBound,
-              let end = store.range(of: "private func codexBackedHookEvent")?.lowerBound else {
-            return XCTFail("Could not isolate processHookEvent.")
-        }
-        let hookPath = String(store[start..<end])
-
-        guard let metadataMerge = hookPath.range(of: "HookProcessMetadataPolicy.merge")?.lowerBound,
-              let originRefresh = hookPath.range(
-                of: "session.origin = SessionStore.originForHostedSession"
-              )?.lowerBound else {
-            return XCTFail(
-                "A live hook must refresh stale historical origin metadata after merging its PID/TTY."
-            )
-        }
-
-        XCTAssertLessThan(metadataMerge, originRefresh)
-        XCTAssertTrue(hookPath.contains("tty: processMetadata.tty"))
-        XCTAssertTrue(hookPath.contains("agentID: event.agentID"))
-    }
-
-    func testPiTTYBackfillUsesBoundedLocalProcessReadAndFailsClosed() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let store = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-
-        XCTAssertTrue(
-            store.contains("ProcessExecutor.shared.runSyncWithResult"),
-            "Pi TTY backfill must use the shared bounded process seam."
-        )
-        XCTAssertTrue(
-            store.contains("timeout: SubprocessDeadlinePolicy.localRead"),
-            "A local ps probe must have the local-read deadline."
-        )
-        XCTAssertTrue(
-            store.contains("case .success, .failure:\n            return nil"),
-            "Malformed, non-zero, and timed-out ps output must fail closed."
-        )
-        XCTAssertFalse(
-            store.contains("AgentDiscoveryUtilities.runProcess"),
-            "Pi TTY backfill must not use the unbounded legacy runner."
-        )
-    }
-
-    func testApprovalFallbackUsesTheTerminalTransportLaneAndOperationIdentity() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let monitor = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Session/SessionMonitor.swift"
-        ))
-
-        XCTAssertTrue(monitor.contains("TerminalTransportSerializer.shared.withLane"))
-        XCTAssertTrue(monitor.contains("ownerID: operationID"))
-        XCTAssertTrue(monitor.contains("operationID: operationID"))
-        XCTAssertTrue(monitor.contains("terminateActiveProcesses"))
-        XCTAssertTrue(monitor.contains("TerminalProcessIdentityResolver"))
-        XCTAssertTrue(monitor.contains("await Self.sendTUIKey"))
-    }
-
     func testBundledPiExtensionMaintainsOneSessionScopedHeartbeat() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
         let source = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Resources/agent-visor-pi.ts.txt"
+            "integrations/hooks/agent-visor-pi.ts.txt"
         ))
 
         XCTAssertTrue(source.contains("const HEARTBEAT_INTERVAL_MS = 10_000;"))
@@ -220,7 +45,7 @@ final class PiIntegrationWiringAuditTests: XCTestCase {
     func testBundledPiExtensionReportsLifecycleMetadataOnly() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
         let source = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Resources/agent-visor-pi.ts.txt"
+            "integrations/hooks/agent-visor-pi.ts.txt"
         ))
 
         XCTAssertTrue(source.contains("pi.on(\"agent_start\""))
@@ -254,7 +79,7 @@ final class PiIntegrationWiringAuditTests: XCTestCase {
     func testBundledPiExtensionProbesTheRuntimeIdleFlagDefensively() throws {
         let root = repoRoot(from: URL(fileURLWithPath: #filePath))
         let source = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Resources/agent-visor-pi.ts.txt"
+            "integrations/hooks/agent-visor-pi.ts.txt"
         ))
 
         guard let probeStart = source.range(of: "function runtimeIsIdle(")?.lowerBound,
@@ -274,72 +99,6 @@ final class PiIntegrationWiringAuditTests: XCTestCase {
         XCTAssertTrue(
             probe.contains("=== true"),
             "Only an explicit idle answer may be reported as idle."
-        )
-    }
-
-    func testIdlePiHeartbeatRepairsAStuckWorkingRow() throws {
-        let root = repoRoot(from: URL(fileURLWithPath: #filePath))
-        let store = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/State/SessionStore.swift"
-        ))
-        let socket = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/Services/Hooks/HookSocketServer.swift"
-        ))
-
-        XCTAssertTrue(
-            socket.contains("case isIdle = \"is_idle\""),
-            "The wire payload's runtime idle flag must be decoded."
-        )
-
-        guard let recoveryStart = store.range(of: "private func recoverStuckPiWork(")?.lowerBound,
-              let recoveryEnd = store.range(
-                of: "private static func piCompletionBoundary(",
-                range: recoveryStart..<store.endIndex
-              )?.lowerBound else {
-            return XCTFail("Stuck-Working recovery must live in one reviewable seam.")
-        }
-        let recovery = String(store[recoveryStart..<recoveryEnd])
-
-        XCTAssertTrue(
-            recovery.contains("PiIdleHeartbeatRecoveryPolicy.shouldResolveCompletionBoundary("),
-            "A phase-neutral heartbeat must not pay for a filesystem probe."
-        )
-        XCTAssertTrue(recovery.contains("PiIdleHeartbeatRecoveryPolicy.outcome("))
-        XCTAssertTrue(recovery.contains("reportedIdle: event.isIdle"))
-        XCTAssertTrue(
-            recovery.contains("currentPhaseIsActive: session.phase.isActive"),
-            "Recovery applies to Working rows only: Processing and Compacting."
-        )
-        XCTAssertTrue(
-            recovery.contains("case .ready: recovered = .waitingForInput")
-                && recovery.contains("case .idle: recovered = .idle"),
-            "The policy owns whether a repaired completion still publishes a Ready episode."
-        )
-        XCTAssertTrue(
-            recovery.contains("guard session.phase.canTransition(to: recovered)"),
-            "Recovery must respect the phase state machine."
-        )
-        XCTAssertTrue(
-            recovery.contains("session.setPhase(recovered, evidenceSource: .hook, observedAt: now)"),
-            "A recovered phase keeps hook evidence so the Ready staleness ceiling still applies."
-        )
-        XCTAssertTrue(
-            recovery.contains("[Phase] pi"),
-            "Recovery must be diagnosable from the discovery log."
-        )
-
-        XCTAssertTrue(
-            store.contains("let didRecoverStuckWork = recoverStuckPiWork(")
-                && store.contains("|| didRecoverStuckWork"),
-            "The heartbeat branch must publish a repaired row."
-        )
-        guard let boundary = store.range(of: "private static func piCompletionBoundary(")?.lowerBound,
-              let boundaryEnd = store.range(of: "\n    }", range: boundary..<store.endIndex)?.upperBound else {
-            return XCTFail("The completion boundary resolver is missing.")
-        }
-        XCTAssertTrue(
-            String(store[boundary..<boundaryEnd]).contains("if let path = event.sessionFile"),
-            "Pi heartbeats carry the exact transcript path, which avoids a session-tree enumeration here."
         )
     }
 

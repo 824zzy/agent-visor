@@ -29,22 +29,4 @@ final class ClaudeTranscriptRecordIdentityTests: XCTestCase {
             providerMessageID: "msg_shared"
         ))
     }
-
-    func testConversationParserUsesTranscriptRecordIdentity() throws {
-        let parser = try String(contentsOf: repositoryRoot(from: URL(fileURLWithPath: #filePath))
-            .appendingPathComponent("AgentVisor/Services/Session/ConversationParser.swift"))
-
-        XCTAssertTrue(parser.contains("ClaudeTranscriptRecordIdentity.resolve("))
-        XCTAssertTrue(parser.contains("recordUUID: json[\"uuid\"] as? String"))
-        XCTAssertTrue(parser.contains("providerMessageID: messageDict[\"id\"] as? String"))
-        XCTAssertTrue(parser.contains("id: recordID"))
-    }
-
-    private func repositoryRoot(from testFile: URL) -> URL {
-        testFile
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
 }

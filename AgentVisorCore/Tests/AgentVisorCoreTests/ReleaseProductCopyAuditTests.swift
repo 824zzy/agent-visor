@@ -75,12 +75,12 @@ final class ReleaseProductCopyAuditTests: XCTestCase {
             "scripts/screenshot-fixtures/agent-visor-synthetic.html"
         ))
 
-        XCTAssertTrue(fixture.contains("<span>Search all sessions</span>"))
+        XCTAssertTrue(fixture.contains("<span>Search sessions…</span>"))
         XCTAssertTrue(fixture.contains("Needs you"))
-        XCTAssertTrue(fixture.contains("Ready to continue"))
-        XCTAssertTrue(fixture.contains("In progress"))
-        XCTAssertTrue(fixture.contains("History"))
-        XCTAssertTrue(fixture.contains("⌥⌘1-9"))
+        XCTAssertTrue(fixture.contains("Ready · Unopened"))
+        XCTAssertTrue(fixture.contains("Working"))
+        XCTAssertTrue(fixture.contains("Saved"))
+        XCTAssertTrue(fixture.contains("<kbd>⌘K</kbd>Actions"))
         XCTAssertFalse(fixture.contains("<h1>Agent Sessions</h1>"))
         XCTAssertFalse(fixture.contains("summary-chip"))
     }

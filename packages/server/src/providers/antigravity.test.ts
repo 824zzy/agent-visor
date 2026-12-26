@@ -4253,7 +4253,7 @@ describe("Antigravity Desktop connector", () => {
 });
 
 function runAntigravityHookScript(socketPath: string, payload: unknown): Promise<string> {
-  const scriptPath = path.resolve("../../AgentVisor/Resources/agent-visor-antigravity-state.py");
+  const scriptPath = path.resolve("../../integrations/hooks/agent-visor-antigravity-state.py");
   const child = spawn("python3", [scriptPath], {
     env: {
       ...process.env,

@@ -1,20 +1,12 @@
 import XCTest
 @testable import AgentVisorCore
 
-/// Product names must describe the job a type does now. The physical notch and
-/// Claude-only rules keep their precise names; cross-agent and display-wide code
-/// must not inherit names from the retired panel or the first supported agent.
+/// Keep display-wide names independent of the retired panel and reserve
+/// provider-specific names for provider-specific behavior.
 final class ProductVocabularyWiringAuditTests: XCTestCase {
-    func testOnlyPhysicalNotchTypesKeepNotchFilenames() throws {
-        let names = try productionSwiftFiles()
-            .map(\.lastPathComponent)
-            .filter { $0.contains("Notch") }
-            .sorted()
-        XCTAssertEqual(
-            names,
-            ["NotchGeometry.swift", "NotchShape.swift"],
-            "Only the physical cutout's geometry and decoration should use Notch in a filename."
-        )
+    func testRetiredNotchFilesStayDeleted() throws {
+        let names = try productionSwiftFiles().map(\.lastPathComponent)
+        XCTAssertTrue(names.filter { $0.contains("Notch") }.isEmpty)
     }
 
     func testRetiredPanelAndCrossAgentNamesDoNotReturn() throws {
@@ -35,14 +27,12 @@ final class ProductVocabularyWiringAuditTests: XCTestCase {
             XCTAssertFalse(source.contains(retired), "Retired product name returned: \(retired)")
         }
         for current in [
-            "PillStripView",
-            "PillStripViewModel",
-            "PillBar",
+            "NativeMenuController",
+            "NativeMenuLayoutTransition",
+            "NativePillPanel",
             "MenuBarLayoutPolicy",
             "MenuBarOwnerResolver",
-            "SessionBrowserRedirect",
-            "SessionMonitor",
-            "UpdateUserDriver"
+            "NativeMenuOwnerProbe"
         ] {
             XCTAssertTrue(source.contains(current), "Current product name is missing: \(current)")
         }
@@ -51,8 +41,8 @@ final class ProductVocabularyWiringAuditTests: XCTestCase {
     func testClaudeOnlyTypesKeepTheirProviderName() throws {
         let names = Set(try productionSwiftFiles().map(\.lastPathComponent))
         for name in [
-            "ClaudeCodeAgentProvider.swift",
-            "ClaudeSessionPidRebinder.swift",
+            "NativeClaudeSessionVerifier.swift",
+            "NativeCursorClaudeTabController.swift",
             "ClaudeCodeSessionMetadataPolicy.swift",
             "ClaudeProjectPathEncoder.swift"
         ] {
@@ -79,19 +69,12 @@ final class ProductVocabularyWiringAuditTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let roots = [
-            root.appendingPathComponent("AgentVisor"),
-            root.appendingPathComponent("AgentVisorCore/Sources")
-        ]
-        return roots.flatMap { directory in
-            let enumerator = FileManager.default.enumerator(
-                at: directory,
-                includingPropertiesForKeys: [.isRegularFileKey],
-                options: [.skipsHiddenFiles]
-            )
-            return (enumerator?.allObjects as? [URL] ?? []).filter {
-                $0.pathExtension == "swift"
-            }
-        }
+        let directory = root.appendingPathComponent("AgentVisorCore/Sources")
+        let enumerator = try XCTUnwrap(FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ))
+        return enumerator.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
     }
 }

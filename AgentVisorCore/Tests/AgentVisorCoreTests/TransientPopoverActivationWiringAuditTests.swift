@@ -36,61 +36,6 @@ final class TransientPopoverActivationWiringAuditTests: XCTestCase {
         )
     }
 
-    func testSessionNavigatorControlsAcceptTheFirstClickWithoutActivatingAgentVisor() throws {
-        let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
-        let sideContent = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Components/PillStripContent.swift"
-        ))
-
-        XCTAssertTrue(
-            sideContent.contains("override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }"),
-            "Popover controls should receive the initial click while Agent Visor is inactive."
-        )
-        XCTAssertTrue(
-            sideContent.contains("final class FirstMouseActionButton: NSButton")
-                && sideContent.contains("struct FirstMouseActionOverlay: NSViewRepresentable"),
-            "The actual row hit target must be a first-mouse AppKit control."
-        )
-        let rowSource = try XCTUnwrap(
-            sideContent.split(separator: "struct SessionNavigatorRow: View", maxSplits: 1).last
-        )
-        XCTAssertTrue(
-            rowSource.contains("FirstMouseActionOverlay"),
-            "Wrapping the popover root is insufficient because ScrollView inserts deeper native hit targets."
-        )
-        XCTAssertFalse(
-            sideContent.contains("NSApp.activate"),
-            "First-click delivery must not activate Agent Visor."
-        )
-    }
-
-    func testFirstMouseRowsAndFooterActionsKeepHoverFeedback() throws {
-        let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
-        let sideContent = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Components/PillStripContent.swift"
-        ))
-        let rowSource = try XCTUnwrap(
-            sideContent.split(separator: "struct SessionNavigatorRow: View", maxSplits: 1).last
-        )
-
-        XCTAssertTrue(
-            sideContent.contains("var onHoverChange: ((Bool) -> Void)?")
-                && sideContent.contains("override func mouseEntered(with event: NSEvent)")
-                && sideContent.contains("override func mouseExited(with event: NSEvent)")
-                && sideContent.contains(".activeAlways"),
-            "The first-mouse overlay must forward pointer transitions instead of swallowing row hover."
-        )
-        XCTAssertTrue(
-            rowSource.contains("onHoverChange: { isHovered = $0 }"),
-            "Session rows should derive hover styling from their actual AppKit hit target."
-        )
-        XCTAssertTrue(
-            sideContent.contains("isOpenBrowserFooterHovered")
-                && sideContent.contains("isSettingsFooterHovered"),
-            "Both footer actions should provide visible hover feedback."
-        )
-    }
-
     @MainActor
     func testRowLevelFirstMouseControlForwardsHoverTransitions() throws {
         let button = TestFirstMouseActionButton()
@@ -199,60 +144,6 @@ final class TransientPopoverActivationWiringAuditTests: XCTestCase {
         button.scrollWheel(with: event)
 
         XCTAssertEqual(parent.scrollWheelCount, 1)
-    }
-
-    func testMenuBarPopoversOpenWithoutActivatingTheApplicationOrBrowser() throws {
-        let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
-        let pillStrip = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Views/PillStripView.swift"
-        ))
-        let appDelegate = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/App/AppDelegate.swift"
-        ))
-
-        XCTAssertFalse(
-            pillStrip.contains("NSApp.activate(ignoringOtherApps: true)"),
-            "Opening a menu-bar popover must not raise the Agent Sessions browser."
-        )
-        XCTAssertFalse(
-            pillStrip.contains("activateForTransientSurface()"),
-            "The +N and Usage popovers should remain nonactivating surfaces."
-        )
-        XCTAssertFalse(
-            appDelegate.contains("transientSurfaceActivationGate"),
-            "Popover opening should not alter the application's normal Dock reopen behavior."
-        )
-        XCTAssertTrue(pillStrip.contains("onOpenMainWindow:"))
-        XCTAssertTrue(pillStrip.contains("requestMainWindowActivation(.overflowPill)"))
-    }
-
-    func testOverflowFooterOpensOverallSettingsAfterDismissingThePopover() throws {
-        let root = repositoryRoot(from: URL(fileURLWithPath: #filePath))
-        let sideContent = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Components/PillStripContent.swift"
-        ))
-        let pillStrip = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Views/PillStripView.swift"
-        ))
-        let mainWindowController = try String(contentsOf: root.appendingPathComponent(
-            "AgentVisor/UI/Window/MainWindowController.swift"
-        ))
-
-        XCTAssertTrue(sideContent.contains("let onOpenSettings: () -> Void"))
-        XCTAssertTrue(sideContent.contains("Button(action: onOpenSettings)"))
-        XCTAssertTrue(sideContent.contains("SessionNavigatorSummaryPolicy.settingsLabel"))
-        XCTAssertTrue(
-            pillStrip.contains(
-                "onOpenSettings: {\n                        dismissTransientPopovers()\n                        AppDelegate.shared?.openSettings()"
-            ),
-            "Settings should close the transient popover before opening overall Settings."
-        )
-        XCTAssertFalse(
-            mainWindowController.contains(
-                "func showSettings() {\n        viewModel.selectedSettingsCategory = .general"
-            ),
-            "Opening overall Settings should preserve the last-selected category."
-        )
     }
 
     private func repositoryRoot(from testFile: URL) -> URL {

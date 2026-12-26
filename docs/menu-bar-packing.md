@@ -257,7 +257,7 @@ Implementation proceeded as vertical slices. Each slice wrote one behavioral tes
 
 ### Slice 7 — Regression and live acceptance
 
-Run focused suites after every slice, then the complete Core suite. Build only with `scripts/dev-build.sh`. Verify code signing and `git diff --check`.
+Run focused suites after every slice, then the complete Core suite. Use the [live layout check](../.agents/skills/verify-agent-visor/features/layout.md) with the signed development helper. Verify code signing and `git diff --check`.
 
 Passive/live acceptance records:
 

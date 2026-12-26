@@ -490,7 +490,7 @@ function antigravityPythonHookRaw(
   socketPath: string,
   stdin: string,
 ): Promise<{ stdout: string; stderr: string }> {
-  const scriptPath = path.resolve("../../AgentVisor/Resources/agent-visor-antigravity-state.py");
+  const scriptPath = path.resolve("../../integrations/hooks/agent-visor-antigravity-state.py");
   const child = spawn("python3", [scriptPath], {
     env: {
       ...process.env,
@@ -523,7 +523,7 @@ hook.SOCKET_PATH = sys.argv[2]
 hook.DECISION_TIMEOUT = 3
 hook.get_tty = lambda: "/dev/ttys999"
 hook.main()
-`, path.resolve("../../AgentVisor/Resources/agent-visor-state.py"), socketPath]);
+`, path.resolve("../../integrations/hooks/agent-visor-state.py"), socketPath]);
   hooks.add(child);
   child.stdin!.end(JSON.stringify(input));
   let output = "";

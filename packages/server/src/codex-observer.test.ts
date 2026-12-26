@@ -23,7 +23,7 @@ hook.SOCKET_PATH = sys.argv[2]
 hook.subprocess.run = lambda *args, **kwargs: subprocess.CompletedProcess(args, 0,
     stdout=f"42 7 Tue Oct 20 03:00:00 2026 ttys001 /bin/codex\\n{os.getppid()} 42 Tue Oct 20 03:00:01 2026 ?? /bin/sh\\n", stderr="")
 hook.main()
-`, path.resolve("../../AgentVisor/Resources/agent-visor-codex-state.py"), path.join(root, "offline.sock")],
+`, path.resolve("../../integrations/hooks/agent-visor-codex-state.py"), path.join(root, "offline.sock")],
   { env: { ...process.env, HOME: root, CODEX_HOME: home, CODEX_THREAD_ID: "" } });
   child.stdin.end(JSON.stringify({ hook_event_name: "UserPromptSubmit", thread_id: id, cwd: "/fixture/Agent Room",
     transcript_path: path.join(home, `sessions/${id}.jsonl`), prompt: "PRIVATE PROMPT MUST NOT BE SAVED" }));
