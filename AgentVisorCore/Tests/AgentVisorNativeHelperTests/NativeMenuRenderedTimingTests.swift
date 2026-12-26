@@ -6,6 +6,44 @@ import XCTest
 
 @MainActor
 final class NativeMenuRenderedTimingTests: XCTestCase {
+    func testOverflowReplacementRetiresTheOldPanelBeforeShowingTheNext() async throws {
+        let screen = try XCTUnwrap(NSScreen.main)
+        let controller = NativeMenuController(fixtureFrame: CGRect(x: screen.visibleFrame.minX + 80,
+            y: screen.visibleFrame.minY + 80, width: 185, height: 24))
+        func show(_ first: String) {
+            let pills = ["first", "other"].map { id in
+                NativeHelperPill(id: id, title: "Window fixture", phase: .working,
+                    priority: id == first ? 0 : 1, accessibilityLabel: id)
+            }
+            controller.present(pills: pills, navigatorPills: [], usageGlances: [],
+                shortcutModifierFamily: .off, pillScreen: nil, fullScreenPolicy: .alwaysShow,
+                hotkeyTrigger: .off, customHotkeyCombo: nil)
+        }
+        show("first")
+        let first = try XCTUnwrap(controller.fixtureWindow(for: "first"))
+        XCTAssertNil(controller.fixtureWindow(for: "other"))
+        // An ordered-out window may remain in the compositor even after
+        // AppKit reports isVisible == false. Verify the policy on every Mac,
+        // including those where system animations are currently disabled.
+        XCTAssertEqual(first.animationBehavior, .none)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        let number = CGWindowID(first.windowNumber)
+        show("other")
+        try await waitUntil(label: "Session moved out of overflow", timeout: 2) {
+            controller.fixtureWindow(for: "other") != nil
+        }
+        let other = try XCTUnwrap(controller.fixtureWindow(for: "other"))
+        defer { first.close(); other.close() }
+        XCTAssertFalse(first.isVisible)
+        XCTAssertEqual(first.frame, other.frame)
+        XCTAssertEqual(controller.fixtureHitTarget(at: CGPoint(x: other.frame.midX, y: other.frame.midY)),
+                       .session("other"))
+        let windows = try XCTUnwrap(CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+            as? [[String: Any]])
+        XCTAssertFalse(windows.contains { $0["kCGWindowNumber"] as? CGWindowID == number
+            && ($0["kCGWindowAlpha"] as? Double ?? 0) > 0.01 })
+    }
+
     func testSavedUnopenedCompletionPaintsGreenThenNeutralAfterReviewInItsOwnedPanel() async throws {
         guard CGPreflightScreenCaptureAccess(), let screen = NSScreen.main else {
             throw XCTSkip("An already authorized owned-window fixture is required.")

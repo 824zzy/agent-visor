@@ -21,7 +21,7 @@ final class NativeMenuSessionOrderTests: XCTestCase {
         XCTAssertEqual(NativeMenuSessionOrder.orderedPills(acknowledged).map(\.id), ["old-unseen", "new"])
     }
 
-    func testRecencyUpdatePreservesTheClickedTargetUntilTheSlideSettles() {
+    func testRecencyUpdatePreservesTheClickedTargetThenSwapsWithoutOverlap() {
         let before = [pill("old", .ready, 0), pill("agi-poc", .working, 1)]
         let after = [pill("old", .ready, 1, acknowledged: true), pill("agi-poc", .working, 0)]
         let lane = CGRect(x: 0, y: 0, width: 200, height: 24)
@@ -43,7 +43,9 @@ final class NativeMenuSessionOrderTests: XCTestCase {
         XCTAssertEqual(held.frames[.session("old")]?.minX, 0)
         _ = update(after, now: 2)
         _ = update(after, now: 2.12)
-        XCTAssertTrue(update(after, now: 2.24).isMoving)
+        let midpoint = update(after, now: 2.24)
+        XCTAssertTrue(midpoint.overlappingTargets.isEmpty)
+        XCTAssertEqual(midpoint.frames.count, 2)
         let settled = update(after, now: 2.37)
         XCTAssertEqual(settled.frames[.session("agi-poc")]?.minX, 0)
         XCTAssertEqual(settled.frames[.session("old")]?.minX, 84)
