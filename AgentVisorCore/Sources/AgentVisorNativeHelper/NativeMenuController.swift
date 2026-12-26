@@ -1294,7 +1294,8 @@ final class NativeMenuController: NSObject {
                 Task { @MainActor in
                     guard let self else { return }
                     if name == NSWorkspace.activeSpaceDidChangeNotification {
-                        self.resetMenuMeasurement()
+                        self.retainedMenuEdge.spaceDidChange(separateSpaces: NSScreen.screensHaveSeparateSpaces)
+                        if !self.retainedMenuEdge.hasMeasurement { self.measuredMenuOwner = nil }
                     }
                     self.layoutPresentation()
                     if let screen = self.targetScreen() {
